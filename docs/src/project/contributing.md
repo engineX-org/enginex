@@ -17,7 +17,7 @@ assets/3d/          the art of hero3d, checks3d and the engine's 3D tests: model
 checks/3d/          checks3d: the rendered 3D checks and benches, one program (`zig build checks3d -- --check=<name>`)
 tools/              the `enginex` command line with its templates, the benchmarks, the benchmark report
                     comparer, the gamepad probe, and the scripts the test steps run
-third_party/        single-header C libraries: cgltf, stb and dr_mp3
+third_party/        single-header C libraries: cgltf, stb (with stb_vorbis) and dr_mp3
 lint/, prek.toml    the lint rules and scripts, and the hooks that `just lint` runs
 docs/               this guide and its snippets
 Justfile            `just lint`, `just test` and `just docs`

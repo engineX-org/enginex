@@ -414,8 +414,8 @@ const Echo = struct {
 
     pub const scene_skip = .{"tail"};
 
-    pub fn process(e: *Echo, block: []f32, channels: u32) void {
-        _ = channels;
+    pub fn process(e: *Echo, block: []f32, o: audio.ProcessOptions) void {
+        _ = o;
         for (block) |*x| {
             e.tail = x.* + e.tail * e.feedback;
             x.* = e.tail;

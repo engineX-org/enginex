@@ -266,6 +266,18 @@ const Files = struct {
         if (std.mem.eql(u8, rel, "lib.glb")) return f.lib.len;
         return f.fallback.size(rel);
     }
+
+    fn open(ctx: ?*anyopaque, rel: []const u8) ?*anyopaque {
+        const f: *Files = @ptrCast(@alignCast(ctx.?));
+        if (std.mem.eql(u8, rel, "mesh.glb")) return @ptrCast(&f.mesh);
+        if (std.mem.eql(u8, rel, "lib.glb")) return @ptrCast(&f.lib);
+        return null;
+    }
+
+    fn readAt(_: ?*anyopaque, file: *anyopaque, offset: u64, out: []u8) usize {
+        const bytes: *const []u8 = @ptrCast(@alignCast(file));
+        return fileio.copyAt(bytes.*, offset, out);
+    }
 };
 
 fn fixture(name: []const u8) ![]u8 {
@@ -279,7 +291,7 @@ test "render3d: a library file that changes is baked again for the entities that
     defer fileio.alloc.free(files.mesh);
     defer fileio.alloc.free(files.lib);
     files.fallback.setRoot(root);
-    var env = try Env.begin(.{ .io = .{ .ctx = &files, .read = Files.read, .size = Files.size } });
+    var env = try Env.begin(.{ .io = .{ .ctx = &files, .read = Files.read, .size = Files.size, .open = Files.open, .readAt = Files.readAt } });
     defer env.end();
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();
@@ -322,7 +334,7 @@ test "render3d: an untouched library file is not read again, whatever the number
     defer fileio.alloc.free(files.mesh);
     defer fileio.alloc.free(files.lib);
     files.fallback.setRoot(root);
-    var env = try Env.begin(.{ .io = .{ .ctx = &files, .read = Files.read, .size = Files.size } });
+    var env = try Env.begin(.{ .io = .{ .ctx = &files, .read = Files.read, .size = Files.size, .open = Files.open, .readAt = Files.readAt } });
     defer env.end();
     const gx = try gfx.Gfx.create(.{ .gpa = std.testing.allocator, .headless = true });
     defer gx.destroy();

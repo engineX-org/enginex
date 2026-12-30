@@ -35,8 +35,19 @@ const Pack = struct {
         return (p.find(rel) orelse return null).len;
     }
 
+    fn open(ctx: ?*anyopaque, rel: []const u8) ?*anyopaque {
+        const p: *const Pack = @ptrCast(@alignCast(ctx.?));
+        for (p.names, p.blobs) |n, *b| if (std.mem.eql(u8, n, rel)) return @ptrCast(@constCast(b));
+        return null;
+    }
+
+    fn readAt(_: ?*anyopaque, file: *anyopaque, offset: u64, out: []u8) usize {
+        const blob: *const []const u8 = @ptrCast(@alignCast(file));
+        return e.fileio.copyAt(blob.*, offset, out);
+    }
+
     fn io(p: *Pack) e.fileio.AssetIo {
-        return .{ .ctx = p, .read = read, .size = size };
+        return .{ .ctx = p, .read = read, .size = size, .open = open, .readAt = readAt };
     }
 };
 // ANCHOR_END: io

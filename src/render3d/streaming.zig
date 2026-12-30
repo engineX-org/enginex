@@ -691,6 +691,16 @@ const FakeIo = struct {
         if (!std.mem.startsWith(u8, rel, "m")) return null;
         return self.rig.len;
     }
+
+    fn open(ctx: ?*anyopaque, rel: []const u8) ?*anyopaque {
+        const self: *FakeIo = @ptrCast(@alignCast(ctx.?));
+        return if (std.mem.startsWith(u8, rel, "m")) self else null;
+    }
+
+    fn readAt(_: ?*anyopaque, file: *anyopaque, offset: u64, out: []u8) usize {
+        const self: *FakeIo = @ptrCast(@alignCast(file));
+        return fileio.copyAt(self.rig, offset, out);
+    }
 };
 
 const names = [_][]const u8{ "m0.glb", "m1.glb", "m2.glb", "m3.glb", "m4.glb", "m5.glb", "m6.glb", "m7.glb", "m8.glb", "m9.glb" };
@@ -719,7 +729,7 @@ test "streaming: models load in the background, unload behind the camera and sta
     clock.ensure();
     var io: FakeIo = .{ .rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest };
     defer alloc.free(io.rig);
-    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .ctx = &io, .read = FakeIo.read, .size = FakeIo.size } });
+    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .ctx = &io, .read = FakeIo.read, .size = FakeIo.size, .open = FakeIo.open, .readAt = FakeIo.readAt } });
     defer loaded.destroy();
     var link: ecs.RunLink = .{ .gpa = testing.allocator, .assets = loaded };
     defer link.deinit();
@@ -771,7 +781,7 @@ test "streaming: a mesh that distance culling keeps out of the picture is not lo
     clock.ensure();
     var io: FakeIo = .{ .rig = fileio.readFile("src/testdata/models/rig.glb") orelse return error.SkipZigTest };
     defer alloc.free(io.rig);
-    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .ctx = &io, .read = FakeIo.read, .size = FakeIo.size } });
+    const loaded = try Assets.create(.{ .gpa = testing.allocator, .io = .{ .ctx = &io, .read = FakeIo.read, .size = FakeIo.size, .open = FakeIo.open, .readAt = FakeIo.readAt } });
     defer loaded.destroy();
     var link: ecs.RunLink = .{ .gpa = testing.allocator, .assets = loaded };
     defer link.deinit();

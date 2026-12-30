@@ -1,5 +1,7 @@
-//! Software mixer on sokol_audio: WAV sounds, MP3 streams (dr_mp3) and three buses (music, ambience, sfx)
+//! Software mixer on sokol_audio: WAV, MP3 (dr_mp3) and OGG Vorbis (stb_vorbis) sounds and streams, and three buses (music, ambience, sfx)
 //! that feed the master output. Each voice and each bus runs its sound through an ordered chain of effects.
+//! A file at any sample rate plays at the right speed: the mixer resamples it by linear interpolation to the
+//! sample rate of the audio device, which `Mixer.sample_rate` holds.
 //!
 //! The runner owns the `Mixer` of a run and a game reaches it as `ctx.audio`. `play` and `stream` return a `Handle`.
 //! Stopping, volume and fades take it; a handle whose voice ended does nothing. Two callers that both stream get two voices.
@@ -13,7 +15,7 @@ const sokol = @import("sokol");
 const std = @import("std");
 const saudio = sokol.audio;
 const Assets = @import("Assets.zig");
-const c = @import("cdeps");
+const decoder = @import("audio_decoder.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const m = @import("math.zig");
@@ -21,64 +23,80 @@ const reflect = @import("scene/reflect.zig");
 const sync = @import("platform/sync.zig");
 const alloc = fileio.alloc;
 
-pub const rate = 44100;
+/// The sample rate the mixer asks the audio device for, and the one a mixer without a device runs at unless `open` says
+/// otherwise. A device may run at another rate: the mixer follows it.
+pub const default_sample_rate = 44100;
 
 pub const Bus = enum(u2) { music, ambience, sfx };
 
+pub const LoadError = decoder.Error || error{ FileNotFound, OutOfMemory };
+
+/// A file longer than this many bytes is played as a stream by an `AudioSource`: 1 MiB, about 12 seconds of
+/// 16-bit mono WAV at 44.1 kHz or 44 seconds of 192 kbps MP3. Smaller files decode whole into a `Sound`.
+pub const stream_threshold_bytes = 1 << 20;
+
+/// A sound decoded whole to 16-bit PCM at the file's own sample rate. The mixer resamples it, by linear
+/// interpolation, to the rate of the mixer, so it plays at the right speed and pitch.
 pub const Sound = struct {
     pcm: []i16 = &.{},
     channels: u32 = 1,
     frames: usize = 0,
+    sample_rate: u32 = default_sample_rate,
 
-    /// Reads the 16-bit `.wav` file `rel` of `files`. Null when it cannot be read.
-    pub fn load(files: *const fileio.AssetFiles, rel: []const u8) ?*Sound {
-        const data = files.read(rel) orelse return null;
-        defer alloc.free(data);
-        if (data.len < 12 or !std.mem.eql(u8, data[0..4], "RIFF") or !std.mem.eql(u8, data[8..12], "WAVE")) return null;
-        var i: usize = 12;
-        var channels: u32 = 1;
-        var bits: u32 = 16;
-        while (i + 8 <= data.len) {
-            const id = data[i .. i + 4];
-            const size = std.mem.readInt(u32, data[i + 4 ..][0..4], .little);
-            const body = data[i + 8 .. @min(data.len, i + 8 + size)];
-            if (std.mem.eql(u8, id, "fmt ")) {
-                channels = std.mem.readInt(u16, body[2..4], .little);
-                bits = std.mem.readInt(u16, body[14..16], .little);
-            } else if (std.mem.eql(u8, id, "data")) {
-                if (bits != 16) return null;
-                const n = body.len / 2;
-                const pcm = alloc.alloc(i16, n) catch return null;
-                for (0..n) |k| pcm[k] = std.mem.readInt(i16, body[k * 2 ..][0..2], .little);
-                const s = alloc.create(Sound) catch return null;
-                s.* = .{ .pcm = pcm, .channels = channels, .frames = n / channels };
-                return s;
-            }
-            i += 8 + size + (size & 1);
+    /// Decodes the `.wav`, `.mp3` or `.ogg` file `rel` of `files`. A WAV may be 8, 16, 24 or 32-bit integer or
+    /// 32 or 64-bit float; every file has one or two channels.
+    pub fn load(files: *const fileio.AssetFiles, rel: []const u8) LoadError!*Sound {
+        const format = decoder.Format.ofPath(rel) orelse return error.UnsupportedFormat;
+        var dec: decoder.Decoder = .{};
+        try dec.open(.{ .files = files, .path = rel, .format = format });
+        defer dec.deinit();
+        const ch: usize = dec.channels;
+        var pcm: std.ArrayList(i16) = .empty;
+        errdefer pcm.deinit(alloc);
+        var chunk: [4096 * 2]f32 = undefined;
+        while (true) {
+            const got = dec.read(&chunk, chunk.len / ch);
+            if (got == 0) break;
+            try pcm.ensureUnusedCapacity(alloc, got * ch);
+            for (chunk[0 .. got * ch]) |x| pcm.appendAssumeCapacity(@intFromFloat(std.math.clamp(@round(x * 32768.0), -32768.0, 32767.0)));
         }
-        return null;
+        const s = try alloc.create(Sound);
+        errdefer alloc.destroy(s);
+        const owned = try pcm.toOwnedSlice(alloc);
+        s.* = .{ .pcm = owned, .channels = dec.channels, .frames = owned.len / ch, .sample_rate = dec.sample_rate };
+        return s;
     }
 };
 
+/// A file that a stream decodes in chunks as it plays, so a long track never sits decoded whole in memory. A WAV and
+/// an MP3 are read from `files` a chunk at a time too, through `fileio.File.readAt`; an OGG holds its compressed
+/// file while it plays. `files` must outlive the data and every voice that plays it.
 pub const StreamData = struct {
-    bytes: []u8 = &.{},
+    files: *const fileio.AssetFiles,
+    path: []u8,
+    format: decoder.Format,
 
-    /// Reads the `.mp3` file `rel` of `files`, which a stream decodes as it plays. Null when it
-    /// cannot be read.
-    pub fn load(files: *const fileio.AssetFiles, rel: []const u8) ?*StreamData {
-        const data = files.read(rel) orelse return null;
-        const s = alloc.create(StreamData) catch return null;
-        s.* = .{ .bytes = data };
+    /// Opens the `.wav`, `.mp3` or `.ogg` file `rel` of `files` once, to check that it decodes.
+    pub fn load(files: *const fileio.AssetFiles, rel: []const u8) LoadError!*StreamData {
+        const format = decoder.Format.ofPath(rel) orelse return error.UnsupportedFormat;
+        var probe: decoder.Decoder = .{};
+        try probe.open(.{ .files = files, .path = rel, .format = format });
+        probe.deinit();
+        const s = try alloc.create(StreamData);
+        errdefer alloc.destroy(s);
+        s.* = .{ .files = files, .path = try alloc.dupe(u8, rel), .format = format };
         return s;
     }
 
-    /// Frees the file. No voice may still be playing it: stop its streams first.
+    /// Frees the data. No voice may still be playing it: stop its streams first.
     pub fn destroy(s: *StreamData) void {
-        alloc.free(s.bytes);
+        alloc.free(s.path);
         alloc.destroy(s);
     }
 };
 
+/// A room of eight comb filters and four all-pass filters whose delays are tuned in seconds: they scale with the
+/// mixer's sample rate, up to 96 kHz, so the room sounds the same on any device.
 pub const Reverb = struct {
     on: bool = true,
     /// 0 to 1: the tail grows longer with it.
@@ -149,8 +167,11 @@ pub const Chain = struct {
 
 /// Registers the effect type `T`, so scene files and the editor know it by its name (`scene_name`, or the short
 /// type name). Registering a type twice does nothing. `T` is a struct with
-/// `pub fn process(e: *T, block: []f32, channels: u32) void`, which changes `block`, interleaved samples of
-/// `channels` channels, in place. Its fields are its parameters and scene files save them; fields named in
+/// `pub fn process(e: *T, block: []f32, o: audio.ProcessOptions) void`, which changes `block`, interleaved samples of
+/// `o.channels` channels at the mixer's `o.sample_rate`, in place. An effect that goes on sounding after its input
+/// falls silent, such as an echo, also has `pub fn tailFrames(e: *const T, o: audio.ProcessOptions) usize`: the
+/// most frames it stays silent before it sounds again. A voice with such an effect lives until its output
+/// has been silent that long. Without it the effect gets one block, 1024 frames. Its fields are its parameters and scene files save them; fields named in
 /// `scene_skip` are the state it keeps between blocks. Every voice or bus that runs it has its own `T`.
 /// `process` gets `channels = 2`. Registering a different type with the same name panics.
 pub fn registerEffect(T: type) void {
@@ -164,12 +185,15 @@ pub fn registerEffect(T: type) void {
     effect_types.list.append(alloc, ty) catch @panic("oom");
 }
 
+pub const ProcessOptions = struct { channels: u32, sample_rate: u32 };
+
 pub const EffectType = struct {
     name: []const u8,
     size: usize,
     alignment: std.mem.Alignment,
     fields: reflect.Field,
-    process: *const fn (state: *anyopaque, block: []f32, channels: u32) void,
+    process: *const fn (state: *anyopaque, block: []f32, o: ProcessOptions) void,
+    tailFrames: *const fn (state: *const anyopaque, o: ProcessOptions) usize,
     initDefault: *const fn (bytes: []u8) void,
     copyParams: *const fn (dst: *anyopaque, src: *const anyopaque) void,
     read: *const fn (ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8) reflect.ReadError!void,
@@ -178,14 +202,21 @@ pub const EffectType = struct {
 
     fn of(T: type) *const EffectType {
         if (@typeInfo(T) != .@"struct") @compileError("audio: an effect type is a struct: " ++ @typeName(T));
-        if (!@hasDecl(T, "process") or @TypeOf(T.process) != fn (*T, []f32, u32) void) {
-            @compileError("audio: " ++ @typeName(T) ++ " needs `pub fn process(e: *" ++ @typeName(T) ++ ", block: []f32, channels: u32) void`");
+        if (!@hasDecl(T, "process") or @TypeOf(T.process) != fn (*T, []f32, ProcessOptions) void) {
+            @compileError("audio: " ++ @typeName(T) ++ " needs `pub fn process(e: *" ++ @typeName(T) ++ ", block: []f32, o: audio.ProcessOptions) void`");
+        }
+        if (@hasDecl(T, "tailFrames") and @TypeOf(T.tailFrames) != fn (*const T, ProcessOptions) usize) {
+            @compileError("audio: " ++ @typeName(T) ++ ".tailFrames must be `pub fn tailFrames(e: *const " ++ @typeName(T) ++ ", o: audio.ProcessOptions) usize`");
         }
         const name = comptime if (@hasDecl(T, "scene_name")) T.scene_name else reflect.shortTypeName(T);
         comptime reflect.validate(T, name);
         const S = struct {
-            fn process(state: *anyopaque, block: []f32, channels: u32) void {
-                T.process(@ptrCast(@alignCast(state)), block, channels);
+            fn process(state: *anyopaque, block: []f32, o: ProcessOptions) void {
+                T.process(@ptrCast(@alignCast(state)), block, o);
+            }
+            fn tailFrames(state: *const anyopaque, o: ProcessOptions) usize {
+                if (!@hasDecl(T, "tailFrames")) return block_frames;
+                return T.tailFrames(@ptrCast(@alignCast(state)), o);
             }
             fn initDefault(bytes: []u8) void {
                 const p: *T = @ptrCast(@alignCast(bytes.ptr));
@@ -214,6 +245,7 @@ pub const EffectType = struct {
                 .alignment = .of(T),
                 .fields = reflect.describe(T, name, .{}),
                 .process = process,
+                .tailFrames = tailFrames,
                 .initDefault = initDefault,
                 .copyParams = copyParams,
                 .read = read,
@@ -313,18 +345,37 @@ pub const Registered = struct {
 const ReverbState = struct {
     const comb_len = [4]usize{ 1116, 1188, 1277, 1356 };
     const ap_len = [2]usize{ 556, 441 };
+    const tuned_rate = 44100;
+    const max_rate = 96000;
     block: []f32,
     comb: [2][4][]f32,
+    comb_n: [2][4]usize = @splat(@splat(1)),
     comb_i: [2][4]usize = @splat(@splat(0)),
     comb_lp: [2][4]f32 = @splat(@splat(0)),
     ap: [2][2][]f32,
+    ap_n: [2][2]usize = @splat(@splat(1)),
     ap_i: [2][2]usize = @splat(@splat(0)),
+    rate: u32 = 0,
+
+    fn capacity(n: usize) usize {
+        return (n * max_rate + tuned_rate - 1) / tuned_rate;
+    }
+
+    fn scaled(n: usize, sample_rate: u32) usize {
+        return @max(1, @min(capacity(n), (n * sample_rate + tuned_rate / 2) / tuned_rate));
+    }
+
+    fn silenceGap(sample_rate: u32) usize {
+        var longest: usize = 0;
+        for (comb_len) |n| longest = @max(longest, scaled(n + 23, sample_rate));
+        return longest + scaled(ap_len[0] + 23, sample_rate) + scaled(ap_len[1] + 23, sample_rate);
+    }
 
     fn init(gpa: std.mem.Allocator) ReverbState {
         var total: usize = 0;
         for (0..2) |ch| {
-            for (comb_len) |n| total += n + ch * 23;
-            for (ap_len) |n| total += n + ch * 23;
+            for (comb_len) |n| total += capacity(n + ch * 23);
+            for (ap_len) |n| total += capacity(n + ch * 23);
         }
         const block = gpa.alloc(f32, total) catch @panic("oom");
         @memset(block, 0);
@@ -332,25 +383,40 @@ const ReverbState = struct {
         var at: usize = 0;
         for (0..2) |ch| {
             for (0..4) |k| {
-                r.comb[ch][k] = block[at..][0 .. comb_len[k] + ch * 23];
+                r.comb[ch][k] = block[at..][0..capacity(comb_len[k] + ch * 23)];
                 at += r.comb[ch][k].len;
             }
             for (0..2) |k| {
-                r.ap[ch][k] = block[at..][0 .. ap_len[k] + ch * 23];
+                r.ap[ch][k] = block[at..][0..capacity(ap_len[k] + ch * 23)];
                 at += r.ap[ch][k].len;
             }
         }
         return r;
     }
 
-    fn process(r: *ReverbState, p: *const Reverb, block: []f32) void {
+    fn retune(r: *ReverbState, sample_rate: u32) void {
+        @memset(r.block, 0);
+        for (0..2) |ch| {
+            for (0..4) |k| r.comb_n[ch][k] = scaled(comb_len[k] + ch * 23, sample_rate);
+            for (0..2) |k| r.ap_n[ch][k] = scaled(ap_len[k] + ch * 23, sample_rate);
+        }
+        r.comb_i = @splat(@splat(0));
+        r.comb_lp = @splat(@splat(0));
+        r.ap_i = @splat(@splat(0));
+        r.rate = sample_rate;
+    }
+
+    fn process(r: *ReverbState, p: *const Reverb, block: []f32, sample_rate: u32) void {
+        if (r.rate != sample_rate) r.retune(sample_rate);
         const fb = 0.7 + 0.28 * p.room;
         const damping = p.damping;
         const wet = p.wet;
         const dry = p.dry;
         inline for (0..2) |ch| {
             const comb = r.comb[ch];
+            const comb_n = r.comb_n[ch];
             const ap = r.ap[ch];
+            const ap_n = r.ap_n[ch];
             var comb_i = r.comb_i[ch];
             var comb_lp = r.comb_lp[ch];
             var ap_i = r.ap_i[ch];
@@ -362,14 +428,14 @@ const ReverbState = struct {
                     const y = comb[k][comb_i[k]];
                     comb_lp[k] = y * (1 - damping) + comb_lp[k] * damping;
                     comb[k][comb_i[k]] = x * 0.015 + comb_lp[k] * fb;
-                    comb_i[k] = if (comb_i[k] + 1 == comb[k].len) 0 else comb_i[k] + 1;
+                    comb_i[k] = if (comb_i[k] + 1 == comb_n[k]) 0 else comb_i[k] + 1;
                     out += y;
                 }
                 inline for (0..2) |k| {
                     const b = ap[k][ap_i[k]];
                     ap[k][ap_i[k]] = out + b * 0.5;
                     out = b - out;
-                    ap_i[k] = if (ap_i[k] + 1 == ap[k].len) 0 else ap_i[k] + 1;
+                    ap_i[k] = if (ap_i[k] + 1 == ap_n[k]) 0 else ap_i[k] + 1;
                 }
                 block[f] = x * dry + out * wet * 3.0;
             }
@@ -422,6 +488,29 @@ const ChainState = struct {
         return true;
     }
 
+    fn silenceGap(cs: *const ChainState, sample_rate: u32) usize {
+        var gap: usize = 0;
+        for (&cs.effects, &cs.states) |*e, *state| switch (e.*) {
+            .none, .compressor => {},
+            .reverb => |p| if (p.on) {
+                gap = @max(gap, ReverbState.silenceGap(sample_rate));
+            },
+            .custom => |cu| if (cu.on) {
+                const frames = if (state.* == .custom) cu.effect.kind.?.tailFrames(state.custom, .{ .channels = 2, .sample_rate = sample_rate }) else block_frames;
+                gap = @max(gap, frames);
+            },
+        };
+        return gap;
+    }
+
+    fn tailEnded(cs: *const ChainState, o: struct { silent: *usize, rendered: []const f32, sample_rate: u32 }) bool {
+        var f: usize = 0;
+        while (f + 1 < o.rendered.len) : (f += 2) {
+            o.silent.* = if (@max(@abs(o.rendered[f]), @abs(o.rendered[f + 1])) > silent_peak) 0 else o.silent.* + 1;
+        }
+        return o.silent.* >= cs.silenceGap(o.sample_rate);
+    }
+
     fn rings(cs: *const ChainState) bool {
         for (&cs.effects) |*e| switch (e.*) {
             .none, .compressor => {},
@@ -431,15 +520,15 @@ const ChainState = struct {
         return false;
     }
 
-    fn run(cs: *ChainState, block: []f32) void {
+    fn run(cs: *ChainState, block: []f32, sample_rate: u32) void {
         for (&cs.effects, &cs.states) |*e, *s| {
             switch (e.*) {
                 .none => {},
-                .reverb => |*p| if (p.on) s.reverb.process(p, block),
+                .reverb => |*p| if (p.on) s.reverb.process(p, block, sample_rate),
                 .compressor => |*p| {
                     if (!p.on) continue;
-                    const attack: f32 = @floatCast(1.0 - @exp(-1000.0 / (@as(f64, p.attack_ms) * rate)));
-                    const release: f32 = @floatCast(1.0 - @exp(-1000.0 / (@as(f64, p.release_ms) * rate)));
+                    const attack: f32 = @floatCast(1.0 - @exp(-1000.0 / (@as(f64, p.attack_ms) * @as(f64, @floatFromInt(sample_rate)))));
+                    const release: f32 = @floatCast(1.0 - @exp(-1000.0 / (@as(f64, p.release_ms) * @as(f64, @floatFromInt(sample_rate)))));
                     const slope: f32 = @floatCast(1.0 - 1.0 / @as(f64, p.ratio));
                     const thr = m.dbToLinear(p.threshold_db);
                     var env = s.compressor;
@@ -456,7 +545,7 @@ const ChainState = struct {
                         }
                     }
                 },
-                .custom => |*cu| if (cu.on and s.* == .custom) cu.effect.kind.?.process(s.custom, block, 2),
+                .custom => |*cu| if (cu.on and s.* == .custom) cu.effect.kind.?.process(s.custom, block, .{ .channels = 2, .sample_rate = sample_rate }),
             }
         }
     }
@@ -481,7 +570,8 @@ pub const Handle = struct {
 
 /// What `play` takes. The sound goes through `effects`, in order, then through the chain of `bus`. The mixer
 /// copies the effects and frees their state on the game thread once the voice ends. A voice whose chain has a
-/// reverb or a custom effect plays on after its sound ends, until the tail falls silent.
+/// reverb or a custom effect plays on after its sound ends, until its output has been silent for longer than the
+/// effects can stay quiet: a reverb's longest delay path, a custom effect's `tailFrames` or one block.
 pub const PlayOptions = struct {
     volume_db: f32 = 0,
     pitch: f32 = 1,
@@ -521,11 +611,24 @@ const Voice = struct {
     chain: ?*ChainState = null,
     owns_chain: bool = false,
     ringing: bool = false,
+    silent_run: usize = 0,
 };
 
+const stream_chunk_frames = 2048;
+
 const StreamVoice = struct {
+    fn closeDecoder(sv: *StreamVoice) void {
+        if (!sv.decoding) return;
+        sv.dec.deinit();
+        sv.decoding = false;
+    }
+
     data: ?*const StreamData = null,
-    dec: c.drmp3 = undefined,
+    dec: decoder.Decoder = .{},
+    decoding: bool = false,
+    src: [stream_chunk_frames * 2]f32 = undefined,
+    src_len: usize = 0,
+    src_pos: f64 = 0,
     active: bool = false,
     loop: bool = true,
     bus: Bus = .music,
@@ -535,6 +638,7 @@ const StreamVoice = struct {
     chain: ?*ChainState = null,
     owns_chain: bool = false,
     ringing: bool = false,
+    silent_run: usize = 0,
 };
 
 const silent_peak = 1e-5;
@@ -579,6 +683,8 @@ pub const Mixer = struct {
     bus_chains: [3]*ChainState,
     // zlinter-disable-next-line no_literal_args - std.atomic.Value takes its bool positionally
     lock: std.atomic.Value(bool) = .init(false),
+    /// The rate the mixer renders at: the audio device's, once `open` has started one.
+    sample_rate: u32 = default_sample_rate,
     enabled: bool = false,
     device: bool = false,
     block: [block_frames * 2]f32 = undefined,
@@ -608,7 +714,7 @@ pub const Mixer = struct {
         var ended: Ended = .{};
         for (&mx.voices) |*vc| ended.take(&vc.chain, &vc.owns_chain);
         for (&mx.streams) |*sv| {
-            if (mx.enabled and sv.data != null) c.drmp3_uninit(&sv.dec);
+            sv.closeDecoder();
             ended.take(&sv.chain, &sv.owns_chain);
         }
         for (ended.list[0..ended.len]) |cs| mx.destroyChain(cs);
@@ -647,12 +753,13 @@ pub const Mixer = struct {
 
     /// Starts the mixer. `on` false keeps it silent: voices still start, end and report, with no audio device.
     /// `device` false decodes and mixes with no audio device: the caller pulls the samples with `mix`.
+    /// `sample_rate` is the rate of a mixer with no device; with a device the mixer runs at the rate the device gives.
     /// Every voice ends and every handle goes stale.
-    pub fn open(mx: *Mixer, o: struct { on: bool, device: bool = true }) void {
+    pub fn open(mx: *Mixer, o: struct { on: bool, device: bool = true, sample_rate: u32 = default_sample_rate }) void {
         var ended: Ended = .{};
         mx.acquire();
         for (&mx.streams) |*sv| {
-            if (mx.enabled and sv.data != null) c.drmp3_uninit(&sv.dec);
+            sv.closeDecoder();
             sv.active = false;
             sv.data = null;
             sv.generation +%= 1;
@@ -666,9 +773,14 @@ pub const Mixer = struct {
         mx.release();
         for (ended.list[0..ended.len]) |cs| mx.destroyChain(cs);
         mx.enabled = o.on;
+        mx.sample_rate = o.sample_rate;
         if (!o.on or !o.device) return;
-        saudio.setup(.{ .stream_userdata_cb = deviceCb, .user_data = mx, .num_channels = 2, .sample_rate = rate, .buffer_frames = 1024, .logger = .{ .func = sokol.log.func } });
+        mx.sample_rate = default_sample_rate;
+        saudio.setup(.{ .stream_userdata_cb = deviceCb, .user_data = mx, .num_channels = 2, .sample_rate = default_sample_rate, .buffer_frames = 1024, .logger = .{ .func = sokol.log.func } });
         mx.device = true;
+        mx.acquire();
+        mx.sample_rate = @intCast(saudio.sampleRate());
+        mx.release();
     }
 
     /// Stops the audio device, and with it the thread that calls `mix`. The voices keep their state.
@@ -768,7 +880,7 @@ pub const Mixer = struct {
     }
 
     /// Starts `data` on a free stream voice. Two streams get two voices. Null when all `max_streams` are busy or the
-    /// file does not decode.
+    /// file does not open.
     pub fn stream(mx: *Mixer, data: *const StreamData, o: StreamOptions) ?Handle {
         const own = if (o.effects.len > 0) mx.createChain(o.effects) else null;
         const h = mx.streamWith(.{ .data = data, .o = o, .chain = own, .owns_chain = own != null });
@@ -784,11 +896,17 @@ pub const Mixer = struct {
         for (&mx.streams, 0..) |*sv, i| {
             if (sv.active) continue;
             ended.take(&sv.chain, &sv.owns_chain);
+            sv.closeDecoder();
+            sv.data = null;
             if (mx.enabled) {
-                if (sv.data != null) c.drmp3_uninit(&sv.dec);
-                sv.data = null;
-                if (c.drmp3_init_memory(&sv.dec, a.data.bytes.ptr, a.data.bytes.len, null) == 0) return null;
+                sv.dec.open(.{ .files = a.data.files, .path = a.data.path, .format = a.data.format }) catch |err| {
+                    log.err("audio: cannot play the stream: {s}\n", .{@errorName(err)});
+                    return null;
+                };
+                sv.decoding = true;
             }
+            sv.src_len = 0;
+            sv.src_pos = 0;
             sv.data = a.data;
             sv.active = true;
             sv.loop = a.o.loop;
@@ -798,6 +916,7 @@ pub const Mixer = struct {
             sv.chain = a.chain;
             sv.owns_chain = a.owns_chain;
             sv.ringing = false;
+            sv.silent_run = 0;
             sv.generation +%= 1;
             if (sv.generation == 0) sv.generation = 1;
             return .{ .slot = @intCast(max_voices + i), .generation = sv.generation };
@@ -819,6 +938,7 @@ pub const Mixer = struct {
         if (mx.streamAt(h)) |sv| {
             sv.active = false;
             sv.ringing = false;
+            sv.closeDecoder();
             ended.take(&sv.chain, &sv.owns_chain);
         }
     }
@@ -889,17 +1009,20 @@ pub const Mixer = struct {
             if (vc.snd) |s| {
                 if (stepFade(&vc.fade, &vc.volume_db, dt)) vc.snd = null else vc.gain = m.dbToLinear(vc.volume_db);
                 if (!mx.enabled and vc.snd != null) {
-                    vc.pos += vc.pitch * rate * dt;
-                    if (@as(usize, @intFromFloat(vc.pos)) + 1 >= s.frames) {
-                        if (vc.loop and s.frames > 1) vc.pos = 0 else vc.snd = null;
-                    }
+                    vc.pos += vc.pitch * @as(f64, @floatFromInt(s.sample_rate)) * dt;
+                    if (vc.loop and s.frames > 1) {
+                        vc.pos = @mod(vc.pos, @as(f64, @floatFromInt(s.frames)));
+                    } else if (@as(usize, @intFromFloat(vc.pos)) + 1 >= s.frames) vc.snd = null;
                 }
             }
             if (vc.snd == null) ended.take(&vc.chain, &vc.owns_chain);
         }
         for (&mx.streams) |*sv| {
             if (sv.active and stepFade(&sv.fade, &sv.volume_db, dt)) sv.active = false;
-            if (!sv.active) ended.take(&sv.chain, &sv.owns_chain);
+            if (!sv.active) {
+                sv.closeDecoder();
+                ended.take(&sv.chain, &sv.owns_chain);
+            }
         }
     }
 
@@ -928,37 +1051,42 @@ pub const Mixer = struct {
                 const effects: ?*ChainState = if (vc.chain) |cs| (if (cs.idle()) null else cs) else null;
                 const pcm = s.pcm;
                 const gain = vc.gain;
-                const pitch = vc.pitch;
+                const step = vc.pitch * @as(f64, @floatFromInt(s.sample_rate)) / @as(f64, @floatFromInt(mx.sample_rate));
+                const wraps = vc.loop and s.frames > 1;
+                const ch: usize = s.channels;
                 var pos = vc.pos;
                 var k: usize = 0;
                 inline for (.{ true, false }) |into_bus| if (into_bus == (effects == null)) {
                     const dst = if (into_bus) bus else &mx.block;
                     while (k < n and !vc.ringing) : (k += 1) {
-                        if (@as(usize, @intFromFloat(pos)) + 1 >= s.frames) {
-                            if (vc.loop and s.frames > 1) pos = 0 else {
-                                if (effects != null and effects.?.rings()) vc.ringing = true else vc.snd = null;
-                                break;
+                        var ip: usize = @intFromFloat(pos);
+                        if (wraps) {
+                            if (ip >= s.frames) {
+                                pos = @mod(pos, @as(f64, @floatFromInt(s.frames)));
+                                ip = @intFromFloat(pos);
                             }
+                        } else if (ip + 1 >= s.frames) {
+                            if (effects != null and effects.?.rings()) vc.ringing = true else vc.snd = null;
+                            break;
                         }
-                        const ip: usize = @intFromFloat(pos);
+                        const next = if (ip + 1 == s.frames) 0 else ip + 1;
                         const t: f32 = @floatCast(pos - @as(f64, @floatFromInt(ip)));
-                        const lr: [2]f32 = if (s.channels == 1) mono: {
-                            const a = @as(f32, @floatFromInt(pcm[ip])) / 32768.0;
-                            const b = @as(f32, @floatFromInt(pcm[ip + 1])) / 32768.0;
-                            const v = (a + (b - a) * t) * gain;
-                            break :mono .{ v, v };
-                        } else .{
-                            @as(f32, @floatFromInt(pcm[ip * 2])) / 32768.0 * gain,
-                            @as(f32, @floatFromInt(pcm[ip * 2 + 1])) / 32768.0 * gain,
+                        const a0 = @as(f32, @floatFromInt(pcm[ip * ch])) / 32768.0;
+                        const a1 = @as(f32, @floatFromInt(pcm[next * ch])) / 32768.0;
+                        const left = (a0 + (a1 - a0) * t) * gain;
+                        const right = if (ch == 1) left else blk: {
+                            const b0 = @as(f32, @floatFromInt(pcm[ip * 2 + 1])) / 32768.0;
+                            const b1 = @as(f32, @floatFromInt(pcm[next * 2 + 1])) / 32768.0;
+                            break :blk (b0 + (b1 - b0) * t) * gain;
                         };
                         if (into_bus) {
-                            dst[k * 2] += lr[0];
-                            dst[k * 2 + 1] += lr[1];
+                            dst[k * 2] += left;
+                            dst[k * 2 + 1] += right;
                         } else {
-                            dst[k * 2] = lr[0];
-                            dst[k * 2 + 1] = lr[1];
+                            dst[k * 2] = left;
+                            dst[k * 2 + 1] = right;
                         }
-                        pos += pitch;
+                        pos += step;
                     }
                 };
                 vc.pos = pos;
@@ -966,57 +1094,66 @@ pub const Mixer = struct {
                 const frames = if (vc.ringing) n else k;
                 @memset(mx.block[k * 2 .. frames * 2], 0);
                 const rendered = mx.block[0 .. frames * 2];
-                cs.run(rendered);
-                if (vc.ringing) {
-                    for (rendered) |x| {
-                        if (@abs(x) > silent_peak) break;
-                    } else vc.snd = null;
-                }
+                cs.run(rendered, mx.sample_rate);
+                if (vc.ringing and cs.tailEnded(.{ .silent = &vc.silent_run, .rendered = rendered, .sample_rate = mx.sample_rate })) vc.snd = null;
                 for (rendered, bus[0..rendered.len]) |x, *y| y.* += x;
             }
             for (&mx.streams) |*sv| {
-                if (!sv.active or sv.data == null) continue;
+                if (!sv.active or !sv.decoding) continue;
                 const bus = &mx.bus_blocks[@backingInt(sv.bus)];
                 const effects: ?*ChainState = if (sv.chain) |cs| (if (cs.idle()) null else cs) else null;
                 const g = m.dbToLinear(sv.volume_db);
-                const ch: usize = @max(sv.dec.channels, 1);
+                const ch: usize = sv.dec.channels;
+                const step = @as(f64, @floatFromInt(sv.dec.sample_rate)) / @as(f64, @floatFromInt(mx.sample_rate));
                 var done: usize = 0;
+                var empty_reads: usize = 0;
                 inline for (.{ true, false }) |into_bus| if (into_bus == (effects == null)) {
                     const dst = if (into_bus) bus else &mx.block;
-                    while (done < n and !sv.ringing) {
-                        const want = @min(n - done, mx.mix_tmp.len / ch);
-                        const got: usize = @intCast(c.drmp3_read_pcm_frames_f32(&sv.dec, want, &mx.mix_tmp));
-                        for (0..got) |k| {
-                            const sl = mx.mix_tmp[k * ch] * g;
-                            const sr = (if (ch > 1) mx.mix_tmp[k * ch + 1] else mx.mix_tmp[k * ch]) * g;
-                            if (into_bus) {
-                                dst[(done + k) * 2] += sl;
-                                dst[(done + k) * 2 + 1] += sr;
-                            } else {
-                                dst[(done + k) * 2] = sl;
-                                dst[(done + k) * 2 + 1] = sr;
+                    while (done < n and !sv.ringing and sv.active) {
+                        var ip: usize = @intFromFloat(sv.src_pos);
+                        if (ip + 1 >= sv.src_len) {
+                            ip = @min(ip, sv.src_len);
+                            const keep = sv.src_len - ip;
+                            std.mem.copyForwards(f32, sv.src[0 .. keep * 2], sv.src[ip * 2 .. sv.src_len * 2]);
+                            sv.src_len = keep;
+                            sv.src_pos -= @floatFromInt(ip);
+                            const want = @min(stream_chunk_frames - keep, mx.mix_tmp.len / ch);
+                            const got = sv.dec.read(&mx.mix_tmp, want);
+                            for (0..got) |k| {
+                                const l = mx.mix_tmp[k * ch];
+                                sv.src[(keep + k) * 2] = l;
+                                sv.src[(keep + k) * 2 + 1] = if (ch > 1) mx.mix_tmp[k * ch + 1] else l;
                             }
-                        }
-                        done += got;
-                        if (got < want) {
-                            if (!sv.loop) {
-                                if (effects != null and effects.?.rings()) sv.ringing = true else sv.active = false;
-                                break;
+                            sv.src_len += got;
+                            if (got > 0) {
+                                empty_reads = 0;
+                                continue;
                             }
-                            if (c.drmp3_seek_to_pcm_frame(&sv.dec, 0) == 0) break;
+                            empty_reads += 1;
+                            if (sv.loop and empty_reads < 2 and sv.dec.rewind()) continue;
+                            if (!sv.loop and effects != null and effects.?.rings()) sv.ringing = true else sv.active = false;
+                            break;
                         }
+                        const t: f32 = @floatCast(sv.src_pos - @as(f64, @floatFromInt(ip)));
+                        const sl = (sv.src[ip * 2] + (sv.src[ip * 2 + 2] - sv.src[ip * 2]) * t) * g;
+                        const sr = (sv.src[ip * 2 + 1] + (sv.src[ip * 2 + 3] - sv.src[ip * 2 + 1]) * t) * g;
+                        if (into_bus) {
+                            dst[done * 2] += sl;
+                            dst[done * 2 + 1] += sr;
+                        } else {
+                            dst[done * 2] = sl;
+                            dst[done * 2 + 1] = sr;
+                        }
+                        done += 1;
+                        sv.src_pos += step;
                     }
                 };
                 const cs = effects orelse continue;
                 const frames = if (sv.ringing) n else done;
                 @memset(mx.block[done * 2 .. frames * 2], 0);
                 const rendered = mx.block[0 .. frames * 2];
-                cs.run(rendered);
-                if (sv.ringing) {
-                    for (rendered) |x| {
-                        if (@abs(x) > silent_peak) break;
-                    } else sv.active = false;
-                }
+                cs.run(rendered, mx.sample_rate);
+                if (sv.ringing and cs.tailEnded(.{ .silent = &sv.silent_run, .rendered = rendered, .sample_rate = mx.sample_rate })) sv.active = false;
                 for (rendered, bus[0..rendered.len]) |x, *y| y.* += x;
             }
             for (&mx.bus_blocks, mx.bus_chains, mx.bus_db) |*b, cs, db| {
@@ -1024,7 +1161,7 @@ pub const Mixer = struct {
                 if (g != 1) {
                     for (b[0 .. n * 2]) |*x| x.* *= g;
                 }
-                cs.run(b[0 .. n * 2]);
+                cs.run(b[0 .. n * 2], mx.sample_rate);
             }
             const sfx = &mx.bus_blocks[@backingInt(Bus.sfx)];
             const ambience = &mx.bus_blocks[@backingInt(Bus.ambience)];
@@ -1068,16 +1205,20 @@ pub const Mixer = struct {
 
     fn cachedSound(mx: *Mixer, files: *const fileio.AssetFiles, path: []const u8) ?*Sound {
         if (mx.sounds.get(path)) |hit| return hit;
-        const found = Sound.load(files, path);
-        if (found == null) log.err("audio: cannot load the sound {s}\n", .{path});
+        const found = Sound.load(files, path) catch |err| blk: {
+            log.err("audio: cannot load the sound {s}: {s}\n", .{ path, @errorName(err) });
+            break :blk null;
+        };
         mx.sounds.put(mx.gpa, mx.gpa.dupe(u8, path) catch return found, found) catch @panic("oom");
         return found;
     }
 
     fn cachedStream(mx: *Mixer, files: *const fileio.AssetFiles, path: []const u8) ?*StreamData {
         if (mx.stream_files.get(path)) |hit| return hit;
-        const found = StreamData.load(files, path);
-        if (found == null) log.err("audio: cannot load the stream {s}\n", .{path});
+        const found = StreamData.load(files, path) catch |err| blk: {
+            log.err("audio: cannot load the stream {s}: {s}\n", .{ path, @errorName(err) });
+            break :blk null;
+        };
         mx.stream_files.put(mx.gpa, mx.gpa.dupe(u8, path) catch return found, found) catch @panic("oom");
         return found;
     }
@@ -1093,8 +1234,8 @@ pub const Mixer = struct {
 
 const Output = struct { mixer: *Mixer };
 
-/// A sound or a stream that a scene file starts. The file name decides which: `.mp3` streams, `.wav` plays as a
-/// sound. It has no position: the sound is heard the same everywhere.
+/// A sound or a stream that a scene file starts. The size of the file decides which: a file over
+/// `stream_threshold_bytes` streams and a smaller one plays as a sound. It has no position: the sound is heard the same everywhere.
 ///
 /// A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again),
 /// to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop
@@ -1103,7 +1244,7 @@ const Output = struct { mixer: *Mixer };
 /// starts. Destroying the entity or removing the component stops the voice.
 pub const AudioSource = struct {
     pub const scene_group = "Audio";
-    /// A `.wav` or `.mp3` file below the asset root.
+    /// A `.wav`, `.mp3` or `.ogg` file below the asset root.
     asset: []const u8 = "",
     /// Volume in dB. 0 plays the file at its own level and negative values are quieter. The Inspector
     /// allows -80 to 12.
@@ -1151,7 +1292,7 @@ pub const AudioSource = struct {
         self.mixer.effects[o.slot] = e;
     }
     pub const scene_hints = .{
-        .asset = .{ .asset = .sound, .ext = .{ ".wav", ".mp3" } },
+        .asset = .{ .asset = .sound, .ext = .{ ".wav", ".mp3", ".ogg" } },
         .volume_db = .{ .min = -80, .max = 12, .step = 0.5 },
     };
 
@@ -1170,7 +1311,7 @@ pub const AudioSource = struct {
     fn startVoice(self: *AudioSource, mx: *Mixer, files: *const fileio.AssetFiles) ?Handle {
         if (self.asset.len == 0) return null;
         self.applied_db = self.volume_db;
-        if (std.mem.endsWith(u8, self.asset, ".mp3")) {
+        if ((files.size(self.asset) orelse 0) > stream_threshold_bytes) {
             const data = mx.cachedStream(files, self.asset) orelse return null;
             return mx.streamWith(.{ .data = data, .o = .{ .volume_db = self.volume_db, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
         }

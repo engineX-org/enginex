@@ -6,10 +6,10 @@ const gpa = std.testing.allocator;
 
 // ANCHOR: play
 fn hitAndMusic(mixer: *audio.Mixer, files: *const e.fileio.AssetFiles) audio.Handle {
-    const hit = audio.Sound.load(files, "audio/sfx/hit_0.wav").?;
+    const hit = audio.Sound.load(files, "audio/sfx/hit_0.wav") catch return .none;
     _ = mixer.play(hit, .{ .volume_db = -3, .pitch = 1.05 });
 
-    const song = audio.StreamData.load(files, "audio/music/title.mp3").?;
+    const song = audio.StreamData.load(files, "audio/music/title.wav") catch return .none;
     const music: audio.Handle = mixer.stream(song, .{ .bus = .music }) orelse .none;
     mixer.fadeOut(music, 2.0);
     return music;
@@ -45,23 +45,67 @@ const Tremolo = struct {
     pub const scene_skip = .{"phase"};
     pub const scene_hints = .{ .depth = .{ .min = 0, .max = 1, .step = 0.01 } };
 
-    pub fn process(t: *Tremolo, block: []f32, channels: u32) void {
-        const step = t.rate_hz / audio.rate;
+    pub fn process(t: *Tremolo, block: []f32, o: audio.ProcessOptions) void {
+        const step = t.rate_hz / @as(f32, @floatFromInt(o.sample_rate));
         var f: usize = 0;
-        while (f + channels <= block.len) : (f += channels) {
+        while (f + o.channels <= block.len) : (f += o.channels) {
             const g = 1 - t.depth * 0.5 * (1 - @cos(2 * std.math.pi * t.phase));
-            for (block[f..][0..channels]) |*x| x.* *= g;
+            for (block[f..][0..o.channels]) |*x| x.* *= g;
             t.phase = @mod(t.phase + step, 1);
         }
     }
 };
 
+// ANCHOR: tail
+const Slapback = struct {
+    const max_frames = 12000;
+
+    seconds: f32 = 0.2,
+    level: f32 = 0.5,
+    line: [max_frames * 2]f32 = @splat(0),
+    at: usize = 0,
+
+    pub const scene_skip = .{ "line", "at" };
+    pub const scene_hints = .{ .seconds = .{ .min = 0.01, .max = 0.25, .step = 0.01 } };
+
+    fn delay(s: *const Slapback, sample_rate: u32) usize {
+        const frames: usize = @intFromFloat(s.seconds * @as(f32, @floatFromInt(sample_rate)));
+        return std.math.clamp(frames, 1, max_frames - 1);
+    }
+
+    pub fn process(s: *Slapback, block: []f32, o: audio.ProcessOptions) void {
+        const back = max_frames - s.delay(o.sample_rate);
+        var f: usize = 0;
+        while (f + 2 <= block.len) : (f += 2) {
+            const heard = ((s.at + back) % max_frames) * 2;
+            const left = block[f];
+            const right = block[f + 1];
+            block[f] += s.line[heard] * s.level;
+            block[f + 1] += s.line[heard + 1] * s.level;
+            s.line[s.at * 2] = left;
+            s.line[s.at * 2 + 1] = right;
+            s.at = (s.at + 1) % max_frames;
+        }
+    }
+
+    pub fn tailFrames(s: *const Slapback, o: audio.ProcessOptions) usize {
+        return s.delay(o.sample_rate);
+    }
+};
+// ANCHOR_END: tail
+
 const Game = struct {
     pub fn install(ctx: *e.app.Ctx) void {
         _ = ctx;
         audio.registerEffect(Tremolo);
+        audio.registerEffect(Slapback);
     }
 };
+
+fn slappedHit(mixer: *audio.Mixer, hit: *const audio.Sound) ?audio.Handle {
+    const params: Slapback = .{ .seconds = 0.15 };
+    return mixer.play(hit, .{ .effects = &.{audio.Effect.of(Slapback, &params)} });
+}
 
 fn wobblyHit(mixer: *audio.Mixer, hit: *const audio.Sound) ?audio.Handle {
     return mixer.play(hit, .{ .effects = &.{audio.Effect.of(Tremolo, &.{ .rate_hz = 8, .depth = 0.8 })} });
@@ -80,7 +124,7 @@ fn wav(frames: u16) [44 + 2 * 64]u8 {
     std.mem.writeInt(u32, b[16..20], 16, .little);
     std.mem.writeInt(u16, b[20..22], 1, .little);
     std.mem.writeInt(u16, b[22..24], 1, .little);
-    std.mem.writeInt(u32, b[24..28], audio.rate, .little);
+    std.mem.writeInt(u32, b[24..28], audio.default_sample_rate, .little);
     std.mem.writeInt(u16, b[34..36], 16, .little);
     @memcpy(b[36..40], "data");
     std.mem.writeInt(u32, b[40..44], 2 * @as(u32, frames), .little);
@@ -99,7 +143,7 @@ const Files = struct {
         try f.tmp.dir.createDirPath(std.testing.io, "audio/sfx");
         try f.tmp.dir.createDirPath(std.testing.io, "audio/music");
         try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "audio/sfx/hit_0.wav", .data = &wav(64) });
-        try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "audio/music/title.mp3", .data = "not decoded without a device" });
+        try f.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "audio/music/title.wav", .data = &wav(64) });
         f.files = .{};
         f.files.setRoot(dir);
     }
@@ -128,7 +172,7 @@ test "audio: bus effects, a one-shot with its own chain and a custom effect chan
     var f: Files = undefined;
     try f.init();
     defer f.tmp.cleanup();
-    const hit = audio.Sound.load(&f.files, "audio/sfx/hit_0.wav").?;
+    const hit = try audio.Sound.load(&f.files, "audio/sfx/hit_0.wav");
     defer {
         e.fileio.alloc.free(hit.pcm);
         e.fileio.alloc.destroy(hit);
@@ -146,7 +190,10 @@ test "audio: bus effects, a one-shot with its own chain and a custom effect chan
                 _ = mixer.play(hit, .{}).?;
             },
             2 => _ = explosion(mixer, hit).?,
-            else => _ = wobblyHit(mixer, hit).?,
+            else => {
+                _ = &slappedHit;
+                _ = wobblyHit(mixer, hit).?;
+            },
         }
         mixer.mix(out, 2);
     }

@@ -51,17 +51,22 @@ in nanoseconds, or 0 when the platform does not say. Paths use `/` on every
 platform.
 
 A platform with its own file system, such as a console, a package or a network
-mount, sets `files.io` to an `e.fileio.AssetIo`. `read`, `size` and `has` then
-go through its two functions, and so does every model, texture and sound the
-engine loads. `modified` returns 0, because an `AssetIo` has no modification
-times:
+mount, sets `files.io` to an `e.fileio.AssetIo`. `read`, `size`, `open` and `has`
+then go through its functions, and so does every model, texture and sound the
+engine loads. A sound long enough to stream is opened once with `open` and read
+in chunks with `readAt`, so the pack never hands over the whole file. `modified`
+returns 0, because an `AssetIo` has no modification times:
 
 ```zig
 {{#include ../../snippets/assets_and_files.zig:io}}
 ```
 
-Both functions run on worker threads while assets stream, so they must be
-thread safe. `read` returns bytes allocated with `e.fileio.alloc`.
+The functions run on worker threads while assets stream, and `readAt` and `close`
+on the audio thread, so they must be thread safe and `readAt` must not block
+for long. `read` returns bytes allocated with `e.fileio.alloc`. `open` returns a
+handle, or null for a file it does not have. `readAt` copies up to `out.len`
+bytes of that file from `offset` and returns how many. `close` releases the
+handle, and is left out for bytes in memory, which `e.fileio.copyAt` reads.
 
 ## User data
 

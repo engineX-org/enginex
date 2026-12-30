@@ -14,7 +14,7 @@ distribution of a game. The engine package that a game fetches carries it.
 | --- | --- | --- | --- |
 | sokol | zlib | the `sokol` package, through the sokol-zig bindings | every build |
 | Box2D 3.2.0 | MIT | the `box2d` package | every build |
-| stb_image, stb_image_write, stb_truetype | MIT or public domain | vendored in `third_party/stb/` | every build |
+| stb_image, stb_image_write, stb_truetype, stb_vorbis | MIT or public domain | vendored in `third_party/stb/` | every build |
 | dr_mp3 | public domain (Unlicense) or MIT-0, with code from minimp3 under CC0 | vendored in `third_party/dr/` | every build |
 | musl, FreeBSD msun, Arm optimized-routines | MIT and the Sun fdlibm notice | ported into `src/det/`, through Zig's compiler_rt | every build |
 | Zig standard library and compiler_rt | MIT | the Zig compiler | every build |

@@ -15,8 +15,8 @@ fn wavBytes(comptime frames: usize) [44 + frames * 2]u8 {
     std.mem.writeInt(u32, b[16..20], 16, .little);
     std.mem.writeInt(u16, b[20..22], 1, .little);
     std.mem.writeInt(u16, b[22..24], 1, .little);
-    std.mem.writeInt(u32, b[24..28], audio.rate, .little);
-    std.mem.writeInt(u32, b[28..32], audio.rate * 2, .little);
+    std.mem.writeInt(u32, b[24..28], audio.default_sample_rate, .little);
+    std.mem.writeInt(u32, b[28..32], audio.default_sample_rate * 2, .little);
     std.mem.writeInt(u16, b[32..34], 2, .little);
     std.mem.writeInt(u16, b[34..36], 16, .little);
     @memcpy(b[36..40], "data");
@@ -25,23 +25,49 @@ fn wavBytes(comptime frames: usize) [44 + frames * 2]u8 {
 }
 
 const short_wav = wavBytes(4410);
-const stream_bytes = "not decoded: the mixer has no device in these tests";
+const tone_mp3 = @embedFile("testdata/audio/tone_48000.mp3");
+
+const padded_mp3_len = tone_mp3.len + audio.stream_threshold_bytes;
 
 fn readFake(_: ?*anyopaque, rel: []const u8) ?[]u8 {
-    const bytes: []const u8 = if (std.mem.endsWith(u8, rel, ".wav")) &short_wav else if (std.mem.endsWith(u8, rel, ".mp3")) stream_bytes else return null;
-    return fileio.alloc.dupe(u8, bytes) catch null;
+    if (std.mem.endsWith(u8, rel, ".mp3")) {
+        const bytes = fileio.alloc.alloc(u8, padded_mp3_len) catch return null;
+        @memcpy(bytes[0..tone_mp3.len], tone_mp3);
+        @memset(bytes[tone_mp3.len..], 0);
+        return bytes;
+    }
+    if (!std.mem.endsWith(u8, rel, ".wav")) return null;
+    return fileio.alloc.dupe(u8, &short_wav) catch null;
 }
 
-fn sizeFake(_: ?*anyopaque, _: []const u8) ?u64 {
-    return null;
+fn sizeFake(_: ?*anyopaque, rel: []const u8) ?u64 {
+    if (std.mem.endsWith(u8, rel, ".mp3")) return padded_mp3_len;
+    return if (std.mem.endsWith(u8, rel, ".wav")) short_wav.len else null;
 }
 
-const fake_files: fileio.AssetFiles = .{ .io = .{ .read = readFake, .size = sizeFake } };
+const mp3_handle: u8 = 1;
+const wav_handle: u8 = 2;
+
+fn openFake(_: ?*anyopaque, rel: []const u8) ?*anyopaque {
+    if (std.mem.endsWith(u8, rel, ".mp3")) return @constCast(&mp3_handle);
+    return if (std.mem.endsWith(u8, rel, ".wav")) @constCast(&wav_handle) else null;
+}
+
+fn readAtFake(_: ?*anyopaque, file: *anyopaque, offset: u64, out: []u8) usize {
+    if (file == @as(*anyopaque, @constCast(&mp3_handle))) {
+        const n = @min(out.len, if (offset < padded_mp3_len) padded_mp3_len - @as(usize, @intCast(offset)) else 0);
+        for (out[0..n], 0..) |*b, i| b.* = if (offset + i < tone_mp3.len) tone_mp3[@intCast(offset + i)] else 0;
+        return n;
+    }
+    return fileio.copyAt(&short_wav, offset, out);
+}
+
+const fake_files: fileio.AssetFiles = .{ .io = .{ .read = readFake, .size = sizeFake, .open = openFake, .readAt = readAtFake } };
 
 test "audio: two callers that stream at once get two voices and stopping one leaves the other" {
     const mx = try audio.Mixer.create(.{ .gpa = alloc });
     defer mx.destroy();
-    const data = audio.StreamData.load(&fake_files, "music/a.mp3").?;
+    const data = try audio.StreamData.load(&fake_files, "music/a.mp3");
     const first = mx.stream(data, .{}).?;
     const second = mx.stream(data, .{ .bus = .ambience }).?;
     try std.testing.expect(first.slot != second.slot);
@@ -55,7 +81,7 @@ test "audio: two callers that stream at once get two voices and stopping one lea
 test "audio: a stale handle does nothing, even after its voice is reused" {
     const mx = try audio.Mixer.create(.{ .gpa = alloc });
     defer mx.destroy();
-    const snd = audio.Sound.load(&fake_files, "sfx/a.wav").?;
+    const snd = try audio.Sound.load(&fake_files, "sfx/a.wav");
     const old = mx.play(snd, .{}).?;
     mx.stop(old);
     const reused = mx.play(snd, .{ .loop = true }).?;
@@ -73,7 +99,7 @@ test "audio: a stale handle does nothing, even after its voice is reused" {
 test "audio: a fade out ends the voice, a sound ends when it is over, a loop does not" {
     const mx = try audio.Mixer.create(.{ .gpa = alloc });
     defer mx.destroy();
-    const snd = audio.Sound.load(&fake_files, "sfx/a.wav").?;
+    const snd = try audio.Sound.load(&fake_files, "sfx/a.wav");
     const faded = mx.play(snd, .{ .loop = true }).?;
     const looped = mx.play(snd, .{ .loop = true }).?;
     const once = mx.play(snd, .{}).?;
@@ -92,7 +118,7 @@ test "audio: two mixers keep their own voices, and a mixer with no device mixes 
     const b = try audio.Mixer.create(.{ .gpa = alloc });
     defer b.destroy();
     a.open(.{ .on = true, .device = false });
-    const snd = audio.Sound.load(&fake_files, "sfx/a.wav").?;
+    const snd = try audio.Sound.load(&fake_files, "sfx/a.wav");
     const h = a.play(snd, .{}).?;
     try std.testing.expectEqual(@as(usize, 1), a.activeVoices());
     try std.testing.expectEqual(@as(usize, 0), b.activeVoices());
@@ -198,12 +224,8 @@ fn toneBytes(comptime frames: usize) [44 + frames * 2]u8 {
 const tone_wav = toneBytes(2048);
 
 fn loadTone() !*audio.Sound {
-    const files: fileio.AssetFiles = .{ .io = .{ .read = struct {
-        fn read(_: ?*anyopaque, _: []const u8) ?[]u8 {
-            return fileio.alloc.dupe(u8, &tone_wav) catch null;
-        }
-    }.read, .size = sizeFake } };
-    return audio.Sound.load(&files, "sfx/tone.wav") orelse error.NoSound;
+    const files: fileio.AssetFiles = .{ .io = tone_io };
+    return audio.Sound.load(&files, "sfx/tone.wav");
 }
 
 fn freeSound(s: *audio.Sound) void {
@@ -217,8 +239,8 @@ const Gain = struct {
 
     pub const scene_skip = .{"blocks"};
 
-    pub fn process(g: *Gain, block: []f32, channels: u32) void {
-        std.debug.assert(channels == 2);
+    pub fn process(g: *Gain, block: []f32, o: audio.ProcessOptions) void {
+        std.debug.assert(o.channels == 2);
         for (block) |*x| x.* *= g.gain;
         g.blocks += 1;
     }
@@ -253,7 +275,7 @@ test "audio: a one-shot takes its bus and its chain and rings out its reverb; th
     try std.testing.expect(mx.isPlaying(h));
     var tail: [1024 * 2]f32 = undefined;
     var blocks: usize = 0;
-    while (mx.isPlaying(h) and blocks < 50 * audio.rate / 1024) : (blocks += 1) mx.mix(&tail, 2);
+    while (mx.isPlaying(h) and blocks < 50 * audio.default_sample_rate / 1024) : (blocks += 1) mx.mix(&tail, 2);
     try std.testing.expect(!mx.isPlaying(h));
     try std.testing.expectEqual(before_mix, .{ counting.allocations, counting.deallocations });
     mx.advance(0);
@@ -423,11 +445,25 @@ fn toneFiles(_: ?*anyopaque, rel: []const u8) ?[]u8 {
     return fileio.alloc.dupe(u8, &tone_wav) catch null;
 }
 
+fn toneSize(_: ?*anyopaque, rel: []const u8) ?u64 {
+    return if (std.mem.endsWith(u8, rel, ".wav")) tone_wav.len else null;
+}
+
+fn toneOpen(_: ?*anyopaque, rel: []const u8) ?*anyopaque {
+    return if (std.mem.endsWith(u8, rel, ".wav")) @constCast(&wav_handle) else null;
+}
+
+fn toneReadAt(_: ?*anyopaque, _: *anyopaque, offset: u64, out: []u8) usize {
+    return fileio.copyAt(&tone_wav, offset, out);
+}
+
+const tone_io: fileio.AssetIo = .{ .read = toneFiles, .size = toneSize, .open = toneOpen, .readAt = toneReadAt };
+
 test "audio: an AudioSource plays a custom effect a game set from a stack value that went out of scope" {
     var h = try app.Harness(Game).init(alloc, .{
         .name = "audio-test",
         .assets = false,
-        .asset_io = .{ .read = toneFiles, .size = sizeFake },
+        .asset_io = tone_io,
         .audio = false,
         .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = stack_scene } },
     });
@@ -452,4 +488,502 @@ test "audio: an AudioSource plays a custom effect a game set from a stack value 
     var plain: [1024 * 2]f32 = undefined;
     plain_mx.mix(&plain, 2);
     for (plain, out) |a, b| try std.testing.expectEqual(a * 0.5, b);
+}
+
+const Wave = struct {
+    rate: u32,
+    frames: usize,
+    channels: u16 = 1,
+    bits: u16 = 16,
+    tag: u16 = 1,
+    hz: f64 = 440,
+    dc: ?f64 = null,
+};
+
+fn makeWav(w: Wave) ![]u8 {
+    const width: usize = w.bits / 8;
+    const data_len = w.frames * w.channels * width;
+    const b = try alloc.alloc(u8, 44 + data_len);
+    @memset(b[0..44], 0);
+    @memcpy(b[0..4], "RIFF");
+    std.mem.writeInt(u32, b[4..8], @intCast(36 + data_len), .little);
+    @memcpy(b[8..16], "WAVEfmt ");
+    std.mem.writeInt(u32, b[16..20], 16, .little);
+    std.mem.writeInt(u16, b[20..22], w.tag, .little);
+    std.mem.writeInt(u16, b[22..24], w.channels, .little);
+    std.mem.writeInt(u32, b[24..28], w.rate, .little);
+    std.mem.writeInt(u32, b[28..32], @intCast(w.rate * w.channels * width), .little);
+    std.mem.writeInt(u16, b[32..34], @intCast(w.channels * width), .little);
+    std.mem.writeInt(u16, b[34..36], w.bits, .little);
+    @memcpy(b[36..40], "data");
+    std.mem.writeInt(u32, b[40..44], @intCast(data_len), .little);
+    for (0..w.frames) |i| {
+        const t = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(w.rate));
+        const left = w.dc orelse 0.5 * @sin(2 * std.math.pi * w.hz * t);
+        for (0..w.channels) |ch| {
+            const v = if (ch == 0) left else left * 0.5;
+            const at = b[44 + (i * w.channels + ch) * width ..];
+            switch (w.tag * 100 + w.bits) {
+                108 => at[0] = @intFromFloat(@round(128 + v * 127)),
+                116 => std.mem.writeInt(i16, at[0..2], @intFromFloat(@round(v * 32767)), .little),
+                124 => std.mem.writeInt(i24, at[0..3], @intFromFloat(@round(v * 8388607)), .little),
+                132 => std.mem.writeInt(i32, at[0..4], @intFromFloat(@round(v * 2147483647)), .little),
+                332 => std.mem.writeInt(u32, at[0..4], @bitCast(@as(f32, @floatCast(v))), .little),
+                364 => std.mem.writeInt(u64, at[0..8], @bitCast(v), .little),
+                else => {},
+            }
+        }
+    }
+    return b;
+}
+
+const Files = struct {
+    names: std.ArrayList([]const u8) = .empty,
+    bytes: std.ArrayList([]u8) = .empty,
+    whole_reads: u32 = 0,
+    opens: u32 = 0,
+    closes: u32 = 0,
+    ranged_reads: u64 = 0,
+    ranged_bytes: u64 = 0,
+    largest_range: usize = 0,
+
+    fn put(f: *Files, name: []const u8, bytes: []u8) !void {
+        try f.names.append(alloc, name);
+        try f.bytes.append(alloc, bytes);
+    }
+
+    fn putCopy(f: *Files, name: []const u8, bytes: []const u8) !void {
+        try f.put(name, try alloc.dupe(u8, bytes));
+    }
+
+    fn deinit(f: *Files) void {
+        for (f.bytes.items) |b| alloc.free(b);
+        f.names.deinit(alloc);
+        f.bytes.deinit(alloc);
+    }
+
+    fn find(f: *const Files, rel: []const u8) ?[]u8 {
+        for (f.names.items, f.bytes.items) |n, b| if (std.mem.eql(u8, n, rel)) return b;
+        return null;
+    }
+
+    fn read(ctx: ?*anyopaque, rel: []const u8) ?[]u8 {
+        const f: *Files = @ptrCast(@alignCast(ctx));
+        f.whole_reads += 1;
+        return fileio.alloc.dupe(u8, f.find(rel) orelse return null) catch null;
+    }
+
+    fn size(ctx: ?*anyopaque, rel: []const u8) ?u64 {
+        const f: *const Files = @ptrCast(@alignCast(ctx));
+        return (f.find(rel) orelse return null).len;
+    }
+
+    fn open(ctx: ?*anyopaque, rel: []const u8) ?*anyopaque {
+        const f: *Files = @ptrCast(@alignCast(ctx));
+        for (f.names.items, f.bytes.items) |n, *b| if (std.mem.eql(u8, n, rel)) {
+            f.opens += 1;
+            return @ptrCast(b);
+        };
+        return null;
+    }
+
+    fn close(ctx: ?*anyopaque, _: *anyopaque) void {
+        const f: *Files = @ptrCast(@alignCast(ctx));
+        f.closes += 1;
+    }
+
+    fn readAt(ctx: ?*anyopaque, file: *anyopaque, offset: u64, out: []u8) usize {
+        const f: *Files = @ptrCast(@alignCast(ctx));
+        const bytes: *const []u8 = @ptrCast(@alignCast(file));
+        const got = fileio.copyAt(bytes.*, offset, out);
+        f.ranged_reads += 1;
+        f.ranged_bytes += got;
+        f.largest_range = @max(f.largest_range, out.len);
+        return got;
+    }
+
+    fn assets(f: *Files) fileio.AssetFiles {
+        return .{ .io = .{ .ctx = f, .read = read, .size = size, .open = open, .readAt = readAt, .close = close } };
+    }
+};
+
+fn pullOneShot(mx: *audio.Mixer, h: audio.Handle, left: *std.ArrayList(f32)) !void {
+    var block: [1024 * 2]f32 = undefined;
+    while (mx.isPlaying(h) and left.items.len < 4 * mx.sample_rate) {
+        mx.mix(&block, 2);
+        for (0..1024) |k| try left.append(alloc, block[k * 2]);
+    }
+}
+
+fn crossings(samples: []const f32) usize {
+    var n: usize = 0;
+    var side: f32 = 0;
+    for (samples) |x| {
+        if (@abs(x) < 0.1) continue;
+        if (side != 0 and (x < 0) != (side < 0)) n += 1;
+        side = x;
+    }
+    return n;
+}
+
+const tone_ogg_22k = @embedFile("testdata/audio/tone_22050.ogg");
+const tone_ogg_48k = @embedFile("testdata/audio/tone_48000.ogg");
+const tone_mp3_22k = @embedFile("testdata/audio/tone_22050.mp3");
+
+test "audio: one second of a 440 Hz tone at 22.05 kHz and at 48 kHz, as WAV, OGG and MP3, lasts a second and sounds at 440 Hz in the mix" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.put("wav_22050.wav", try makeWav(.{ .rate = 22050, .frames = 22050 }));
+    try files.put("wav_48000.wav", try makeWav(.{ .rate = 48000, .frames = 48000 }));
+    try files.putCopy("ogg_22050.ogg", tone_ogg_22k);
+    try files.putCopy("ogg_48000.ogg", tone_ogg_48k);
+    try files.putCopy("mp3_22050.mp3", tone_mp3_22k);
+    try files.putCopy("mp3_48000.mp3", tone_mp3);
+    const asset_files = files.assets();
+
+    const mx = try audio.Mixer.create(.{ .gpa = alloc });
+    defer mx.destroy();
+    mx.open(.{ .on = true, .device = false });
+    for (files.names.items) |name| {
+        const snd = try audio.Sound.load(&asset_files, name);
+        defer freeSound(snd);
+        const want_rate: u32 = if (std.mem.find(u8, name, "22050") != null) 22050 else 48000;
+        try std.testing.expectEqual(want_rate, snd.sample_rate);
+        const slack: f64 = if (std.mem.endsWith(u8, name, ".mp3")) 0.12 else 0.06;
+        const seconds = @as(f64, @floatFromInt(snd.frames)) / @as(f64, @floatFromInt(snd.sample_rate));
+        try std.testing.expectApproxEqAbs(@as(f64, 1.0), seconds, slack);
+
+        var left: std.ArrayList(f32) = .empty;
+        defer left.deinit(alloc);
+        try pullOneShot(mx, mx.play(snd, .{}).?, &left);
+        const played = @as(f64, @floatFromInt(left.items.len)) / @as(f64, @floatFromInt(mx.sample_rate));
+        try std.testing.expectApproxEqAbs(@as(f64, 1.0), played, slack + 0.03);
+        const found = crossings(left.items);
+        try std.testing.expectApproxEqAbs(@as(f64, 880), @as(f64, @floatFromInt(found)), 12);
+    }
+}
+
+test "audio: a WAV of any supported bit depth decodes to the same tone, and a stereo one keeps its channels" {
+    var files: Files = .{};
+    defer files.deinit();
+    const encodings = [_]Wave{
+        .{ .rate = 22050, .frames = 2205, .bits = 16 },
+        .{ .rate = 22050, .frames = 2205, .bits = 8 },
+        .{ .rate = 22050, .frames = 2205, .bits = 24 },
+        .{ .rate = 22050, .frames = 2205, .bits = 32 },
+        .{ .rate = 22050, .frames = 2205, .bits = 32, .tag = 3 },
+        .{ .rate = 22050, .frames = 2205, .bits = 64, .tag = 3 },
+        .{ .rate = 22050, .frames = 2205, .bits = 16, .channels = 2 },
+    };
+    var names: [encodings.len][16]u8 = undefined;
+    for (encodings, &names, 0..) |w, *name, i| {
+        const n = try std.mem.print(name, "e{d}.wav", .{i});
+        try files.put(n, try makeWav(w));
+    }
+    const asset_files = files.assets();
+    const reference = try audio.Sound.load(&asset_files, "e0.wav");
+    defer freeSound(reference);
+    for (encodings, files.names.items) |w, name| {
+        const snd = try audio.Sound.load(&asset_files, name);
+        defer freeSound(snd);
+        try std.testing.expectEqual(@as(usize, 2205), snd.frames);
+        try std.testing.expectEqual(@as(u32, w.channels), snd.channels);
+        const tolerance: i32 = if (w.bits == 8) 300 else 4;
+        for (0..snd.frames) |i| {
+            const got: i32 = snd.pcm[i * w.channels];
+            const want: i32 = reference.pcm[i];
+            try std.testing.expect(@abs(got - want) <= tolerance);
+            if (w.channels == 2) try std.testing.expect(@abs(@as(i32, snd.pcm[i * 2 + 1]) - @divTrunc(want, 2)) <= tolerance);
+        }
+    }
+}
+
+test "audio: a file the mixer cannot read says why" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.put("adpcm.wav", try makeWav(.{ .rate = 22050, .frames = 100, .tag = 2 }));
+    try files.put("surround.wav", try makeWav(.{ .rate = 22050, .frames = 100, .channels = 6 }));
+    try files.putCopy("garbage.ogg", "OggS not a vorbis stream at all");
+    try files.putCopy("garbage.mp3", "this is not an mp3 file");
+    try files.putCopy("song.flac", "fLaC");
+    const asset_files = files.assets();
+    const expected = [_]struct { name: []const u8, err: anyerror }{
+        .{ .name = "adpcm.wav", .err = error.UnsupportedWavEncoding },
+        .{ .name = "surround.wav", .err = error.UnsupportedChannels },
+        .{ .name = "garbage.ogg", .err = error.Corrupt },
+        .{ .name = "garbage.mp3", .err = error.Corrupt },
+        .{ .name = "song.flac", .err = error.UnsupportedFormat },
+        .{ .name = "missing.wav", .err = error.FileNotFound },
+    };
+    for (expected) |e| {
+        try std.testing.expectError(e.err, audio.Sound.load(&asset_files, e.name));
+        try std.testing.expectError(e.err, audio.StreamData.load(&asset_files, e.name));
+    }
+}
+
+test "audio: a loop has no gap at its point, played whole or streamed" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.put("dc.wav", try makeWav(.{ .rate = 22050, .frames = 777, .dc = 0.5 }));
+    const asset_files = files.assets();
+    const snd = try audio.Sound.load(&asset_files, "dc.wav");
+    defer freeSound(snd);
+    const data = try audio.StreamData.load(&asset_files, "dc.wav");
+    defer data.destroy();
+
+    const mx = try audio.Mixer.create(.{ .gpa = alloc });
+    defer mx.destroy();
+    mx.open(.{ .on = true, .device = false });
+    var whole: [8192 * 2]f32 = undefined;
+    const playing = mx.play(snd, .{ .loop = true }).?;
+    mixAll(mx, &whole);
+    var streamed: [8192 * 2]f32 = undefined;
+    mx.stop(playing);
+    _ = mx.stream(data, .{ .bus = .sfx }).?;
+    mixAll(mx, &streamed);
+    for (whole, streamed) |a, b| {
+        try std.testing.expectApproxEqAbs(@as(f32, 0.5), a, 1e-4);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.5), b, 1e-4);
+    }
+}
+
+test "audio: a long track streams in chunks: it mixes the same as the track decoded whole, across its loop, reads its file in small chunks through one open file and never whole, closes it when stopped, and the mixer allocates nothing" {
+    var files: Files = .{};
+    defer files.deinit();
+    const seconds = 70;
+    try files.put("long.wav", try makeWav(.{ .rate = 22050, .frames = seconds * 22050, .channels = 2, .hz = 261.6 }));
+    const asset_files = files.assets();
+    try std.testing.expect(files.find("long.wav").?.len > audio.stream_threshold_bytes);
+    const snd = try audio.Sound.load(&asset_files, "long.wav");
+    defer freeSound(snd);
+    const data = try audio.StreamData.load(&asset_files, "long.wav");
+    defer data.destroy();
+
+    const file_len = files.find("long.wav").?.len;
+    files.ranged_reads = 0;
+    files.opens = 0;
+    files.closes = 0;
+    files.ranged_bytes = 0;
+    files.largest_range = 0;
+    var counting = std.testing.FailingAllocator.init(alloc, .{});
+    const whole_mx = try audio.Mixer.create(.{ .gpa = alloc });
+    defer whole_mx.destroy();
+    const stream_mx = try audio.Mixer.create(.{ .gpa = counting.allocator() });
+    defer stream_mx.destroy();
+    whole_mx.open(.{ .on = true, .device = false });
+    stream_mx.open(.{ .on = true, .device = false });
+    _ = whole_mx.play(snd, .{ .loop = true, .volume_db = -6 }).?;
+    const h = stream_mx.stream(data, .{ .volume_db = -6, .bus = .sfx }).?;
+    const made = counting.allocations;
+
+    var a: [1024 * 2]f32 = undefined;
+    var b: [1024 * 2]f32 = undefined;
+    const blocks = (seconds + 5) * audio.default_sample_rate / 1024;
+    var loud: f32 = 0;
+    for (0..blocks) |block| {
+        if (block == 10 * audio.default_sample_rate / 1024) {
+            try std.testing.expect(files.ranged_bytes < file_len / 4);
+        }
+        whole_mx.mix(&a, 2);
+        stream_mx.mix(&b, 2);
+        for (a, b) |x, y| {
+            try std.testing.expectApproxEqAbs(x, y, 1e-4);
+            loud = @max(loud, @abs(y));
+        }
+    }
+    try std.testing.expect(stream_mx.isPlaying(h));
+    try std.testing.expect(loud > 0.1);
+    try std.testing.expectEqual(made, counting.allocations);
+    try std.testing.expectEqual(@as(u32, 0), files.whole_reads);
+    try std.testing.expect(files.largest_range <= 4096);
+    try std.testing.expect(files.ranged_bytes > file_len);
+    try std.testing.expect(files.ranged_bytes < file_len * 2);
+    try std.testing.expect(files.ranged_reads > 1000);
+    try std.testing.expectEqual(@as(u32, 1), files.opens);
+    try std.testing.expectEqual(@as(u32, 0), files.closes);
+    stream_mx.stop(h);
+    try std.testing.expectEqual(@as(u32, 1), files.closes);
+}
+
+test "audio: an AudioSource streams a file over the threshold and plays a smaller one whole" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.put("big.wav", try makeWav(.{ .rate = 22050, .frames = audio.stream_threshold_bytes / 2 + 1000 }));
+    try files.put("small.wav", try makeWav(.{ .rate = 22050, .frames = 1000 }));
+    const text: [:0]const u8 =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "a", .components = .{ .AudioSource = .{ .asset = "big.wav", .loop = true } } },
+        \\    .{ .id = 2, .name = "b", .components = .{ .AudioSource = .{ .asset = "small.wav", .loop = true } } },
+        \\} }
+    ;
+    var h = try app.Harness(Game).init(alloc, .{
+        .name = "audio-test",
+        .assets = false,
+        .asset_io = files.assets().io,
+        .audio = false,
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = text } },
+    });
+    defer h.deinit();
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 2), h.ctx.audio.activeVoices());
+    try std.testing.expectEqual(@as(usize, 1), h.ctx.audio.activeStreams());
+}
+
+test "audio: a 440 Hz tone keeps its pitch and length whatever the rate of the mixer, for a sound and a stream" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.put("a.wav", try makeWav(.{ .rate = 22050, .frames = 22050 }));
+    try files.put("b.wav", try makeWav(.{ .rate = 48000, .frames = 48000 }));
+    try files.putCopy("c.ogg", tone_ogg_22k);
+    try files.putCopy("d.mp3", tone_mp3);
+    const asset_files = files.assets();
+    for ([_]u32{ 44100, 48000 }) |mixer_rate| {
+        for (files.names.items) |name| {
+            const mx = try audio.Mixer.create(.{ .gpa = alloc });
+            defer mx.destroy();
+            mx.open(.{ .on = true, .device = false, .sample_rate = mixer_rate });
+            try std.testing.expectEqual(mixer_rate, mx.sample_rate);
+            const snd = try audio.Sound.load(&asset_files, name);
+            defer freeSound(snd);
+            const data = try audio.StreamData.load(&asset_files, name);
+            defer data.destroy();
+            for (0..2) |kind| {
+                const h = if (kind == 0) mx.play(snd, .{}).? else mx.stream(data, .{ .loop = false, .bus = .ambience }).?;
+                var left: std.ArrayList(f32) = .empty;
+                defer left.deinit(alloc);
+                var block: [1024 * 2]f32 = undefined;
+                while (mx.isPlaying(h) and left.items.len < 4 * mixer_rate) {
+                    mx.mix(&block, 2);
+                    for (0..1024) |k| try left.append(alloc, block[k * 2]);
+                }
+                const played = @as(f64, @floatFromInt(left.items.len)) / @as(f64, @floatFromInt(mixer_rate));
+                try std.testing.expectApproxEqAbs(@as(f64, 1.0), played, 0.2);
+                const found = crossings(left.items);
+                try std.testing.expectApproxEqAbs(@as(f64, 880), @as(f64, @floatFromInt(found)), 12);
+                mx.stop(h);
+            }
+        }
+    }
+}
+
+test "audio: a reverb's first echo arrives at the same time in seconds at 44.1 and 48 kHz" {
+    var files: Files = .{};
+    defer files.deinit();
+    var first_echo: [2]f64 = undefined;
+    for ([_]u32{ 44100, 48000 }, &first_echo) |mixer_rate, *echo| {
+        const wav = try makeWav(.{ .rate = mixer_rate, .frames = 8, .dc = 0 });
+        std.mem.writeInt(i16, wav[44..46], 20000, .little);
+        files.deinit();
+        files = .{};
+        try files.put("click.wav", wav);
+        const asset_files = files.assets();
+        const snd = try audio.Sound.load(&asset_files, "click.wav");
+        defer freeSound(snd);
+        const mx = try audio.Mixer.create(.{ .gpa = alloc });
+        defer mx.destroy();
+        mx.open(.{ .on = true, .device = false, .sample_rate = mixer_rate });
+        _ = mx.play(snd, .{ .effects = &.{.{ .reverb = .{ .dry = 0, .wet = 0.5 } }} }).?;
+        var out: [4096 * 2]f32 = undefined;
+        var at: usize = 0;
+        while (at < 4096) : (at += 1024) mx.mix(out[at * 2 ..][0 .. 1024 * 2], 2);
+        const found = for (0..4096) |k| {
+            if (out[k * 2] != 0) break k;
+        } else return error.NoEcho;
+        echo.* = @as(f64, @floatFromInt(found)) / @as(f64, @floatFromInt(mixer_rate));
+    }
+    try std.testing.expectApproxEqAbs(1116.0 / 44100.0, first_echo[0], 0.0002);
+    try std.testing.expectApproxEqAbs(first_echo[0], first_echo[1], 0.0002);
+}
+
+test "audio: a short sound through a wet-only reverb still echoes, and its voice ends once the tail has died" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.put("click.wav", try makeWav(.{ .rate = 44100, .frames = 8, .dc = 0.5 }));
+    const asset_files = files.assets();
+    const snd = try audio.Sound.load(&asset_files, "click.wav");
+    defer freeSound(snd);
+    const mx = try audio.Mixer.create(.{ .gpa = alloc });
+    defer mx.destroy();
+    mx.open(.{ .on = true, .device = false });
+    const h = mx.play(snd, .{ .effects = &.{.{ .reverb = .{ .dry = 0, .wet = 0.5 } }} }).?;
+    var out: [1024 * 2]f32 = undefined;
+    var blocks: usize = 0;
+    var echoed = false;
+    while (mx.isPlaying(h) and blocks < 30 * 44100 / 1024) : (blocks += 1) {
+        mx.mix(&out, 2);
+        for (out) |x| echoed = echoed or x != 0;
+    }
+    try std.testing.expect(echoed);
+    try std.testing.expect(!mx.isPlaying(h));
+    try std.testing.expectEqual(@as(usize, 0), mx.activeVoices());
+}
+
+const Repeat = struct {
+    seconds: f32 = 0.1,
+    line: [8192 * 2]f32 = @splat(0),
+    at: usize = 0,
+
+    pub const scene_skip = .{ "line", "at" };
+
+    fn delay(e: *const Repeat, sample_rate: u32) usize {
+        return @min(@as(usize, @intFromFloat(e.seconds * @as(f32, @floatFromInt(sample_rate)))), 8191);
+    }
+
+    pub fn process(e: *Repeat, block: []f32, o: audio.ProcessOptions) void {
+        const back = 8192 - e.delay(o.sample_rate);
+        var f: usize = 0;
+        while (f + 2 <= block.len) : (f += 2) {
+            const heard = ((e.at + back) % 8192) * 2;
+            const dry = .{ block[f], block[f + 1] };
+            block[f] = e.line[heard];
+            block[f + 1] = e.line[heard + 1];
+            e.line[e.at * 2] = dry[0];
+            e.line[e.at * 2 + 1] = dry[1];
+            e.at = (e.at + 1) % 8192;
+        }
+    }
+
+    pub fn tailFrames(e: *const Repeat, o: audio.ProcessOptions) usize {
+        return e.delay(o.sample_rate);
+    }
+};
+
+const Blink = struct {
+    seconds: f32 = 0.1,
+    pub fn process(_: *Blink, block: []f32, _: audio.ProcessOptions) void {
+        _ = block;
+    }
+};
+
+test "audio: a custom effect with a delay longer than a block keeps its voice until its echo has played, and one without a declared tail does not" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.put("click.wav", try makeWav(.{ .rate = 44100, .frames = 8, .dc = 0.5 }));
+    const asset_files = files.assets();
+    const snd = try audio.Sound.load(&asset_files, "click.wav");
+    defer freeSound(snd);
+    const mx = try audio.Mixer.create(.{ .gpa = alloc });
+    defer mx.destroy();
+    mx.open(.{ .on = true, .device = false });
+    const delay_frames = 4410;
+
+    const h = mx.play(snd, .{ .effects = &.{audio.Effect.of(Repeat, &.{ .seconds = 0.1 })} }).?;
+    var out: [1024 * 2]f32 = undefined;
+    var at: usize = 0;
+    var echo_at: ?usize = null;
+    while (mx.isPlaying(h) and at < 44100) : (at += 1024) {
+        mx.mix(&out, 2);
+        for (0..1024) |k| {
+            if (out[k * 2] != 0 and echo_at == null) echo_at = at + k;
+        }
+    }
+    try std.testing.expectEqual(@as(?usize, delay_frames), echo_at);
+    try std.testing.expect(!mx.isPlaying(h));
+    try std.testing.expect(at > delay_frames);
+
+    const undeclared = mx.play(snd, .{ .effects = &.{audio.Effect.of(Blink, &.{})} }).?;
+    mx.mix(&out, 2);
+    mx.mix(&out, 2);
+    mx.mix(&out, 2);
+    try std.testing.expect(!mx.isPlaying(undeclared));
 }
