@@ -92,8 +92,8 @@ const gate_timeline =
 
 const options: e.app.Options = .{
     .name = "tweens-doc",
-    .scene = "scenes/main.scene",
     .files = &.{
+        .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" },
         .{ .path = "scenes/main.scene", .bytes = @embedFile("tweens_and_timelines.scene") },
         .{ .path = "anim/gate.timeline", .bytes = gate_timeline },
     },

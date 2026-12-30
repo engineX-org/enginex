@@ -59,7 +59,7 @@ const scene =
 ;
 
 test "2d meshes: a Mesh2D of a scene is drawn at its entity by one draw call per canvas" {
-    var h = try e.app.Harness(Game).init(gpa, .{ .name = "meshes-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = scene }}, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "meshes-2d-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = scene } }, .assets = false, .audio = false });
     defer h.deinit();
     try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = @embedFile("lights_2d.zon") }));
     const cv = h.ctx.gfx.layer("world");

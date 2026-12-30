@@ -6,6 +6,7 @@ const Transform2D = e.transform.Transform2D;
 const gpa = std.testing.allocator;
 
 const files = [_]scene.EmbeddedFile{
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/title.scene\" }" },
     .{ .path = "scenes/level.scene", .bytes = @embedFile("project/scenes/level.scene") },
     .{ .path = "scenes/title.scene", .bytes = @embedFile("project/scenes/title.scene") },
     .{ .path = "scenes/hud.scene", .bytes = @embedFile("project/scenes/hud.scene") },
@@ -126,7 +127,7 @@ const Levels = struct {
     }
 };
 
-const options: e.app.Options = .{ .name = "levels", .scene = "scenes/title.scene", .files = &files, .assets = false, .audio = false };
+const options: e.app.Options = .{ .name = "levels", .files = &files, .assets = false, .audio = false };
 // ANCHOR_END: runner
 
 test "scenes: a runner game changes its scene through ctx.scenes, and a reload keeps it" {

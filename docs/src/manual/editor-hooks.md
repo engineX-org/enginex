@@ -1,7 +1,7 @@
 # Editor hooks
 
-The editor works with any game that the runner runs. A game that sets
-`Options.scene` needs nothing more: the runner owns the world and the scene and
+The editor works with any game that the runner runs. A game whose
+`project.zon` names a `.start_scene` needs nothing more: the runner owns the world and the scene and
 hands them to the editor. Optional methods on the game type let it tell the
 editor more about its own components.
 
@@ -31,7 +31,7 @@ methods other than `editorScript` take the run's `ctx` after the game:
 
 | Field | Meaning |
 | --- | --- |
-| `scene_path` | The scene file, relative to the source folder. The runner sets it from `Options.scene`. |
+| `scene_path` | The scene file, relative to the source folder. The runner sets it from the start scene of `project.zon`. |
 | `source_dir` | The folder of the scene and prefab files: the project folder the build recorded. |
 | `new_entity_components` | The components, by name, that a new empty entity starts with. `.{"Transform3D"}` for a 3D game. |
 | `grid` | World units between grid lines of the 2D Scene view, and the snap step. |
@@ -48,7 +48,7 @@ fields, but has no moving, no parenting and no context placement.
 
 ## A game that owns its world
 
-A game with `Options.scene = null` makes its own world, and is its own editor
+A game whose `project.zon` names no `.start_scene` makes its own world, and is its own editor
 host. It has these four methods, without `ctx`, and the optional methods above
 without `ctx` too:
 

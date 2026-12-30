@@ -115,7 +115,6 @@ pub fn push(world: *e.ecs.World, dt: f32, move: Move) void {
 // ANCHOR: options
 pub const options: e.app.Options = .{
     .name = "post-effect",
-    .scene = "scenes/main.scene",
     .graph = "post_effect.zon",
     .files = @import("game_files").files,
     .audio = false,

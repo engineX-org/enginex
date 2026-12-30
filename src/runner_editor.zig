@@ -16,7 +16,8 @@ fn selfHosted(G: type) bool {
 pub fn options(R: type, G: type, r: *R) editor.Options {
     const o: editor.Options = .{
         .host = if (comptime selfHosted(G)) null else host(R, G, r),
-        .scene_path = if (r.opts.scene != null) r.sceneFile() else "",
+        .scene_path = if (r.project.start_scene.len != 0) r.sceneFile() else "",
+        .actions = R.action_names,
         .new_entity_components = r.opts.editor.new_entity_components,
         .grid = r.opts.editor.grid,
         .world_layer = r.opts.editor.world_layer,

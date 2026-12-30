@@ -18,8 +18,7 @@ const Game = struct {
 
 const options: e.app.Options = .{
     .name = "ssr-doc",
-    .scene = "scenes/main.scene",
-    .files = &.{.{ .path = "scenes/main.scene", .bytes = @embedFile("screen_space_reflections.scene") }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = @embedFile("screen_space_reflections.scene") } },
     .assets = false,
     .audio = false,
 };

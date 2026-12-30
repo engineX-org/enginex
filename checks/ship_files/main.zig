@@ -14,7 +14,6 @@ const Game = struct {
 
 pub const options: e.app.Options = .{
     .name = "ship-files",
-    .scene = "scenes/main.scene",
     .files = game_files.files,
     .assets = false,
     .audio = false,

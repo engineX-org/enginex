@@ -8,7 +8,7 @@ const materials = [_]e.rendergraph.host.EmbeddedFile{
     .{ .name = "materials/pbr.material", .text = @embedFile("materials/pbr.material") },
 };
 
-const scene_files = [_]e.scene.EmbeddedFile{.{ .path = "scenes/particles.scene", .bytes = @embedFile("particles.scene") }};
+const scene_files = [_]e.scene.EmbeddedFile{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/particles.scene\" }" }, .{ .path = "scenes/particles.scene", .bytes = @embedFile("particles.scene") } };
 
 // ANCHOR: enable
 fn enableParticles(ctx: *e.app.Ctx) !void {
@@ -29,7 +29,7 @@ test "particles: the graph of the page has the stage off until it is switched on
 }
 
 test "particles: the emitter and the trail of the page's scene hold the values the page gives" {
-    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "particles-doc", .scene = "scenes/particles.scene", .files = &scene_files, .assets = false, .audio = false });
+    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "particles-doc", .files = &scene_files, .assets = false, .audio = false });
     defer h.deinit();
     var emitters = h.ctx.world.query(.{e.render3d.GpuParticles3D}).chunks();
     const p = emitters.next().?.slice(e.render3d.GpuParticles3D)[0];

@@ -21,8 +21,8 @@ fn hit(world: *e.ecs.World, hero: e.ecs.Entity) void {
 
 const options: e.app.Options = .{
     .name = "sprite-animation-doc",
-    .scene = "scenes/main.scene",
     .files = &.{
+        .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" },
         .{ .path = "scenes/main.scene", .bytes = @embedFile("sprite_animation.scene") },
         .{ .path = "anim/hero.anim2d", .bytes = @embedFile("sprite_animation.anim2d") },
     },

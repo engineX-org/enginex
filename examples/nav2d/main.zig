@@ -256,13 +256,10 @@ pub const Game = struct {
 
 pub const options: e.app.Options = .{
     .name = "nav2d",
-    .scene = level.scene_path,
     .world_update = .game,
     .graph = "nav2d.zon",
     .files = @import("game_files").files,
     .audio = false,
-    .width = 1600,
-    .height = 900,
     .editor = .{ .new_entity_components = &.{"Transform2D"}, .grid = 20 },
 };
 

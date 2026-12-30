@@ -7,6 +7,7 @@ const World = e.ecs.World;
 const Entity = e.ecs.Entity;
 
 const files = [_]e.scene.EmbeddedFile{
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" },
     .{ .path = "scenes/main.scene", .bytes = ".{ .version = 1, .entities = .{} }" },
     .{ .path = "anim/hero.animgraph", .bytes = @embedFile("animation-graph.animgraph") },
     .{ .path = "anim/broken.animgraph", .bytes =
@@ -59,7 +60,7 @@ fn swung(w: *World) bool {
 }
 // ANCHOR_END: game
 
-const options: e.app.Options = .{ .name = "animation-graph-doc", .scene = "scenes/main.scene", .files = &files, .assets = false, .audio = false };
+const options: e.app.Options = .{ .name = "animation-graph-doc", .files = &files, .assets = false, .audio = false };
 
 fn open() !e.app.Harness(Game) {
     var h = try e.app.Harness(Game).init(std.testing.allocator, options);

@@ -19,16 +19,14 @@ const Game = struct {
 
 const sky_options: e.app.Options = .{
     .name = "environment-doc",
-    .scene = "scenes/main.scene",
-    .files = &.{.{ .path = "scenes/main.scene", .bytes = @embedFile("environment.scene") }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = @embedFile("environment.scene") } },
     .assets = false,
     .audio = false,
 };
 
 const fog_options: e.app.Options = .{
     .name = "environment-fog-doc",
-    .scene = "scenes/main.scene",
-    .files = &.{.{ .path = "scenes/main.scene", .bytes = @embedFile("environment_fog.scene") }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = @embedFile("environment_fog.scene") } },
     .assets = false,
     .audio = false,
 };

@@ -119,8 +119,7 @@ fn sceneGame() !app.Harness(Game) {
         .assets = false,
         .asset_io = fake_files.io,
         .audio = false,
-        .scene = "main.scene",
-        .files = &.{.{ .path = "main.scene", .bytes = scene_text }},
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = scene_text } },
     });
 }
 
@@ -333,8 +332,7 @@ test "audio: an AudioSource chain with a custom effect loads from a scene, saves
         .assets = false,
         .asset_io = fake_files.io,
         .audio = false,
-        .scene = "main.scene",
-        .files = &.{.{ .path = "main.scene", .bytes = chain_scene }},
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = chain_scene } },
     });
     defer h.deinit();
     h.tick(1);
@@ -431,8 +429,7 @@ test "audio: an AudioSource plays a custom effect a game set from a stack value 
         .assets = false,
         .asset_io = .{ .read = toneFiles, .size = sizeFake },
         .audio = false,
-        .scene = "main.scene",
-        .files = &.{.{ .path = "main.scene", .bytes = stack_scene }},
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = stack_scene } },
     });
     defer h.deinit();
     const src = h.ctx.world.get(audio.AudioSource, find(&h, "hum")).?;

@@ -38,6 +38,7 @@ pub const ecs = @import("ecs/ecs.zig");
 pub const nav2d = @import("nav2d/nav2d.zig");
 pub const physics2d = @import("physics2d/physics2d.zig");
 pub const profiler = @import("profiler.zig");
+pub const project = @import("project.zig");
 pub const steering = @import("steering/steering.zig");
 pub const transform = @import("transform.zig");
 pub const render3d = if (profile.has3d) @import("render3d/render3d.zig") else @compileError("enginex.render3d needs `.profile = .@\"3d\"` in build.zig");

@@ -24,8 +24,8 @@ const bad_rig = ".{ .version = 1, .bones = .{ .{ .name = \"a\" } }, .parts = .{.
 
 const options: e.app.Options = .{
     .name = "skeletal-2d-doc",
-    .scene = "scenes/main.scene",
     .files = &.{
+        .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" },
         .{ .path = "scenes/main.scene", .bytes = @embedFile("skeletal_2d.scene") },
         .{ .path = "rig/hero.skel2d", .bytes = @embedFile("skeletal_2d.skel2d") },
         .{ .path = "rig/hero.clips2d", .bytes = @embedFile("skeletal_2d.clips2d") },

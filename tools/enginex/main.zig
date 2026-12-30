@@ -22,6 +22,7 @@ const common = [_]File{
 
 const files_2d = [_]File{
     .{ .path = "src/main.zig", .text = @embedFile("templates/2d/src/main.zig") },
+    .{ .path = "src/project.zon", .text = @embedFile("templates/2d/src/project.zon") },
     .{ .path = "assets/art/crate.png", .text = @embedFile("templates/2d/assets/art/crate.png"), .binary = true },
 };
 
@@ -40,6 +41,7 @@ const files_2d_unlit = [_]File{
 
 const files_3d = [_]File{
     .{ .path = "src/main.zig", .text = @embedFile("templates/3d/src/main.zig") },
+    .{ .path = "src/project.zon", .text = @embedFile("templates/3d/src/project.zon") },
     .{ .path = "src/{{graph}}", .text = @embedFile("templates/3d/src/render.zon") },
     .{ .path = "src/scenes/main.scene", .text = @embedFile("templates/3d/src/scenes/main.scene") },
     .{ .path = "src/materials/pbr.material", .text = @embedFile("templates/3d/src/materials/pbr.material") },

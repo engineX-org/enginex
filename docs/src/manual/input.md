@@ -1,7 +1,8 @@
 # Input and gamepads
 
 `enginex.input` has an action map. A game declares its own action enum and
-binds keys, gamepad buttons and stick or trigger directions to each action:
+binds keys, mouse buttons, gamepad buttons and stick or trigger directions to
+each action, in code or in [`project.zon`](project-settings.md):
 
 ```zig
 {{#include ../../snippets/input.zig:bind}}

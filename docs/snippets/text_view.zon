@@ -1,0 +1,5 @@
+.{
+    .version = 1,
+    .window = .{ .width = 1600, .height = 900 },
+    .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep, .scale = .integer },
+}

@@ -34,11 +34,6 @@ pub const Game = struct {
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {
         const g = try o.gpa.create(Game);
         g.* = .{ .font = .{ .font = o.ctx.assets.fonts.load("fonts/Cinzel.ttf") }, .gpa = o.gpa };
-        g.map.bind(.left, &.{ .{ .key = .LEFT }, .{ .key = .A }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
-        g.map.bind(.right, &.{ .{ .key = .RIGHT }, .{ .key = .D }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
-        g.map.bind(.up, &.{ .{ .key = .UP }, .{ .key = .W }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
-        g.map.bind(.down, &.{ .{ .key = .DOWN }, .{ .key = .S }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } });
-        g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         return g;
     }
 
@@ -76,7 +71,6 @@ pub fn push(world: *e.ecs.World, dt: f32, move: Move) void {
 
 pub const options: e.app.Options = .{
     .name = "{{name}}",
-    .scene = "scenes/main.scene",
     .graph = "{{graph}}",
     .files = @import("game_files").files,
     .audio = false,
@@ -100,6 +94,18 @@ test "the crate moves at its speed and the sprite, lamps and camera load with th
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.sprite2d.Sprite2D}).count());
     try std.testing.expectEqual(try std.fmt.parseInt(usize, "{{lamps}}", 10), w.query(.{e.lights2d.PointLight2D}).count());
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera2d.Camera2D}).count());
+}
+
+test "the keys of src/project.zon move the crate" {
+    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
+    defer h.deinit();
+    var q = h.ctx.world.query(.{ Transform2D, Mover }).chunks();
+    const crate = &q.next().?.slice(Transform2D)[0];
+    const start = crate.pos.x;
+    try h.tap(.{ .target = .{ .key = .D }, .ticks = 10 });
+    try std.testing.expect(crate.pos.x > start);
+    try h.tap(.{ .target = .{ .action = .{ .map = .left } }, .ticks = 20 });
+    try std.testing.expect(crate.pos.x < start);
 }
 
 test "a scene that does not load is reported and the open scene stays" {

@@ -2,7 +2,7 @@
 //! with `create` and hands it the app loop with `run`.
 //!
 //! `run` hosts the app loop: the window shows the editor's panels (Hierarchy, Scene, Game, Inspector,
-//! Assets, Console, Profiler) in a docking layout, the game's frame is drawn through its render graph
+//! Assets, Console, Profiler, Project Settings) in a docking layout, the game's frame is drawn through its render graph
 //! into the Scene and Game views, and the game ticks only while Play is on. The document
 //! (`doc.zig`) holds every edit, and `host.zig` is what the game provides.
 const data_files = @import("../data_files.zig");
@@ -53,6 +53,7 @@ const Hierarchy = @import("Hierarchy.zig");
 const Inspector = @import("Inspector.zig");
 const Navigation = @import("Navigation.zig");
 const NewComponent = @import("NewComponent.zig");
+const ProjectSettings = @import("ProjectSettings.zig");
 const Recent = @import("Recent.zig");
 const Restart = @import("Restart.zig");
 const Scatter = @import("Scatter.zig");
@@ -103,8 +104,13 @@ save_as_rename_note: [200:0]u8 = @splat(0),
 /// The scenes opened last, kept in `recent_path` (empty: not kept).
 recent: Recent = .{},
 recent_path: [512:0]u8 = @splat(0),
-/// The panels the user has not closed. A panel is drawn when it is here and `panelAvailable`.
-panels: std.EnumSet(Panel) = .full,
+/// The panels the user has not closed. A panel is drawn when it is here and `panelAvailable`. Project
+/// Settings starts closed.
+panels: std.EnumSet(Panel) = blk: {
+    var open: std.EnumSet(Panel) = .full;
+    open.remove(.project_settings);
+    break :blk open;
+},
 /// Where the last frame drew each menu, menu entry and Open scene dialog file, for tests that click them.
 menu_marks: widgets.State = .{},
 
@@ -135,6 +141,7 @@ anim_debug: anim_debug_mod.Panel = .{},
 anim_editor: AnimEditor,
 skel2d_editor: Skel2dEditor,
 sheet_editor: SheetEditor,
+project_settings: ProjectSettings,
 bonemap_editor: BonemapEditor,
 /// Points per pixel of the window, for a test without a window.
 dpi_override: ?f32 = null,
@@ -143,7 +150,6 @@ run_assets: *RunAssets,
 /// The run this editor hosts, from `run` on. A script or the editor check ends the run through it.
 app_run: ?*app.Run = null,
 game_input: ?*input.State = null,
-game_window_pt: m.Size = .{ .w = 1280, .h = 720 },
 game_high_dpi: bool = true,
 /// The editor check of this session, from the first frame to shutdown; null when `Check.enabled` is false.
 check: ?*Check = null,
@@ -163,6 +169,7 @@ pub fn create(o: struct { gpa: Allocator, config: Options, gfx: *gfx.Gfx, assets
         .anim_editor = .{ .console = &ed.console },
         .skel2d_editor = .{ .console = &ed.console },
         .sheet_editor = .{ .console = &ed.console },
+        .project_settings = .{ .console = &ed.console },
         .bonemap_editor = if (profile.has3d) .{ .console = &ed.console } else .{},
     };
     return ed;
@@ -291,6 +298,7 @@ pub const Panel = enum {
     skeleton_2d,
     sprite_sheet,
     bone_map,
+    project_settings,
 
     pub fn title(p: Panel) [:0]const u8 {
         return switch (p) {
@@ -307,6 +315,7 @@ pub const Panel = enum {
             .skeleton_2d => "Skeleton 2D",
             .sprite_sheet => "Sprite Sheet",
             .bone_map => "Bone Map",
+            .project_settings => "Project Settings",
         };
     }
 };
@@ -314,7 +323,7 @@ pub const Panel = enum {
 /// Whether the build and the open scene have something for the panel to show.
 pub fn panelAvailable(e: *Editor, p: Panel) bool {
     return switch (p) {
-        .hierarchy, .scene, .game, .inspector, .assets, .console, .profiler, .render_graph => true,
+        .hierarchy, .scene, .game, .inspector, .assets, .console, .profiler, .render_graph, .project_settings => true,
         .animation_graph => profile.has3d,
         .animation_editor, .sprite_sheet => e.doc.world().resource(anim.Anim) != null,
         .skeleton_2d => e.doc.world().resource(skel2d.Assets) != null,
@@ -414,7 +423,6 @@ pub fn addSprite(ed: *Editor, path: []const u8, at: ?m.Vec2) void {
 pub fn run(e: *Editor, g: loop.Game, config: app.Config) u8 {
     e.app_run = g.run;
     e.game_input = g.input;
-    e.game_window_pt = .{ .w = config.width, .h = config.height };
     e.game_high_dpi = config.high_dpi;
     e.unattended = e.scripted() or config.ends_itself;
     e.ignore_user_layout = e.unattended;
@@ -481,6 +489,7 @@ fn hookInit(ctx: *anyopaque) void {
         .console = &e.console,
     });
     e.assets.scan(e);
+    e.project_settings.sync(e);
     if (!e.ignore_user_layout and e.opts.source_dir.len > 0) {
         e.workspace.keepIn(e.opts.source_dir);
         e.workspace.restore(e);
@@ -500,6 +509,7 @@ fn hookShutdown(ctx: *anyopaque) void {
     e.anim_editor.reset();
     e.skel2d_editor.reset();
     e.sheet_editor.reset();
+    e.project_settings.reset();
     if (comptime profile.has3d) e.bonemap_editor.reset();
     e.doc.deinit();
     e.assets.deinit(e.gpa);
@@ -611,6 +621,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.anim_editor.draw(e);
     e.skel2d_editor.draw(e);
     e.sheet_editor.draw(e);
+    e.project_settings.draw(e);
     if (comptime profile.has3d) e.bonemap_editor.draw(e);
     e.doc.previewAnimators(if (e.freeze_preview) 0 else dt);
     if (e.doc.mode == .edit) {
@@ -1233,5 +1244,6 @@ test {
     _ = @import("anim_editor_tests.zig");
     _ = @import("skel2d_editor_tests.zig");
     _ = @import("sheet_tests.zig");
+    _ = @import("project_settings_tests.zig");
     if (profile.has3d) _ = @import("bonemap_editor_tests.zig");
 }

@@ -159,12 +159,9 @@ pub const scene_types = .{Walker};
 
 pub const options: e.app.Options = .{
     .name = "anim3d",
-    .scene = scene_name,
     .graph = "anim3d.zon",
     .files = @import("game_files").files,
     .audio = false,
-    .width = 1280,
-    .height = 720,
     .high_dpi = false,
     .world_update = .game,
     .editor = .{ .new_entity_components = &.{"Transform3D"}, .grid = 1 },

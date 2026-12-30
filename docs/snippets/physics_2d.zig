@@ -83,7 +83,7 @@ const Game = struct {
 const empty_scene = ".{ .version = 1, .entities = .{} }";
 
 test "2d physics: a character lands on the floor, walks into a trigger and the queries find both" {
-    var h = try e.app.Harness(Game).init(gpa, .{ .name = "physics-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "physics-2d-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = empty_scene } }, .assets = false, .audio = false });
     defer h.deinit();
     const w = h.ctx.world;
     const hero = spawnLevel(w);
@@ -108,7 +108,7 @@ test "2d physics: a character lands on the floor, walks into a trigger and the q
 }
 
 test "2d physics: the Box2D world of the resource takes calls of the C API and holds a body for each Body2D" {
-    var h = try e.app.Harness(Game).init(gpa, .{ .name = "physics-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "physics-2d-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = empty_scene } }, .assets = false, .audio = false });
     defer h.deinit();
     const w = h.ctx.world;
     keepAwake(w);

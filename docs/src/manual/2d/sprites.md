@@ -29,12 +29,12 @@ The [components reference](../../reference/components.md#sprite2d) lists every
 field of `Sprite2D` with its default.
 
 At scale 1 a texel is one world unit. At camera zoom 1 a world unit is one
-canvas unit. The canvas has the base size of `Options.view`, 1280 by 720
+canvas unit. The canvas has the base size of the `.view` of `project.zon`, 1280 by 720
 units by default, fitted to the window as
 [Canvas units](../text.md#canvas-units) explains. A texel is therefore one
 screen pixel only when the framebuffer has one pixel per unit, such as a 1280
 by 720 window with the default policy. A zoom of 2 draws each texel over 2
-canvas units. For pixel art, set `.scale = .integer` in `Options.view`, so a canvas
+canvas units. For pixel art, set `.scale = .integer` in the `.view` of `project.zon`, so a canvas
 unit is a whole number of pixels and every texel at a whole zoom has the same
 size on screen. `ctx.canvasSize()` is the canvas size, and a world layer at
 zoom `z` shows `canvasSize()` over `z` in world units. `camera2d.fit`, in

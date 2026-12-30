@@ -151,7 +151,6 @@ pub const Game = struct {
 
 pub const options: e.app.Options = .{
     .name = "platformer",
-    .scene = level_scene,
     .graph = "platformer.zon",
     .files = @import("game_files").files,
     .audio = false,

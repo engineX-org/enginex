@@ -58,6 +58,7 @@ request.
 | `test-particles2d` | Rendered check of 2D GPU particles (window and GPU) |
 | `test-physics3d` | Only the 3D physics tests (Jolt) |
 | `test-profile-required` | A game with no .profile stops with a message that names the choices |
+| `test-project` | Only the project settings tests (the project.zon format, a game that reads it, the Project Settings panel) |
 | `test-render` | Only the render graph, material and shader reflection tests |
 | `test-rendered` | The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl) |
 | `test-retarget` | Only the retargeting tests (bone maps, name guesses, rest-pose correction, clip libraries across rigs) |

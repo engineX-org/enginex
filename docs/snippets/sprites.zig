@@ -24,8 +24,7 @@ fn spawnCrate(world: *e.ecs.World, at: e.math.Vec2) e.ecs.Entity {
 
 const options: e.app.Options = .{
     .name = "sprites-doc",
-    .scene = "scenes/main.scene",
-    .files = &.{.{ .path = "scenes/main.scene", .bytes = @embedFile("sprites.scene") }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = @embedFile("sprites.scene") } },
     .assets = false,
     .audio = false,
 };

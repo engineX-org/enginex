@@ -91,8 +91,8 @@ const lamp_prefab: [:0]const u8 =
 
 const options: app.Options = .{
     .name = "first-frame-2d",
-    .scene = "scenes/a.scene",
     .files = &.{
+        .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/a.scene\" }" },
         .{ .path = "scenes/a.scene", .bytes = scene_a },
         .{ .path = "scenes/b.scene", .bytes = scene_b },
         .{ .path = "scenes/camera.scene", .bytes = camera_only },

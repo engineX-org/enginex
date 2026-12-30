@@ -39,8 +39,8 @@ fn sceneText(comptime name: []const u8, comptime x: []const u8) [:0]const u8 {
 
 const options: app.Options = .{
     .name = "editor-scenes-test",
-    .scene = "scenes/one.scene",
     .files = &.{
+        .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/one.scene\" }" },
         .{ .path = "scenes/one.scene", .bytes = sceneText("one", "1") },
         .{ .path = "scenes/two.scene", .bytes = sceneText("two", "2") },
         .{ .path = "scenes/hud.scene", .bytes = sceneText("hud", "3") },

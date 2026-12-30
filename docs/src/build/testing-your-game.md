@@ -23,7 +23,10 @@ These tests use this game, whose scene has one crate with a `Mover`:
 `Harness(Game).init` runs the world's systems on the calling thread.
 `initWorkers(gpa, options, n)` gives the world `n` worker threads, and
 `initFlags(gpa, options, n, flags)` also passes the game's own flags as if
-they were on the command line. Unless `Options.assets` is `false`, the harness
+they were on the command line. The harness reads `project.zon` as a run does,
+so it starts on the game's start scene with its bindings.
+`initScene(gpa, options, "scenes/level2.scene")` starts on another scene, as
+`--start-scene` does. Unless `Options.assets` is `false`, the harness
 reads the assets the build gave the game.
 
 ## Press keys and actions

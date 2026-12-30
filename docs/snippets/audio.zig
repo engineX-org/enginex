@@ -156,8 +156,7 @@ test "audio: bus effects, a one-shot with its own chain and a custom effect chan
 test "audio: an AudioSource with a chain in a scene file" {
     var h = try e.app.Harness(Game).init(gpa, .{
         .name = "audio-doc",
-        .scene = "scenes/cave.scene",
-        .files = &.{.{ .path = "scenes/cave.scene", .bytes = @embedFile("project/scenes/cave.scene") }},
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/cave.scene\" }" }, .{ .path = "scenes/cave.scene", .bytes = @embedFile("project/scenes/cave.scene") } },
         .assets = false,
         .audio = false,
     });

@@ -43,7 +43,7 @@ fn viewForRender(world: *e.ecs.World, alpha: f32) camera3d.View3D {
 // ANCHOR_END: view
 
 const empty_scene = ".{ .version = 1, .entities = .{} }";
-const options: e.app.Options = .{ .name = "cameras-3d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false };
+const options: e.app.Options = .{ .name = "cameras-3d-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = empty_scene } }, .assets = false, .audio = false };
 
 test "3d cameras: the orbit camera sits its distance from the pivot and looks at it" {
     var h = try e.app.Harness(Game).init(gpa, options);

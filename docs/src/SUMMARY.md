@@ -21,6 +21,7 @@
 # Manual: core
 
 - [The app loop](manual/app-loop.md)
+- [Project settings](manual/project-settings.md)
 - [ECS](manual/ecs.md)
 - [Transforms](manual/transforms.md)
 - [Input and gamepads](manual/input.md)

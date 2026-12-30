@@ -49,7 +49,7 @@ fn saveSettings(ctx: *e.app.Ctx, text: []const u8) bool {
 // ANCHOR_END: user
 
 const Bare = struct {};
-const options: e.app.Options = .{ .name = "assets-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = ".{ .version = 1, .entities = .{} }" }}, .assets = false, .audio = false };
+const options: e.app.Options = .{ .name = "assets-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = ".{ .version = 1, .entities = .{} }" } }, .assets = false, .audio = false };
 
 test "assets and files: a texture is cached by path, and a texture made in code is found by its name" {
     e.log.expectErr(.{ .contains = "art/crate.png" });

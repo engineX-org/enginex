@@ -283,7 +283,6 @@ pub const Game = struct {
 
 pub const options: e.app.Options = .{
     .name = "checks3d",
-    .scene = checks[0].scene,
     .graph = "checks3d.zon",
     .audio = false,
     .loading_frame = true,

@@ -222,8 +222,7 @@ test "render3d: a headless run builds the model of a Line3D every tick, and its 
     ;
     var h = try app.Harness(Rising).init(alloc, .{
         .name = "line-headless",
-        .scene = "scenes/line.scene",
-        .files = &.{.{ .path = "scenes/line.scene", .bytes = line_scene }},
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/line.scene\" }" }, .{ .path = "scenes/line.scene", .bytes = line_scene } },
         .assets = false,
         .audio = false,
     });

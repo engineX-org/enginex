@@ -265,7 +265,7 @@ step. This is the finished `Game`:
 ```
 
 - `ctx.scenes` holds the scene files of the run. Its first file is
-  `Options.scene`, which is now `level_scene`.
+  the `.start_scene` of `src/project.zon`, which is `level_scene`.
 - `ctx.scenes.change(path, .{})` loads the new file, then unloads the others.
   The level's entities, the crate and the crystal among them, go away, and
   the room's come in their place in the same world.

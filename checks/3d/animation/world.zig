@@ -11,9 +11,13 @@ const Host = struct {
         e.render3d.install(w);
         e.anim.install(w, .{ .registry = ctx.registry, .source = ctx.source });
     }
+
+    pub fn sceneName(_: *e.app.Ctx) ?[]const u8 {
+        return "scenes/animtest.scene";
+    }
 };
 
-const options: e.app.Options = .{ .name = "anim-test", .scene = "scenes/animtest.scene", .audio = false };
+const options: e.app.Options = .{ .name = "anim-test", .audio = false };
 
 pub const Options = struct {
     workers: ?u32 = 0,

@@ -7,6 +7,7 @@ my_game/
   build.zig              calls enginex.create and addGame
   build.zig.zon          depends on engineX
   src/main.zig           the game: components, input, the tick, the HUD and its tests
+  src/project.zon        the window, the view, the start scene and the keys of each action
   src/scenes/main.scene  the scene, which the editor reads and writes
   src/my_game.zon        the render graph
   assets/fonts/          Cinzel.ttf and its SIL Open Font License, OFL.txt

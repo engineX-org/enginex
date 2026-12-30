@@ -10,6 +10,10 @@ runner calls:
 {{#include ../../snippets/app-loop.zig:game}}
 ```
 
+The window, the canvas, the scene the game starts on and the bindings of its
+input actions are not in `options`. They are in `project.zon`, which
+[Project settings](project-settings.md) describes.
+
 ## The callbacks
 
 Every callback is optional.
@@ -33,7 +37,7 @@ A few callbacks change how a run starts:
 | --- | --- |
 | `tool(ctx[, flags]) ?u8` | Runs before any window. A code it returns ends the run with that exit code. |
 | `configure(cfg[, flags])` | Gets the last word on the `app.Config` of the run. |
-| `sceneName(ctx[, flags]) ?[]const u8` | Picks the scene from a flag. null keeps `Options.scene`. |
+| `sceneName(ctx[, flags]) ?[]const u8` | Picks the scene from a flag. null keeps the start scene of `project.zon`. |
 | `graphName(ctx[, flags]) []const u8` | Picks the render graph from a flag. |
 | `wantsShots(flags) bool` | Makes the run take screenshots without `--shots`. |
 

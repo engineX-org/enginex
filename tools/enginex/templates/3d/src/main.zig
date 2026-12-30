@@ -36,11 +36,6 @@ pub const Game = struct {
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {
         const g = try o.gpa.create(Game);
         g.* = .{ .font = .{ .font = o.ctx.assets.fonts.loadUpTo("fonts/Cinzel.ttf", 126) }, .gpa = o.gpa };
-        g.map.bind(.left, &.{ .{ .key = .LEFT }, .{ .key = .A }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
-        g.map.bind(.right, &.{ .{ .key = .RIGHT }, .{ .key = .D }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } });
-        g.map.bind(.forward, &.{ .{ .key = .UP }, .{ .key = .W }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } });
-        g.map.bind(.back, &.{ .{ .key = .DOWN }, .{ .key = .S }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } });
-        g.map.bind(.quit, &.{.{ .key = .ESCAPE }});
         return g;
     }
 
@@ -80,7 +75,6 @@ pub fn push(world: *e.ecs.World, dt: f32, move: Move) void {
 
 pub const options: e.app.Options = .{
     .name = "{{name}}",
-    .scene = "scenes/main.scene",
     .graph = "{{graph}}",
     .files = @import("game_files").files,
     .audio = false,

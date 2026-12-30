@@ -110,9 +110,8 @@ test "2d platformer, step 1: the player lands on the floor, jumps onto the low l
 
     const files = [_]e.scene.EmbeddedFile{.{ .path = "scenes/step1.scene", .bytes = scene_text }};
     var o = finished.options;
-    o.scene = "scenes/step1.scene";
     o.files = &files;
-    var h = try e.app.Harness(Game).init(gpa, o);
+    var h = try e.app.Harness(Game).initScene(gpa, o, "scenes/step1.scene");
     defer h.deinit();
     const w = h.ctx.world;
     try std.testing.expectEqual(@as(usize, 1), w.query(.{e.lights2d.PointLight2D}).count());
