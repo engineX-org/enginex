@@ -3735,6 +3735,11 @@ pub const Doc = struct {
                     drawn = localBounds(skinned.vertices);
                     z = sk.z;
                 };
+            } else if (w.get(tilemap2d.TileMap2D, e)) |map| {
+                if (map.visible and map.columns > 0 and map.rows > 0) if (tilemap2d.TileSets.of(w).get(map.tile_set)) |ts| {
+                    drawn = .{ .size = ts.tileSize().mul(m.v2(@floatFromInt(map.columns), @floatFromInt(map.rows))) };
+                    z = map.z;
+                };
             }
             const xf = gfx.Xform.make(pos, g.rot, g.scale);
             if (drawn) |r| out.add(.{ .kind = .sprite, .z = z, .geom = .{ .quad = .{

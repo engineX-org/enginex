@@ -166,6 +166,8 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     const stamp_at: ?m3.Vec3 = if (space) null else .{ .x = world_mouse.x, .y = world_mouse.y, .z = 0 };
     if (ed.stamp.path() != null) {
         ed.stamp.paint(.{ .ed = ed, .at = stamp_at, .hovered = hovered });
+    } else if (ed.tile_paint.tool != null) {
+        ed.tile_paint.paint(.{ .ed = ed, .at = if (space) null else world_mouse, .hovered = hovered });
     } else if (ed.skel2d_editor.busy()) {
         if (c.igIsMouseDown(c.ImGuiMouseButton_Left)) ed.skel2d_editor.mouseDrag(&ed.doc, world_mouse, v.cam.zoom) else ed.skel2d_editor.mouseUp(&ed.doc);
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and ed.skel2d_editor.mouseDown(.{ .doc = &ed.doc, .world = world_mouse, .zoom = v.cam.zoom, .more = io.*.KeyShift })) {
@@ -221,10 +223,11 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         const at = Vec2{ .x = cell.x, .y = cell.y };
         c.ImDrawList_AddRectEx(dl, v.toScreen(at.sub(half)), v.toScreen(at.add(half)), if (ed.stamp.erasing()) Stamp.col_erase else Stamp.col_place, 0, 2, 0);
     }
+    ed.tile_paint.overlay(.{ .ed = ed, .dl = dl, .at = if (space) null else world_mouse, .hovered = hovered });
     var tb: [400]u8 = undefined;
     var nb: [300]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
-    const tool = ed.stamp.note(&nb);
+    const tool = if (ed.tile_paint.tool != null) ed.tile_paint.note(&nb) else ed.stamp.note(&nb);
     const info = if (hovered)
         ig.labelf(&tb, "x {d:.0}  y {d:.0}   zoom {d:.0}%{s}{s}", .{ world_mouse.x, world_mouse.y, v.cam.zoom * 100, tool, running })
     else
@@ -366,7 +369,7 @@ pub fn focusEntity(v: *Viewport, o: struct { ed: *Editor, sid: u32, fit: bool })
 }
 
 fn handles(v: *const Viewport, ed: *Editor) ?handles2d.Layout {
-    if (!ed.doc.editable() or ed.stamp.path() != null or ed.skel2d_editor.wantsMouse(&ed.doc)) return null;
+    if (!ed.doc.editable() or ed.stamp.path() != null or ed.tile_paint.tool != null or ed.skel2d_editor.wantsMouse(&ed.doc)) return null;
     const sid = ed.doc.primary() orelse return null;
     if (ed.doc.movablePos(sid) == null) return null;
     const world = tr.computeWorld2D(ed.doc.world(), ed.doc.entity(sid) orelse return null) orelse return null;

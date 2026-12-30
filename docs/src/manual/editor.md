@@ -63,6 +63,7 @@ The project keeps the rest of a session. See
 | Console | The editor's messages, scene load warnings and errors, and the graphics log. |
 | Profiler | The [profiler](profiling.md)'s frame times, GPU time and busiest zones. |
 | Render Graph | The passes of the render graph and the quality settings. See [Panels for animation and rendering](#panels-for-animation-and-rendering). |
+| Tile Palette | The tile set of the selected `TileMap2D` and the tile tools. See [Painting a tile map](#painting-a-tile-map). |
 
 ## The 2D Scene view
 
@@ -84,8 +85,8 @@ The project keeps the rest of a session. See
 | Snap | Hold Ctrl (Cmd), or tick Snap in the toolbar. A move snaps to the grid step of the toolbar, a turn to 15 degrees and a scale to 0.1. |
 
 A click on what an entity draws selects it. The editor picks by the rectangle
-of its `Sprite2D`, `Mesh2D` or `Skeleton2D`, with the entity's turn, scale and
-flips. A sprite with a `SpriteAnimator2D` has the rectangle of the frame it
+of its `Sprite2D`, `Mesh2D`, `Skeleton2D` or `TileMap2D`, with the entity's
+turn, scale and flips. A `TileMap2D` has the rectangle of its whole grid. A sprite with a `SpriteAnimator2D` has the rectangle of the frame it
 shows, and a sprite with a `Parallax2D` has it where the game's view draws the
 sprite. Where two of them overlap, the click picks the one drawn on top: the
 higher `z`, then the later one in the scene. A game adds outlines of its own
@@ -218,6 +219,49 @@ made of tiles or blocks.
 - While the tool is on, the Scene view outlines the cell under the pointer,
   yellow to place and red to erase, and a click does not select. The camera
   moves as before.
+
+## Painting a tile map
+
+The tile tools change the cells of a
+[`TileMap2D`](2d/tile-maps.md) in the 2D Scene view. They work on the map of
+the primary, so select the map first, with a click on it or in the Hierarchy. The Tile Palette
+panel and the Tiles list of the toolbar appear once the scene holds a
+`TileMap2D`.
+
+The Tile Palette shows the tile set of that map, cut into its tiles in the
+order of the atlas. A click on a tile makes it the picked tile, outlined in
+yellow, and turns the brush on unless the line, the rectangle or the fill is
+on. A hovered tile shows its index, `name`, `value`, `collision` and
+`walkable`. The number field beside the tools sets how large the tiles are
+drawn. A map whose tile set does not load shows the error of the file there.
+
+| Tool | Key | What a left press in the Scene view does |
+| --- | --- | --- |
+| Brush | B | Puts the picked tile in every cell the pointer crosses until the button is let go. A fast drag leaves no gaps. |
+| Line | L | Puts the picked tile in the straight line of cells between the press and where the button is let go. |
+| Rectangle | U | Fills the rectangle of cells between the press and where the button is let go. With Alt (Option) held at the press, only its outline. |
+| Fill | G | Puts the picked tile in the clicked cell and in every cell joined to it by an edge through cells that held the same tile. |
+| Erase | D | Empties every cell the pointer crosses. |
+| Pick | I | Makes the tile of the clicked cell the picked tile, then turns the brush on. An empty cell picks no tile, and the brush then empties cells. |
+
+Pick a tool with its key, its button in the Tile Palette, or the Tiles list of
+the toolbar. Each tooltip names the key and the modifiers.
+
+- Hold Shift at the press to erase with the brush, the line, the rectangle or
+  the fill.
+- One stroke, from the press to letting go, is one undo step. A stroke that
+  changes no cell adds none.
+- Cells outside the map are left alone. No tool makes the map larger. Set
+  `columns` and `rows` in the Inspector for that.
+- While a tool is on, the Scene view outlines the map and the cell under the
+  pointer, yellow to paint and red to erase, and shows the picked tile in that
+  cell. A line or a rectangle shows its cells while the button is held. A
+  click does not select, and the camera moves as before.
+- A press with no `TileMap2D` selected, or on a map whose tile set does not
+  load, changes nothing, and the Console says why.
+- Esc or the Select button of the toolbar goes back to selecting. The Move,
+  Rotate and Scale tools and the stamp tool end the tile tool too.
+- Save writes the painted cells into `cells` of the scene file.
 
 ## The Hierarchy
 

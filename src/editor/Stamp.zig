@@ -36,7 +36,7 @@ pub fn path(s: *const Stamp) ?[]const u8 {
 }
 
 /// Turns the tool on with the prefab file `file`, a path below the source folder, and the scatter
-/// brush off. A stroke in progress ends first, as its own undo step. A file that
+/// brush and the tile tools off. A stroke in progress ends first, as its own undo step. A file that
 /// `Doc.checkStampable` refuses is not picked, and the tool stays as it was.
 pub fn pick(s: *Stamp, o: struct { ed: *Editor, file: []const u8 }) void {
     s.endStroke(o.ed);
@@ -45,6 +45,7 @@ pub fn pick(s: *Stamp, o: struct { ed: *Editor, file: []const u8 }) void {
     @memcpy(s.path_buf[0..o.file.len], o.file);
     s.path_len = o.file.len;
     o.ed.scatter.stop(o.ed);
+    o.ed.tile_paint.stop(o.ed);
 }
 
 /// Back to the select tool. A stroke in progress ends as its own undo step.

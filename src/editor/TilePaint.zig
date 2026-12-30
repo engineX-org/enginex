@@ -1,0 +1,413 @@
+//! The tile tools of the 2D Scene view and the Tile Palette panel. With a tool on, a left press in
+//! the Scene view changes the cells of the primary's `TileMap2D`: the brush and the eraser while the
+//! pointer moves, the line and the rectangle when the button is let go, the fill at the press. A
+//! stroke is one undo step. Cells outside the map are left alone, and no tool makes the map larger.
+const doc_mod = @import("doc.zig");
+const ecs = @import("../ecs/ecs.zig");
+const ig = @import("ig.zig");
+const keys = @import("shortcuts.zig");
+const m = @import("../math.zig");
+const std = @import("std");
+const tilemap2d = @import("../tilemap2d.zig");
+const widgets = @import("widgets.zig");
+const c = ig.c;
+
+const Editor = @import("Editor.zig");
+const Stamp = @import("Stamp.zig");
+const TilePaint = @This();
+const Cell = tilemap2d.Cell;
+const Map = tilemap2d.Map;
+const Vec2 = m.Vec2;
+
+pub const Tool = enum {
+    brush,
+    line,
+    rect,
+    fill,
+    erase,
+    pick,
+
+    pub fn shortcut(t: Tool) keys.Shortcut {
+        return switch (t) {
+            .brush => .tile_brush,
+            .line => .tile_line,
+            .rect => .tile_rect,
+            .fill => .tile_fill,
+            .erase => .tile_erase,
+            .pick => .tile_pick,
+        };
+    }
+
+    pub fn title(t: Tool) []const u8 {
+        return switch (t) {
+            .brush => "Brush",
+            .line => "Line",
+            .rect => "Rectangle",
+            .fill => "Fill",
+            .erase => "Erase",
+            .pick => "Pick",
+        };
+    }
+
+    /// What the tool does, with its shortcut and modifiers, written into `buf`.
+    pub fn tip(t: Tool, buf: []u8) [:0]const u8 {
+        var kb: [16]u8 = undefined;
+        const key = t.shortcut().label(&kb);
+        const erase = keys.Modifier.erase.name();
+        return switch (t) {
+            .brush => ig.labelf(buf, "Brush ({s}). Click or drag in the Scene view to put the picked tile in every cell the pointer crosses. Hold {s} at the press to erase.", .{ key, erase }),
+            .line => ig.labelf(buf, "Line ({s}). Press, drag and let go to put the picked tile in a straight line of cells. Hold {s} at the press to erase.", .{ key, erase }),
+            .rect => ig.labelf(buf, "Rectangle ({s}). Press, drag and let go to fill a rectangle of cells with the picked tile. Hold {s} at the press for the outline only, and {s} to erase.", .{ key, keys.Modifier.outline.name(), erase }),
+            .fill => ig.labelf(buf, "Fill ({s}). Click a cell to put the picked tile in it and in the cells joined to it that hold the same tile. Hold {s} to empty them.", .{ key, erase }),
+            .erase => ig.labelf(buf, "Erase ({s}). Click or drag to empty every cell the pointer crosses.", .{key}),
+            .pick => ig.labelf(buf, "Pick ({s}). Click a cell to make its tile the picked tile. The brush is on after the click.", .{key}),
+        };
+    }
+};
+
+const Stroke = struct {
+    sid: u32,
+    entry: usize,
+    before: doc_mod.Bytes,
+    tool: Tool,
+    value: u16,
+    outline: bool,
+    from: Cell,
+    last: Cell,
+
+    fn label(st: Stroke) []const u8 {
+        if (st.value == tilemap2d.empty) return "Erase tiles";
+        return switch (st.tool) {
+            .brush, .erase, .pick => "Paint tiles",
+            .line => "Tile line",
+            .rect => "Tile rectangle",
+            .fill => "Fill tiles",
+        };
+    }
+};
+
+const Line = struct {
+    at: Cell,
+    to: Cell,
+    dx: i32,
+    dy: i32,
+    err: i32,
+    done: bool = false,
+
+    fn init(a: Cell, b: Cell) Line {
+        const dx: i32 = @intCast(@abs(b.x - a.x));
+        const dy: i32 = @intCast(@abs(b.y - a.y));
+        return .{ .at = a, .to = b, .dx = dx, .dy = -dy, .err = dx - dy };
+    }
+
+    fn next(l: *Line) ?Cell {
+        if (l.done) return null;
+        const out = l.at;
+        if (out.x == l.to.x and out.y == l.to.y) {
+            l.done = true;
+            return out;
+        }
+        const twice = 2 * l.err;
+        if (twice >= l.dy) {
+            l.err += l.dy;
+            l.at.x += if (l.to.x > out.x) 1 else -1;
+        }
+        if (twice <= l.dx) {
+            l.err += l.dx;
+            l.at.y += if (l.to.y > out.y) 1 else -1;
+        }
+        return out;
+    }
+};
+
+const Target = struct { sid: u32, e: ecs.Entity, map: *const tilemap2d.TileMap2D };
+
+const dim = ig.v4(0.7, 0.7, 0.75, 1);
+const red = ig.v4(1, 0.45, 0.4, 1);
+const col_bounds = ig.col32(255, 255, 255, 70);
+const col_cell = ig.col32(255, 255, 255, 60);
+const col_picked = ig.col32(255, 220, 60, 255);
+const tile_gap: f32 = 2;
+
+/// The tool that is on, or null while the Scene view selects.
+tool: ?Tool = null,
+/// The tile the brush, line, rectangle and fill put down: an index of the tile set, or
+/// `tilemap2d.empty`.
+tile: u16 = 0,
+stroke: ?Stroke = null,
+/// Points per texel of the tiles in the Tile Palette.
+zoom: f32 = 3,
+/// Where the last frame drew the tools (`tool:<tag>`) and the tiles (`tile:<index>`) of the Tile
+/// Palette, and the tooltip of the hovered tile.
+marks: widgets.State = .{},
+
+/// Whether the world holds a `TileMap2D`.
+pub fn present(w: *ecs.World) bool {
+    var it = w.query(.{tilemap2d.TileMap2D}).chunks();
+    while (it.next()) |ch| {
+        if (ch.slice(tilemap2d.TileMap2D).len > 0) return true;
+    }
+    return false;
+}
+
+/// Turns `tool` on, and the stamp tool and the scatter brush off. A stroke in progress ends first,
+/// as its own undo step.
+pub fn use(s: *TilePaint, o: struct { ed: *Editor, tool: Tool }) void {
+    s.endStroke(o.ed);
+    o.ed.stamp.stop(o.ed);
+    o.ed.scatter.stop(o.ed);
+    s.tool = o.tool;
+}
+
+/// Back to the select tool. A stroke in progress ends as its own undo step.
+pub fn stop(s: *TilePaint, ed: *Editor) void {
+    s.endStroke(ed);
+    s.tool = null;
+}
+
+/// The line the Scene view shows while a tool is on, written into `buf`; empty while none is.
+pub fn note(s: *const TilePaint, buf: []u8) []const u8 {
+    const tool = s.tool orelse return "";
+    var kb: [16]u8 = undefined;
+    return ig.labelf(buf, "   tiles: {s} ({s} ends)", .{ tool.title(), keys.Shortcut.select_tool.label(&kb) });
+}
+
+fn target(ed: *Editor) ?Target {
+    const sid = ed.doc.primary() orelse return null;
+    const e = ed.doc.entity(sid) orelse return null;
+    const map = ed.doc.world().get(tilemap2d.TileMap2D, e) orelse return null;
+    return .{ .sid = sid, .e = e, .map = map };
+}
+
+/// One frame of the tools in the 2D Scene view; does nothing while no tool is on. `at` is the world
+/// point under the pointer, or null while the pointer moves the camera. A left press with `hovered`
+/// starts a stroke on the `TileMap2D` of the primary, and the stroke ends when the button is let go.
+/// The Console says why when the primary has no `TileMap2D` or its tile set does not load, and
+/// nothing changes then.
+pub fn paint(s: *TilePaint, o: struct { ed: *Editor, at: ?Vec2, hovered: bool }) void {
+    const ed = o.ed;
+    const doc = &ed.doc;
+    const tool = s.tool orelse return;
+    if (s.stroke != null and (!c.igIsMouseDown(c.ImGuiMouseButton_Left) or !doc.editable())) s.endStroke(ed);
+    const p = o.at orelse return;
+    const w = doc.world();
+    if (s.stroke) |*st| {
+        const e = doc.entity(st.sid) orelse return s.endStroke(ed);
+        const map = Map.of(w, e) orelse return s.endStroke(ed);
+        const cell = map.cellAt(p) orelse return;
+        if (st.tool == .brush or st.tool == .erase) {
+            var line: Line = .init(st.last, cell);
+            while (line.next()) |at| map.set(at.x, at.y, st.value);
+        }
+        st.last = cell;
+        return;
+    }
+    if (!o.hovered or !c.igIsMouseClicked(c.ImGuiMouseButton_Left) or !doc.editable()) return;
+    const t = target(ed) orelse return ed.console.warn("tile paint: select an entity with a TileMap2D, then paint", .{});
+    const map = Map.of(w, t.e) orelse {
+        const sets = tilemap2d.TileSets.of(w);
+        const why = if (t.map.tile_set.len == 0) "it names no tile set" else sets.failure(t.map.tile_set) orelse "its tile set does not load";
+        return ed.console.warn("tile paint: #{d} is not painted: {s}", .{ t.sid, why });
+    };
+    const cell = map.cellAt(p) orelse return ed.console.warn("tile paint: #{d} is not painted: it has no cell under the pointer, as with a scale of 0", .{t.sid});
+    if (tool == .pick) {
+        s.tile = map.get(cell.x, cell.y);
+        s.tool = .brush;
+        return;
+    }
+    const value = if (tool == .erase or keys.Modifier.erase.held()) tilemap2d.empty else s.tile;
+    if (value != tilemap2d.empty and value >= map.tile_set.count) {
+        return ed.console.warn("tile paint: tile {d} is not in {s}, which holds {d} tiles", .{ value, map.tile_set.path, map.tile_set.count });
+    }
+    const entry = doc.entryIndex("TileMap2D") orelse return ed.report("tile paint", error.NoSuchComponent);
+    const before = doc.takeBefore(t.e, entry) catch |err| return ed.report("tile paint", err);
+    s.stroke = .{ .sid = t.sid, .entry = entry, .before = before, .tool = tool, .value = value, .outline = keys.Modifier.outline.held(), .from = cell, .last = cell };
+    switch (tool) {
+        .brush, .erase => map.set(cell.x, cell.y, value),
+        .fill => {
+            _ = map.floodFill(cell.x, cell.y, value);
+            s.endStroke(ed);
+        },
+        .line, .rect, .pick => {},
+    }
+}
+
+fn endStroke(s: *TilePaint, ed: *Editor) void {
+    const st = s.stroke orelse return;
+    s.stroke = null;
+    defer ed.doc.freeBytes(st.before);
+    const e = ed.doc.entity(st.sid) orelse return;
+    if (Map.of(ed.doc.world(), e)) |map| switch (st.tool) {
+        .line => {
+            var line: Line = .init(st.from, st.last);
+            while (line.next()) |at| map.set(at.x, at.y, st.value);
+        },
+        .rect => {
+            const x = @min(st.from.x, st.last.x);
+            const y = @min(st.from.y, st.last.y);
+            const wide: u32 = @intCast(@abs(st.last.x - st.from.x) + 1);
+            const high: u32 = @intCast(@abs(st.last.y - st.from.y) + 1);
+            if (st.outline) {
+                map.fillRect(.{ .x = x, .y = y, .w = wide, .h = 1, .tile = st.value });
+                map.fillRect(.{ .x = x, .y = @max(st.from.y, st.last.y), .w = wide, .h = 1, .tile = st.value });
+                map.fillRect(.{ .x = x, .y = y, .w = 1, .h = high, .tile = st.value });
+                map.fillRect(.{ .x = @max(st.from.x, st.last.x), .y = y, .w = 1, .h = high, .tile = st.value });
+            } else map.fillRect(.{ .x = x, .y = y, .w = wide, .h = high, .tile = st.value });
+        },
+        .brush, .erase, .fill, .pick => {},
+    };
+    ed.report("tile paint", ed.doc.commit(.{ .sid = st.sid, .entry = st.entry, .before = st.before, .merge = false, .label = st.label() }));
+    ed.report("tile paint", ed.doc.closeEdit());
+}
+
+fn corners(ed: *const Editor, map: Map, lo: Vec2, hi: Vec2) [4]ig.ImVec2 {
+    var out: [4]ig.ImVec2 = undefined;
+    for ([4]Vec2{ lo, m.v2(hi.x, lo.y), hi, m.v2(lo.x, hi.y) }, &out) |p, *at| at.* = ed.viewport.scene.toScreen(ed.viewport.cam, map.toWorld(p));
+    return out;
+}
+
+/// Draws what the tool that is on would do, on the draw list `dl` of the 2D Scene view: the edge of
+/// the map, the picked tile in the cell under the pointer, and the cells of the line or rectangle
+/// being pulled. `at` and `hovered` are as for `paint`.
+pub fn overlay(s: *const TilePaint, o: struct { ed: *Editor, dl: *c.ImDrawList, at: ?Vec2, hovered: bool }) void {
+    const ed = o.ed;
+    const tool = s.tool orelse return;
+    if (!ed.doc.editable()) return;
+    const sid = if (s.stroke) |st| st.sid else (target(ed) orelse return).sid;
+    const map = Map.of(ed.doc.world(), ed.doc.entity(sid) orelse return) orelse return;
+    const edge = corners(ed, map, m.v2(0, 0), m.v2(@floatFromInt(map.grid.columns), @floatFromInt(map.grid.rows)));
+    c.ImDrawList_AddQuadEx(o.dl, edge[0], edge[1], edge[2], edge[3], col_bounds, 1);
+    const p = o.at orelse return;
+    if (s.stroke == null and !o.hovered) return;
+    const cell = if (s.stroke) |st| st.last else map.cellAt(p) orelse return;
+    const erases = if (s.stroke) |st| st.value == tilemap2d.empty else tool == .erase or (tool != .pick and keys.Modifier.erase.held());
+    const col = if (erases) Stamp.col_erase else Stamp.col_place;
+    var lo = cell;
+    var hi = cell;
+    if (s.stroke) |st| switch (st.tool) {
+        .line => {
+            var line: Line = .init(st.from, cell);
+            while (line.next()) |at| {
+                const q = corners(ed, map, m.v2(@floatFromInt(at.x), @floatFromInt(at.y)), m.v2(@floatFromInt(at.x + 1), @floatFromInt(at.y + 1)));
+                c.ImDrawList_AddQuadEx(o.dl, q[0], q[1], q[2], q[3], col, 2);
+            }
+            return;
+        },
+        .rect => {
+            lo = .{ .x = @min(st.from.x, cell.x), .y = @min(st.from.y, cell.y) };
+            hi = .{ .x = @max(st.from.x, cell.x), .y = @max(st.from.y, cell.y) };
+            if (st.outline and hi.x - lo.x >= 2 and hi.y - lo.y >= 2) {
+                const q = corners(ed, map, m.v2(@floatFromInt(lo.x + 1), @floatFromInt(lo.y + 1)), m.v2(@floatFromInt(hi.x), @floatFromInt(hi.y)));
+                c.ImDrawList_AddQuadEx(o.dl, q[0], q[1], q[2], q[3], col, 2);
+            }
+        },
+        .brush, .fill, .erase, .pick => {},
+    };
+    const q = corners(ed, map, m.v2(@floatFromInt(lo.x), @floatFromInt(lo.y)), m.v2(@floatFromInt(hi.x + 1), @floatFromInt(hi.y + 1)));
+    const tex = ed.run_assets.texture(map.tile_set.file.atlas);
+    if (s.stroke == null and !erases and tool != .pick and s.tile < map.tile_set.count and tex.view.id != 0) {
+        const r = map.tile_set.rect(s.tile);
+        const uv0 = ig.v2(r.pos.x / tex.w, r.pos.y / tex.h);
+        const uv1 = ig.v2(r.end().x / tex.w, r.end().y / tex.h);
+        c.ImDrawList_AddImageQuadEx(o.dl, ig.imageRef(tex.view), q[0], q[1], q[2], q[3], uv0, ig.v2(uv1.x, uv0.y), uv1, ig.v2(uv0.x, uv1.y), ig.col32(255, 255, 255, 170));
+    }
+    c.ImDrawList_AddQuadEx(o.dl, q[0], q[1], q[2], q[3], col, 2);
+}
+
+pub fn toolbar(s: *TilePaint, ed: *Editor) void {
+    var lb: [64]u8 = undefined;
+    var tb: [320]u8 = undefined;
+    const label = if (s.tool) |t| ig.labelf(&lb, "Tiles: {s}", .{t.title()}) else ig.labelf(&lb, "Tiles", .{});
+    c.igSetNextItemWidth(160);
+    const open = c.igBeginCombo("##tool_tiles", label.ptr, 0);
+    if (c.igIsItemHovered(0)) {
+        var kb: [16]u8 = undefined;
+        c.igSetTooltip(ig.labelf(&tb, "Paint the cells of the selected TileMap2D with the tile picked in the Tile Palette. {s}, Select, Move, Rotate or Scale ends it.", .{keys.Shortcut.select_tool.label(&kb)}).ptr);
+    }
+    if (!open) return;
+    defer c.igEndCombo();
+    for (std.enums.values(Tool)) |t| {
+        var kb: [16]u8 = undefined;
+        var ob: [64]u8 = undefined;
+        if (c.igSelectableEx(ig.labelf(&ob, "{s} ({s})", .{ t.title(), t.shortcut().label(&kb) }).ptr, s.tool == t, 0, ig.v2(0, 0))) s.use(.{ .ed = ed, .tool = t });
+        if (c.igIsItemHovered(0)) c.igSetTooltip(t.tip(&tb).ptr);
+    }
+}
+
+/// The Tile Palette panel: the tools, and the tile set of the primary's `TileMap2D` cut into its
+/// tiles. A click on a tile makes it the picked tile and turns the brush on unless the line, the
+/// rectangle or the fill is. A hovered tile shows its index, name, value, collision and `walkable`.
+pub fn draw(s: *TilePaint, ed: *Editor) void {
+    if (!ed.beginPanel(.{ .panel = .tile_palette, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing, .bottom = .dock_in })) return;
+    defer c.igEnd();
+    s.marks.begin();
+    var tb: [320]u8 = undefined;
+    for (std.enums.values(Tool)) |t| {
+        const on = s.tool == t;
+        var lb: [32]u8 = undefined;
+        if (on) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
+        if (s.marks.smallButton("tool:{s}", .{@tagName(t)}, ig.labelf(&lb, "{s}", .{t.title()}))) s.use(.{ .ed = ed, .tool = t });
+        if (on) c.igPopStyleColor();
+        if (c.igIsItemHovered(0)) c.igSetTooltip(t.tip(&tb).ptr);
+        c.igSameLine();
+    }
+    c.igSetNextItemWidth(70);
+    _ = c.igDragFloatEx("##tile_zoom", &s.zoom, 0.05, 0.5, 16, "%.1fx", c.ImGuiSliderFlags_AlwaysClamp);
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Points per texel of the tiles below.");
+    const t = target(ed) orelse return ig.textColoredf(dim, "Select an entity with a TileMap2D to see its tile set.", .{});
+    const sets = tilemap2d.TileSets.of(ed.doc.world());
+    const ts = sets.get(t.map.tile_set) orelse {
+        if (t.map.tile_set.len == 0) return ig.textColoredf(red, "The TileMap2D names no tile set.", .{});
+        return ig.textColoredf(red, "{s}", .{sets.failure(t.map.tile_set) orelse "The tile set does not load."});
+    };
+    c.igSameLine();
+    if (ts.tile(s.tile)) |picked| ig.textColoredf(dim, "tile {d} {s}", .{ s.tile, picked.name }) else ig.textColoredf(dim, "no tile", .{});
+    const tex = ed.run_assets.texture(ts.file.atlas);
+    const size = ts.tileSize().scale(s.zoom);
+    _ = c.igBeginChild("##tiles", ig.v2(0, 0), 0, c.ImGuiWindowFlags_HorizontalScrollbar);
+    defer c.igEndChild();
+    const origin = c.igGetCursorScreenPos();
+    const dl = c.igGetWindowDrawList();
+    const step = ig.v2(size.x + tile_gap, size.y + tile_gap);
+    const set_rows = (ts.count + ts.columns - 1) / ts.columns;
+    c.igDummy(ig.v2(tile_gap + step.x * @as(f32, @floatFromInt(ts.columns)), tile_gap + step.y * @as(f32, @floatFromInt(set_rows))));
+    const shown = c.igGetWindowSize();
+    const first_col: usize = @intFromFloat(@floor(c.igGetScrollX() / step.x));
+    const first_row: usize = @intFromFloat(@floor(c.igGetScrollY() / step.y));
+    const end_col = @min(ts.columns, first_col + @as(usize, @intFromFloat(@ceil(shown.x / step.x))) + 1);
+    const end_row = @min(set_rows, first_row + @as(usize, @intFromFloat(@ceil(shown.y / step.y))) + 1);
+    for (first_row..@max(first_row, end_row)) |at_row| for (first_col..@max(first_col, end_col)) |at_col| {
+        const i = at_row * ts.columns + at_col;
+        if (i >= ts.count) break;
+        const index: u16 = @intCast(i);
+        const col: f32 = @floatFromInt(at_col);
+        const row: f32 = @floatFromInt(at_row);
+        const lo = ig.v2(origin.x + tile_gap + col * (size.x + tile_gap), origin.y + tile_gap + row * (size.y + tile_gap));
+        const hi = ig.v2(lo.x + size.x, lo.y + size.y);
+        c.igSetCursorScreenPos(lo);
+        c.igPushIDInt(@intCast(i));
+        const hit = c.igInvisibleButton("##tile", ig.v2(size.x, size.y), 0);
+        c.igPopID();
+        s.marks.mark("tile:{d}", .{i});
+        if (tex.view.id != 0) {
+            const r = ts.rect(index);
+            c.ImDrawList_AddImageEx(dl, ig.imageRef(tex.view), lo, hi, ig.v2(r.pos.x / tex.w, r.pos.y / tex.h), ig.v2(r.end().x / tex.w, r.end().y / tex.h), ig.col32(255, 255, 255, 255));
+        } else c.ImDrawList_AddRectEx(dl, lo, hi, col_cell, 0, 1, 0);
+        if (index == s.tile) c.ImDrawList_AddRectEx(dl, ig.v2(lo.x - 1, lo.y - 1), ig.v2(hi.x + 1, hi.y + 1), col_picked, 0, 2, 0);
+        if (hit) {
+            s.tile = index;
+            const keeps = if (s.tool) |held| held == .brush or held == .line or held == .rect or held == .fill else false;
+            if (!keeps) s.use(.{ .ed = ed, .tool = .brush });
+        }
+        if (c.igIsItemHovered(0)) {
+            const tile = &ts.tiles[i];
+            var cb: [64]u8 = undefined;
+            const collision: []const u8 = switch (tile.collision) {
+                .none => "none",
+                .full => "full",
+                .rect => |r| ig.labelf(&cb, "rect {d} {d} {d} {d}", .{ r.pos.x, r.pos.y, r.size.x, r.size.y }),
+            };
+            s.marks.showTip(ig.labelf(&tb, "tile {d}\nname {s}\nvalue {d}\ncollision {s}\nwalkable {s}", .{ i, if (tile.name.len > 0) tile.name else "(none)", tile.value, collision, if (tile.walkable) "yes" else "no" }));
+        }
+    };
+}
