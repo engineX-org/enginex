@@ -90,16 +90,16 @@ const Expected = struct {
 const expected_lists = [_]Expected{
     .{
         .features = &.{ .taa, .render_scale, .velocity_view },
-        .passes = head ++ "velocity on\n" ++ mid ++ "taa off\ntonemap on\nresample off\nvelocity_view off\nfxaa off\n",
+        .passes = head ++ mid ++ "velocity off\ntaa off\ntonemap on\nresample off\nvelocity_view off\nfxaa off\n",
     },
     .{
         .features = &.{ .fsr2, .velocity_view },
         .upscaler = .{ .fsr2 = .custom },
-        .passes = head ++ "velocity on\n" ++ mid ++ "fsr2 on\ntonemap on\nvelocity_view off\nfxaa off\n",
+        .passes = head ++ mid ++ "velocity on\nfsr2 on\ntonemap on\nvelocity_view off\nfxaa off\n",
     },
     .{
         .features = &.{.smaa},
-        .passes = head ++ "ssao_depth on\n" ++ mid ++ "tonemap on\nsmaa off\n",
+        .passes = head ++ mid ++ "tonemap on\nsmaa off\n",
     },
 };
 

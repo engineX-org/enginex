@@ -165,12 +165,12 @@ The map also multiplies the light of [SDFGI](indirect-light.md#sdfgi). With
 the `ssil` stage on, the diffuse ambient light takes the smaller of the map
 and the stage's own occlusion, so a crevice is not darkened twice.
 
-The depth of a multisampled target cannot be read, so the passes read their
-own single-sample `depth_ao`, written by a second `depth_prepass`. That
-prepass is the cost of ambient occlusion with MSAA: the scene's vertices drawn
-once more, with no pixel work. Without MSAA the passes can read the scene's
-depth. With TAA or FSR2 the velocity stage takes the place of `ssao_depth` and
-draws its depth, so the vertices are drawn once for both.
+The passes read the scene's multisampled `depth` through the resolve of the
+depth prepass, `.depth_resolve = .min`: each pixel takes the depth of the
+nearest of its samples, see [MSAA](../antialiasing.md#msaa). The opaque pass
+tests against the multisampled depth, so the vertices are drawn once for the
+depth and once for the colour. Without MSAA the resolve is a copy of the
+depth.
 
 `ctx.gfx.r3d.settings.debug = .ao` shows the occlusion map in place of the
 picture, white where nothing is occluded. hero3d steps through the debug views

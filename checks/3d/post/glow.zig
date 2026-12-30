@@ -419,7 +419,7 @@ fn setGlow(o: struct { world: *ecs.World, on: bool, mode: render3d.environment.G
 
 fn setSsao(o: struct { gfx: *gfx.Gfx, on: bool }) void {
     const gx = o.gfx;
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gx.setPassEnabled(.{ .name = name, .on = o.on });
+    for ([_][]const u8{ "ssao", "ssao_blur" }) |name| _ = gx.setPassEnabled(.{ .name = name, .on = o.on });
 }
 
 fn setParam(gx: *gfx.Gfx, material: []const u8, field: []const u8, v: f32) void {

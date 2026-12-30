@@ -48,9 +48,8 @@ pub const Target = struct {
     /// Samples per pixel: 1, 2, 4 or 8. Above 1 the target is multisampled, and only `canvas` and
     /// `scene3d` passes may draw into it. Every pass that reads a multisampled colour target sees
     /// the resolved, single-sample image: the engine resolves it at the end of the last pass that
-    /// draws into it, so nothing in the file names the resolve. A multisampled `depth` target is an
-    /// attachment only (a depth buffer cannot be resolved) and no pass may read it; a pass that
-    /// needs to sample depth gets a second single-sample `depth` target and its own `depth_prepass`.
+    /// draws into it, so nothing in the file names the resolve. A multisampled `depth` target is read
+    /// through the resolve of a `scene3d` pass with `depth_resolve` before the reader.
     /// Shadow maps stay single-sample. The count is lowered to what the backend supports.
     samples: u8 = 1,
     /// The size also follows the graph's `render_scale`: the pixel size is `scale` times the output's
@@ -209,6 +208,10 @@ pub const Stage3D = enum {
     exposure,
 };
 
+/// How a pass resolves its multisampled depth: each pixel keeps the nearest of its samples (`min`) or the farthest
+/// (`max`).
+pub const DepthResolve = enum { min, max };
+
 pub const Scene3DPass = struct {
     stage: Stage3D,
     /// The colour target of `opaque_pass`, `transparent_pass`, `sky`, `particles`, `velocity`, `ssr`, `ssil`, `glow`,
@@ -229,6 +232,12 @@ pub const Scene3DPass = struct {
     /// `enginex/mesh.glsl`), for refraction. There are no copies, and the shaders see black and the far plane,
     /// when either target is multisampled or the two differ in size.
     scene_copy: bool = false,
+    /// After the pass, resolve its `depth` into a single-sample image: the passes after it that read the target
+    /// read that image, until a pass writes the depth again. A pass that only tests against the depth (`sky`,
+    /// `transparent_pass`, `particles`) keeps the resolve, and can read it while it tests against the depth: a
+    /// `particles` stage through its `reads`, the meshes of a `transparent_pass` as the scene depth. On a
+    /// single-sample depth, such as the scene's after MSAA is switched off, the resolve is a copy.
+    depth_resolve: ?DepthResolve = null,
 };
 
 pub const Kind = union(enum) {

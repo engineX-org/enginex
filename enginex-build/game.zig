@@ -604,6 +604,7 @@ const shaders = [_]Shader{
     .{ .name = "resample", .three_d = true },
     .{ .name = "velocity", .three_d = true },
     .{ .name = "scene_copy", .three_d = true },
+    .{ .name = "depth_resolve", .three_d = true },
     .{ .name = "ssr", .three_d = true },
     .{ .name = "ssil", .three_d = true },
     .{ .name = "glow", .three_d = true },

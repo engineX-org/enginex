@@ -14,9 +14,10 @@
 //! - Bleed: a sharp slab does not spread over the blurred wall behind it, and the blurred wall does not seep into the
 //!   slab (both ways, at 2 to 12 pixels from the edge).
 //! - Shape and quality: box, hexagon and circle, and the four qualities, blur the far slab alike (within a bound).
-//! - Prepass: with the ambient occlusion passes off, the stage is the only reader of the depth prepass. Switching the prepass
-//!   off, then moving the camera, leaves it running (the editor's box would show it on) and the picture equals the one with
-//!   the prepass on, to the byte; a prepass that stopped would leave the stage the depth of the camera's old place.
+//! - Prepass: with the ambient occlusion passes off, the stage is the only reader of the scene depth that the depth prepass
+//!   starts and the opaque pass resolves. Switching the prepass off, then moving the camera, leaves it running (the editor's
+//!   box would show it on) and the picture equals the one with the prepass on, to the byte; a prepass that stopped would
+//!   leave the scene depth of the camera's old place under the opaque pass.
 //! - Order: adding TAA to a graph that has the stage puts the temporal pass before it; the blur holds with TAA, with a
 //!   render scale below 1 and with FSR2.
 //! - Series: the camera slides 1.2 px a frame at the focus while the far distance falls 0.3 m a frame, without and
@@ -211,12 +212,12 @@ pub const Check = struct {
             place(world, "focus", Vec3.v(prepass_dx, 0.8, 0));
         }
         if (k == t_prepass + 4) {
-            _ = gx.setPassEnabled(.{ .name = "ssao_depth", .on = false });
+            _ = gx.setPassEnabled(.{ .name = "depth_prepass", .on = false });
             place(world, "focus", Vec3.v(0, 0.8, 0));
-            if (gx.passEnabled("ssao_depth") != true) self.fail("the depth prepass stopped while the dof stage reads it", .{});
+            if (gx.passEnabled("depth_prepass") != true) self.fail("the depth prepass stopped while the dof stage reads it", .{});
         }
         if (k == t_prepass + 4 + 6) gx.requestScreenshot(Check.shotPng(n_shots + 2));
-        if (k == t_prepass + 4 + gap) _ = gx.setPassEnabled(.{ .name = "ssao_depth", .on = true });
+        if (k == t_prepass + 4 + gap) _ = gx.setPassEnabled(.{ .name = "depth_prepass", .on = true });
         if (k == t_prepass + 4 + gap + 6) gx.requestScreenshot(Check.shotPng(n_shots + 3));
         if (k == t_prepass + 4 + gap + 8) for (occlusion) |n| common.setPass(.{ .gfx = gx, .name = n, .on = true });
         // The series.

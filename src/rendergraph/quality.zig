@@ -79,18 +79,20 @@ pub const Feature = enum {
     volumetric_fog,
     /// The `ssr` stage after the blended meshes, and the target the tonemap (or the temporal pass) reads in place of the scene.
     ssr,
-    /// The `ssil` stage before the opaque pass, which reads its target, with a single-sample depth for it.
+    /// The `ssil` stage before the opaque pass, which reads its target. It reads the scene depth through the resolve of
+    /// the depth prepass, which it adds when the graph has none.
     ssil,
     /// The `sdfgi` stage before the opaque pass.
     sdfgi,
     /// The `glow` stage before the tonemap (after the temporal pass or FSR2), and the target the tonemap reads in place of the scene.
     glow,
-    /// The `dof` stage after the temporal pass (or FSR2) and before the glow and the tonemap, with a single-sample depth for it, and
-    /// the target the next pass reads in place of the scene.
+    /// The `dof` stage after the temporal pass (or FSR2) and before the glow and the tonemap, and the target the next pass
+    /// reads in place of the scene. It reads the scene depth through the resolve of the opaque pass.
     dof,
     /// The `exposure` stage before the glow stage (or the tonemap), after the temporal pass or FSR2, and the target the next pass reads in place of the scene.
     exposure,
-    /// The `particles` stage after the last mesh pass that draws into the scene colour.
+    /// The `particles` stage after the last mesh pass that draws into the scene colour. Its soft edges read the scene
+    /// depth through the resolve of the opaque pass.
     particles,
 };
 
@@ -362,7 +364,6 @@ const sdfgi_needs_opaque = "this graph has no 3D scene (a scene3d pass with stag
 const particles_needs_opaque = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the particles stage after";
 const volfog_needs_opaque_for_ssil = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass) to put the ssil stage before";
 const own_depth_name = "ssil_depth";
-const dof_depth_name = "dof_depth";
 const no_graph_scene = "this graph has no 3D scene (a scene3d pass with stage .opaque_pass)";
 const needs_velocity = "this graph has no velocity stage: add TAA/FSR2 to the graph first";
 
@@ -810,6 +811,11 @@ const Builder = struct {
         return nt.name;
     }
 
+    fn resolveDepthAt(b: *Builder, i: usize) void {
+        const sp = &b.passes.items[i].kind.scene3d;
+        if (sp.depth_resolve == null) sp.depth_resolve = .min;
+    }
+
     fn insertPass(b: *Builder, at: usize, p: schema.Pass) !void {
         var np = p;
         np.name = try b.unique(p.name, .passes);
@@ -1245,21 +1251,13 @@ fn buildParticles(b: *Builder) AddError!void {
         const mesh_stage = sp.stage == .sky or sp.stage == .transparent_pass or sp.stage == .particles;
         if (mesh_stage and std.mem.eql(u8, sp.color, op.color) and std.mem.eql(u8, sp.depth, op.depth)) last = i;
     }
-    // The soft edges read a single-sample depth that an earlier pass fills: the depth of the occlusion prepass, say.
-    var reads: std.ArrayList([]const u8) = .empty;
-    for (b.passes.items[0 .. last + 1]) |p| {
-        if (p.kind != .scene3d or !p.enabled or reads.items.len > 0) continue;
-        const sp = p.kind.scene3d;
-        if (sp.stage != .depth_prepass and sp.stage != .velocity) continue;
-        const ti = targetIdx(&b.h.parsed.graph, sp.depth) orelse continue;
-        const t = b.h.parsed.graph.targets[ti];
-        if (t.format == .depth and t.samples == 1 and !std.mem.eql(u8, sp.depth, op.depth)) try reads.append(b.a, sp.depth);
-    }
+    b.resolveDepthAt(oi);
+    const reads = try b.a.dupe([]const u8, &.{op.depth});
     try b.insertPass(last + 1, .{
         .name = "particles",
         .enabled = false,
         .note = "GPU particles of the GpuParticles3D emitters, simulated in compute shaders and drawn as quads after the meshes, with the ribbons of Trail3D and of particle trails. Off: nothing is drawn.",
-        .kind = .{ .scene3d = .{ .stage = .particles, .color = op.color, .depth = op.depth, .reads = reads.items } },
+        .kind = .{ .scene3d = .{ .stage = .particles, .color = op.color, .depth = op.depth, .reads = reads } },
     });
 }
 
@@ -1313,14 +1311,18 @@ fn buildSsil(b: *Builder) AddError!void {
     var depth_name = sharedDepth(g);
     var at = oi;
     if (depth_name == null) {
-        depth_name = try b.addTarget(.{ .name = "depth_ssil", .format = .depth, .scale = scene_t.scale, .size = scene_t.size, .scaled = scene_t.scaled, .clear = .{ 1, 0, 0, 0 }, .note = "A single-sample depth for the indirect light: the multisampled one cannot be read." });
-        try b.insertPass(at, .{
-            .name = own_depth_name,
-            .enabled = false,
-            .note = "Depth again into the single-sample target for the ssil stage. Runs while the stage is on.",
-            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = depth_name.? } },
-        });
-        at += 1;
+        depth_name = op.depth;
+        const prepass = for (b.passes.items[0..oi], 0..) |p, i| {
+            if (p.kind == .scene3d and p.kind.scene3d.stage == .depth_prepass and std.mem.eql(u8, p.kind.scene3d.depth, op.depth)) break i;
+        } else null;
+        if (prepass) |i| b.resolveDepthAt(i) else {
+            try b.insertPass(at, .{
+                .name = own_depth_name,
+                .note = "The scene depth before the opaque pass, resolved for the ssil stage.",
+                .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = op.depth, .depth_resolve = .min } },
+            });
+            at += 1;
+        }
     }
     const out = try b.addTarget(.{ .name = "ssil", .format = .rgba16f, .scale = scene_t.scale, .size = scene_t.size, .scaled = scene_t.scaled, .note = "The light that surfaces around each pixel bounce to it (rgb) and how open its hemisphere is (a), for the opaque pass." });
     const reads = try b.a.dupe([]const u8, &.{ depth_name.?, scene_t.name });
@@ -1398,21 +1400,14 @@ fn buildDof(b: *Builder) AddError!void {
     const s = scene(h).ok;
     const g = &h.parsed.graph;
     const oi = findOpaque(h).?;
-    const scene_t = g.targets[s.color];
     var depth_name = sharedDepth(g);
     const consumer = s.exposure orelse s.glow orelse s.tone;
     const feed = inputAt(g.passes[consumer], if (consumer == s.tone) s.tone_slot else 0);
     const src = g.targets[targetIdx(g, feed).?];
     const out = try b.addTarget(.{ .name = "hdr_dof", .format = .rgba16f, .scale = src.scale, .size = src.size, .scaled = src.scaled, .note = "The scene with the depth of field of the camera applied (a copy of its input while it is off)." });
-    const at = b.pIdx(g.passes[oi].name).?;
     if (depth_name == null) {
-        depth_name = try b.addTarget(.{ .name = "depth_dof", .format = .depth, .scale = scene_t.scale, .size = scene_t.size, .scaled = scene_t.scaled, .clear = .{ 1, 0, 0, 0 }, .note = "A single-sample depth for the depth of field: the multisampled one cannot be read." });
-        try b.insertPass(at, .{
-            .name = dof_depth_name,
-            .enabled = false,
-            .note = "Depth again into the single-sample target for the dof stage. Runs while the stage is on.",
-            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = depth_name.? } },
-        });
+        depth_name = g.passes[oi].kind.scene3d.depth;
+        b.resolveDepthAt(b.pIdx(g.passes[oi].name).?);
     }
     const cons_i = b.pIdx(g.passes[consumer].name).?;
     try b.rewire(cons_i, if (consumer == s.tone) s.tone_slot else 0, out);

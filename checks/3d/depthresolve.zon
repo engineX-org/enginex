@@ -1,0 +1,40 @@
+.{
+    .targets = .{
+        .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .samples = 4 },
+        .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0, 0, 0, 1 }, .samples = 4 },
+        .{ .name = "ldr" },
+    },
+    .passes = .{
+        .{ .name = "light_binning", .kind = .{ .scene3d = .{ .stage = .light_binning } } },
+        .{
+            .name = "opaque",
+            .kind = .{ .scene3d = .{
+                .stage = .opaque_pass,
+                .color = "hdr",
+                .depth = "depth",
+                .material = "materials/pbr.material",
+                .depth_resolve = .max,
+            } },
+        },
+        .{
+            .name = "edge",
+            .kind = .{ .fullscreen = .{
+                .material = "materials/depthresolve_edge.material",
+                .inputs = .{
+                    .{ .slot = "color", .target = "hdr" },
+                    .{ .slot = "depth", .target = "depth" },
+                },
+                .target = "ldr",
+            } },
+        },
+        .{
+            .name = "final",
+            .note = "Off: the pass copies ldr to the window.",
+            .enabled = false,
+            .kind = .{ .present = .{
+                .effect = "builtin:fxaa",
+                .inputs = .{.{ .slot = "src", .target = "ldr" }},
+            } },
+        },
+    },
+}

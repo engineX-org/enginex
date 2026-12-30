@@ -2,9 +2,9 @@
 // depth prepass, ambient occlusion, light binning, lit opaque and blended meshes into a 4x
 // multisampled HDR target, then the tonemap into an LDR target and FXAA (off) onto the window with
 // the HUD on top. Set the `samples` of hdr and depth to 1 to turn MSAA off, and remove
-// `.enabled = false` for FXAA. Ambient occlusion costs a second depth prepass and two half size
-// passes: switch off ssao_depth, ssao and ssao_blur, or delete them and "ao" from the reads of
-// opaque, to go without. Fog is in the scene's Environment (`.fog = true`).
+// `.enabled = false` for FXAA. Ambient occlusion reads the depth that the depth prepass resolves
+// and costs two half size passes: switch off ssao and ssao_blur, or delete them, "ao" from the
+// reads of opaque and the `depth_resolve` of the prepass, to go without. Fog is in the scene's Environment (`.fog = true`).
 .{
     .layers = .{.{ .name = "hud" }},
     .targets = .{
@@ -31,16 +31,10 @@
         },
         .{
             .name = "depth",
-            .note = "Multisampled like hdr. A depth buffer is not resolved: nothing reads it.",
+            .note = "Multisampled like hdr. The depth prepass resolves it to the nearest sample of each pixel for ambient occlusion.",
             .format = .depth,
             .clear = .{ 1, 0, 0, 0 },
             .samples = 4,
-        },
-        .{
-            .name = "depth_ao",
-            .note = "A single-sample copy of the scene depth for ambient occlusion: the multisampled one cannot be read.",
-            .format = .depth,
-            .clear = .{ 1, 0, 0, 0 },
         },
         .{
             .name = "ao_raw",
@@ -80,18 +74,17 @@
         },
         .{
             .name = "depth_prepass",
-            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } },
-        },
-        .{
-            .name = "ssao_depth",
-            .note = "Depth again into the single-sample target: this prepass is the price of ambient occlusion with MSAA.",
-            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } },
+            .kind = .{ .scene3d = .{
+                .stage = .depth_prepass,
+                .depth = "depth",
+                .depth_resolve = .min,
+            } },
         },
         .{
             .name = "ssao",
             .kind = .{ .fullscreen = .{
                 .material = "materials/ssao.material",
-                .inputs = .{.{ .slot = "depth", .target = "depth_ao" }},
+                .inputs = .{.{ .slot = "depth", .target = "depth" }},
                 .target = "ao_raw",
             } },
         },
@@ -101,7 +94,7 @@
                 .material = "materials/ssao_blur.material",
                 .inputs = .{
                     .{ .slot = "ao", .target = "ao_raw" },
-                    .{ .slot = "scene_depth", .target = "depth_ao" },
+                    .{ .slot = "scene_depth", .target = "depth" },
                 },
                 .target = "ao",
             } },

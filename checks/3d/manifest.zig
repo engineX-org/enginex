@@ -94,6 +94,13 @@ pub const checks = [_]Check{
         .about = "Rendered check of a mesh drawn with a game's shader: waves, the engine's lighting, refraction of the scene (window and GPU)",
     },
     .{
+        .name = "depthresolve",
+        .scene = "scenes/depthresolve.scene",
+        .graph = "depthresolve.zon",
+        .runs = &.{ .{ .name = default_run }, .{ .name = "min", .graph = "depthresolve_min.zon" }, .{ .name = "prepass", .graph = "depthresolve_prepass.zon", .fails = true }, .{ .name = "water", .graph = "depthresolve_water.zon" }, .{ .name = "water_min", .graph = "depthresolve_water_min.zon", .fails = true } },
+        .about = "Rendered check of the depth resolve: a fullscreen pass reads a multisampled depth, resolved to the farthest or the nearest sample of each pixel, beside the resolved colour, and the edge pixels agree with it (window and GPU)",
+    },
+    .{
         .name = "worldpos",
         .scene = "scenes/worldpos.scene",
         .graph = "worldpos.zon",

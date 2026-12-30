@@ -71,19 +71,19 @@ material. The editor's Save writes that material next to the graph.
 
 | Feature                   | What it adds                                                                                                                                           |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `.taa`                    | The `velocity` stage and its `rg16f` target, a `taa` pass and its `hdr_taa` target before the tonemap, and `scaled` on the scene targets. The velocity stage replaces the graph's single-sample depth prepass and draws that depth, so the scene is drawn once for both. |
+| `.taa`                    | The `velocity` stage and its `rg16f` target, a `taa` pass and its `hdr_taa` target before the tonemap, and `scaled` on the scene targets. A single-sample depth prepass beside the scene's, when the graph has one, becomes the velocity stage, which draws that depth; else the stage gets a `depth_vel` target of its own. |
 | `.fsr2`                   | The same velocity stage and scaling, an `fsr2` pass and a window sized `hdr_up` target before the tonemap.                                            |
 | `.render_scale`           | `scaled` on the scene targets and a `resample` pass after the tonemap, which writes a scaled `ldr_scene`.                                             |
 | `.velocity_view`          | The velocity stage, and a pass after the last image that shows the velocity target in place of the picture while it is on.                           |
 | `.fxaa`, `.smaa`          | The filter as the present pass. The old present pass becomes a fullscreen pass into a new `rgba8` target, and keeps its effect, inputs and settings. The new present pass reads it and draws the old pass's layers. FXAA and SMAA added in either order give FXAA in front of SMAA. Adding SMAA to a graph whose FXAA present pass is off replaces that pass. |
 | `.volumetric_fog`         | The `volumetric_fog` stage before the opaque pass, reading the graph's shadow maps.                                                                    |
 | `.ssr`                    | The `ssr` stage in front of the first pass that reads the scene colour after the meshes, and an `hdr_ssr` target that pass reads instead.             |
-| `.ssil`                   | The `ssil` stage before the opaque pass, its target, and a single-sample depth for it.                                                                |
+| `.ssil`                   | The `ssil` stage before the opaque pass and its target. It reads the scene depth through the `depth_resolve` of the depth prepass, which it adds when the graph has none. |
 | `.sdfgi`                  | The `sdfgi` stage before the opaque pass.                                                                                                              |
 | `.glow`                   | The `glow` stage before the tonemap, and an `hdr_glow` target the tonemap reads instead of the scene.                                                 |
-| `.dof`                    | The `dof` stage before the exposure stage, the glow or the tonemap, an `hdr_dof` target, and a single-sample depth for it.                            |
+| `.dof`                    | The `dof` stage before the exposure stage, the glow or the tonemap, and an `hdr_dof` target. It reads the scene depth through a `depth_resolve` on the opaque pass. |
 | `.exposure`               | The `exposure` stage before the glow stage or the tonemap, and an `hdr_exposed` target.                                                               |
-| `.particles`              | The `particles` stage after the last mesh pass that draws into the scene colour.                                                                      |
+| `.particles`              | The `particles` stage after the last mesh pass that draws into the scene colour. Its soft edges read the scene depth through a `depth_resolve` on the opaque pass. |
 
 `addToGraph` returns `error.Refused`, with the reason in the host's `diag` and
 the graph unchanged, when the graph does not have the shape the feature needs.

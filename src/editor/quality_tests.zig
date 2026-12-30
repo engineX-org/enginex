@@ -402,11 +402,11 @@ test "editor: the pass list's checkbox cannot stop the depth prepass while a pas
     defer r.close();
     const h = &r.host;
     const ui = &r.panel;
-    const prepass = passIndex(h, "ssao_depth");
+    const prepass = passIndex(h, "depth_prepass");
     const ao = passIndex(h, "ssao");
     const blur = passIndex(h, "ssao_blur");
 
-    r.showPass("ssao_depth");
+    r.showPass("depth_prepass");
     try std.testing.expect(ui.pass_box[prepass][2] > 0);
     try std.testing.expectEqualStrings("", noteOf(r, prepass));
     r.click(ui.pass_box[prepass]);
@@ -421,19 +421,19 @@ test "editor: the pass list's checkbox cannot stop the depth prepass while a pas
 
     r.showPass("ssao_blur");
     r.click(ui.pass_box[blur]);
-    r.showPass("ssao_depth");
+    r.showPass("depth_prepass");
     try std.testing.expect(!h.isEnabled(prepass));
     try std.testing.expectEqualStrings("", noteOf(r, prepass));
 
     try q.addToGraph(h, .dof);
     try q.setStage(h, .{ .s = .dof, .on = true });
-    r.showPass("ssao_depth");
+    r.showPass("depth_prepass");
     try std.testing.expect(h.isEnabled(prepass));
     try std.testing.expectEqualStrings("used by: dof", noteOf(r, prepass));
     r.click(ui.pass_box[prepass]);
     try std.testing.expect(h.isEnabled(prepass));
     try q.setStage(h, .{ .s = .dof, .on = false });
-    r.showPass("ssao_depth");
+    r.showPass("depth_prepass");
     try std.testing.expect(!h.isEnabled(prepass));
 }
 

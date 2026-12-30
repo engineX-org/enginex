@@ -522,7 +522,7 @@ fn face(world: *ecs.World, deg: f32) void {
 
 fn setSsao(o: struct { gfx: *gfx.Gfx, on: bool }) void {
     const gx = o.gfx;
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| _ = gx.setPassEnabled(.{ .name = name, .on = o.on });
+    for ([_][]const u8{ "ssao", "ssao_blur" }) |name| _ = gx.setPassEnabled(.{ .name = name, .on = o.on });
 }
 
 fn setParam(gx: *gfx.Gfx, field: []const u8, v: f32) void {

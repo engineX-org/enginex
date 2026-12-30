@@ -402,7 +402,7 @@ fn setSky(world: *ecs.World, colour: ?[3]f32) void {
 /// The ambient occlusion darkens the cube's own image, which the energy check compares with the sky's.
 fn setAmbientOcclusion(o: struct { gfx: *gfx.Gfx, on: bool }) void {
     const gx = o.gfx;
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |name| setPass(.{ .gfx = gx, .name = name, .on = o.on });
+    for ([_][]const u8{ "ssao", "ssao_blur" }) |name| setPass(.{ .gfx = gx, .name = name, .on = o.on });
 }
 
 fn setPass(o: struct { gfx: *gfx.Gfx, name: []const u8, on: bool }) void {

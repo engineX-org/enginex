@@ -129,7 +129,7 @@ test "rendergraph: quality: every antialiasing mode can be set after adding what
         try std.testing.expect(!passOn(h, "fxaa") and !passOn(h, "smaa"));
         try std.testing.expect(h.plan.history_step != null);
         try q.setAntialiasing(h, .none);
-        try std.testing.expect(!passOn(h, "taa") and passOn(h, "velocity"));
+        try std.testing.expect(!passOn(h, "taa") and !passOn(h, "velocity"));
         try std.testing.expect(h.plan.history_step != null and !h.parsed.graph.passes[h.plan.steps[h.plan.history_step.?].pass].enabled);
     }
 }
@@ -870,9 +870,9 @@ test "rendergraph: quality: screen space indirect lighting goes in before the op
         try std.testing.expectEqualStrings("ssil", sp.color);
         try std.testing.expectEqualStrings("hdr", sp.reads[1]);
         try std.testing.expect(!h.parsed.graph.passes[stage].enabled);
-        // The depth it reads is single-sample, written before it, and is not the scene's own.
         const opaque_depth = h.parsed.graph.passes[op].kind.scene3d.depth;
-        try std.testing.expect(!std.mem.eql(u8, sp.reads[0], opaque_depth));
+        try std.testing.expectEqualStrings(opaque_depth, sp.reads[0]);
+        try std.testing.expect(h.parsed.graph.passes[passIndex(h, "depth_prepass")].kind.scene3d.depth_resolve != null);
         // The opaque pass reads what the stage wrote.
         var read_it = false;
         for (h.parsed.graph.passes[op].kind.scene3d.reads) |rn| if (std.mem.eql(u8, rn, "ssil")) {
@@ -893,38 +893,38 @@ test "rendergraph: quality: screen space indirect lighting goes in before the op
     }
 }
 
-test "rendergraph: quality: the depth prepass added for the indirect light runs with the stage, and the graph's own is shared" {
+test "rendergraph: quality: the indirect light reads the scene depth through the resolve of the graph's depth prepass, or of one it adds" {
     if (!profile.has3d) return error.SkipZigTest;
-    // hero3d has a single-sample depth of its ambient occlusion: the stage reads that one and adds no prepass.
     {
         const r = try Rig.open(hero3d_path);
         defer r.close();
         const h = r.h();
         try q.addToGraph(h, .ssil);
         const sp = h.parsed.graph.passes[passIndex(h, "ssil")].kind.scene3d;
-        try std.testing.expectEqualStrings("depth_ao", sp.reads[0]);
+        try std.testing.expectEqualStrings("depth", sp.reads[0]);
         try std.testing.expectEqual(@as(usize, passIndex(h, "ssil") + 1), passIndex(h, "opaque"));
         for (h.parsed.graph.passes) |p| try std.testing.expect(!std.mem.eql(u8, p.name, "ssil_depth"));
     }
-    // A graph with only the scene's depth gets a prepass of its own, off until the stage is, and MSAA does not break it.
     {
         var edited: Edited = .{
             .edits = &.{.{ "\"point_shadow\", \"ao\" }", "\"point_shadow\" }" }},
-            .drop = &.{ "depth_ao", "ao_raw", "ao", "ssao_depth", "ssao", "ssao_blur" },
+            .drop = &.{ "ao_raw", "ao", "depth_prepass", "ssao", "ssao_blur" },
         };
         const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = Rig.discard });
         defer r.close();
         const h = r.h();
         try q.addToGraph(h, .ssil);
         const sp = h.parsed.graph.passes[passIndex(h, "ssil")].kind.scene3d;
-        try std.testing.expectEqualStrings("depth_ssil", sp.reads[0]);
-        try std.testing.expect(!passOn(h, "ssil_depth"));
+        try std.testing.expectEqualStrings("depth", sp.reads[0]);
+        const pre = h.parsed.graph.passes[passIndex(h, "ssil_depth")].kind.scene3d;
+        try std.testing.expectEqualStrings("depth", pre.depth);
+        try std.testing.expect(pre.depth_resolve != null);
         try q.setStage(h, .{ .s = .ssil, .on = true });
         try std.testing.expect(passOn(h, "ssil_depth") and passOn(h, "ssil"));
         try q.setAntialiasing(h, .{ .msaa = 4 });
         try expectNoWarnings(h);
         try q.setStage(h, .{ .s = .ssil, .on = false });
-        try std.testing.expect(!passOn(h, "ssil_depth") and !passOn(h, "ssil"));
+        try std.testing.expect(!passOn(h, "ssil"));
     }
 }
 
@@ -1033,10 +1033,9 @@ test "rendergraph: quality: depth of field is added before the tonemap, off, and
         try std.testing.expectEqualStrings("hdr_dof", sp.color);
         try std.testing.expectEqualStrings("hdr", sp.reads[0]);
         try std.testing.expectEqual(@as(usize, 2), sp.reads.len);
-        // The depth is single-sample, though the scene's own may not be.
-        for (h.parsed.graph.targets) |t| if (std.mem.eql(u8, t.name, sp.reads[1])) {
-            try std.testing.expectEqual(@as(u8, 1), t.samples);
-        };
+        const op = h.parsed.graph.passes[passIndex(h, "opaque")].kind.scene3d;
+        try std.testing.expectEqualStrings(op.depth, sp.reads[1]);
+        try std.testing.expect(op.depth_resolve != null);
         try std.testing.expect(!h.parsed.graph.passes[stage].enabled);
         const tone = h.parsed.graph.passes[passIndex(h, "tonemap")].kind.fullscreen;
         try std.testing.expectEqualStrings("hdr_dof", tone.inputs[0].target);
@@ -1167,7 +1166,7 @@ test "rendergraph: quality: depth of field follows the render scale and an FSR2 
         // The picture is the window's size, the depth the render's.
         for (h.parsed.graph.targets) |t| {
             if (std.mem.eql(u8, t.name, "hdr_dof") or std.mem.eql(u8, t.name, "hdr_glow")) try std.testing.expect(!t.scaled);
-            if (std.mem.eql(u8, t.name, "depth_ao")) try std.testing.expect(t.scaled);
+            if (std.mem.eql(u8, t.name, "depth")) try std.testing.expect(t.scaled);
         }
     }
 }
@@ -1183,9 +1182,9 @@ test "rendergraph: a dof stage reads the scene and one single-sample depth and d
     h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = &.{"hdr"} } };
     try std.testing.expect(!h.recompile(&.{}));
     try std.testing.expect(std.mem.find(u8, h.diag.message(), "stage dof reads the HDR scene colour and a depth") != null);
-    h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = &.{ "hdr", "depth" } } };
+    h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = &.{ "hdr", "ao" } } };
     try std.testing.expect(!h.recompile(&.{}));
-    try std.testing.expect(std.mem.find(u8, h.diag.message(), "must be a single-sample .depth target") != null);
+    try std.testing.expect(std.mem.find(u8, h.diag.message(), "must be a .depth target: single-sample, or multisampled and resolved") != null);
     h.passMut(di).kind = .{ .scene3d = .{ .stage = .dof, .color = keep.color, .reads = keep.reads, .depth = "depth" } };
     try std.testing.expect(!h.recompile(&.{}));
     try std.testing.expect(std.mem.find(u8, h.diag.message(), "stage dof draws no depth") != null);
@@ -1301,16 +1300,16 @@ test "rendergraph: a depth prepass that an enabled pass reads keeps running when
         const r = try Rig.open(hero3d_path);
         defer r.close();
         const h = r.h();
-        try setSwitch(h, "ssao_depth", false);
-        try std.testing.expect(!switchedOn(h, "ssao_depth") and running(h, "ssao_depth"));
-        try std.testing.expectEqual(@as(usize, 2), readerCount(h, "ssao_depth"));
+        try setSwitch(h, "depth_prepass", false);
+        try std.testing.expect(!switchedOn(h, "depth_prepass") and running(h, "depth_prepass"));
+        try std.testing.expectEqual(@as(usize, 2), readerCount(h, "depth_prepass"));
         try setSwitch(h, "ssao", false);
-        try std.testing.expect(running(h, "ssao_depth"));
+        try std.testing.expect(running(h, "depth_prepass"));
         try setSwitch(h, "ssao_blur", false);
-        try std.testing.expect(!running(h, "ssao_depth"));
+        try std.testing.expect(!running(h, "depth_prepass"));
         try setSwitch(h, "ssao", true);
-        try std.testing.expect(running(h, "ssao_depth"));
-        try std.testing.expectEqual(@as(usize, 1), readerCount(h, "ssao_depth"));
+        try std.testing.expect(running(h, "depth_prepass"));
+        try std.testing.expectEqual(@as(usize, 1), readerCount(h, "depth_prepass"));
     }
     for ([_][]const u8{ "dof", "ssil", "both" }) |which| {
         const r = try Rig.open(hero3d_path);
@@ -1318,36 +1317,31 @@ test "rendergraph: a depth prepass that an enabled pass reads keeps running when
         const h = r.h();
         try q.addToGraph(h, .dof);
         try q.addToGraph(h, .ssil);
-        for ([_][]const u8{ "ssao", "ssao_blur", "ssao_depth" }) |n| try setSwitch(h, n, false);
-        try std.testing.expect(!running(h, "ssao_depth"));
+        for ([_][]const u8{ "ssao", "ssao_blur", "depth_prepass" }) |n| try setSwitch(h, n, false);
+        try std.testing.expect(!running(h, "depth_prepass"));
         const dof_on = !std.mem.eql(u8, which, "ssil");
         const ssil_on = !std.mem.eql(u8, which, "dof");
         if (dof_on) try q.setStage(h, .{ .s = .dof, .on = true });
         if (ssil_on) try q.setStage(h, .{ .s = .ssil, .on = true });
-        try std.testing.expect(running(h, "ssao_depth"));
-        try std.testing.expectEqual(@as(usize, @intFromBool(dof_on)) + @intFromBool(ssil_on), readerCount(h, "ssao_depth"));
-        try setSwitch(h, "ssao_depth", false);
-        try std.testing.expect(running(h, "ssao_depth"));
+        try std.testing.expect(running(h, "depth_prepass"));
+        try std.testing.expectEqual(@as(usize, @intFromBool(dof_on)) + @intFromBool(ssil_on), readerCount(h, "depth_prepass"));
+        try setSwitch(h, "depth_prepass", false);
+        try std.testing.expect(running(h, "depth_prepass"));
         if (dof_on) {
             try q.setStage(h, .{ .s = .dof, .on = false });
-            try std.testing.expectEqual(ssil_on, running(h, "ssao_depth"));
+            try std.testing.expectEqual(ssil_on, running(h, "depth_prepass"));
         }
         if (ssil_on) try q.setStage(h, .{ .s = .ssil, .on = false });
-        try std.testing.expect(!running(h, "ssao_depth"));
+        try std.testing.expect(!running(h, "depth_prepass"));
     }
 }
 
-test "rendergraph: the velocity stage runs while the temporal pass or the occlusion reads it, whatever its own switch says" {
+test "rendergraph: the velocity stage runs while the temporal pass reads it, whatever its own switch says" {
     if (!profile.has3d) return error.SkipZigTest;
     const r = try Rig.open(hero3d_path);
     defer r.close();
     const h = r.h();
     try q.addToGraph(h, .taa);
-    try std.testing.expect(running(h, "velocity"));
-    try setSwitch(h, "velocity", false);
-    try std.testing.expect(running(h, "velocity"));
-    try setSwitch(h, "ssao", false);
-    try setSwitch(h, "ssao_blur", false);
     try std.testing.expect(!running(h, "velocity"));
     try q.setAntialiasing(h, .taa);
     try std.testing.expect(running(h, "velocity"));
@@ -1405,15 +1399,15 @@ const Edited = struct {
 
 test "rendergraph: a graph file that lists the prepass off but has a reader on runs the prepass" {
     if (!profile.has3d) return error.SkipZigTest;
-    var edited: Edited = .{ .edits = &.{.{ ".name = \"ssao_depth\",", ".name = \"ssao_depth\", .enabled = false," }} };
+    var edited: Edited = .{ .edits = &.{.{ ".name = \"depth_prepass\",", ".name = \"depth_prepass\", .enabled = false," }} };
     const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &edited, .read = Edited.read, .write = Rig.discard });
     defer r.close();
     const h = r.h();
-    try std.testing.expect(!switchedOn(h, "ssao_depth"));
-    try std.testing.expect(running(h, "ssao_depth"));
+    try std.testing.expect(!switchedOn(h, "depth_prepass"));
+    try std.testing.expect(running(h, "depth_prepass"));
     try setSwitch(h, "ssao", false);
     try setSwitch(h, "ssao_blur", false);
-    try std.testing.expect(!running(h, "ssao_depth"));
+    try std.testing.expect(!running(h, "depth_prepass"));
 }
 
 fn singleSampleDepthPasses(h: *host_mod.Host) usize {
@@ -1440,19 +1434,20 @@ fn readsDepthOf(h: *host_mod.Host, pass: []const u8) []const u8 {
     unreachable;
 }
 
-test "rendergraph: quality: TAA and FSR2 added to a graph with ambient occlusion draw one single-sample depth, not two" {
+test "rendergraph: quality: TAA and FSR2 added to a graph whose ambient occlusion reads the resolved scene depth draw one more depth, the velocity stage's" {
     if (!profile.has3d) return error.SkipZigTest;
     for (graphs) |path| for ([_]q.Feature{ .taa, .fsr2 }) |feature| {
         const r = try Rig.open(path);
         defer r.close();
         const h = r.h();
-        try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
+        try std.testing.expectEqual(@as(usize, 0), singleSampleDepthPasses(h));
+        try std.testing.expectEqualStrings("depth", readsDepthOf(h, "ssao"));
         try q.addToGraph(h, feature);
         try expectRoundTrip(h);
         try expectNoWarnings(h);
-        try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
+        try std.testing.expectEqual(@as(usize, 0), singleSampleDepthPasses(h));
         const vel = h.parsed.graph.passes[passIndex(h, "velocity")].kind.scene3d;
-        try std.testing.expectEqualStrings(vel.depth, readsDepthOf(h, "ssao"));
+        try std.testing.expectEqualStrings("depth", readsDepthOf(h, "ssao"));
         if (feature == .taa) {
             try q.setAntialiasing(h, .taa);
             try std.testing.expectEqualStrings(vel.depth, readsDepthOf(h, "taa"));
@@ -1464,7 +1459,7 @@ test "rendergraph: quality: TAA and FSR2 added to a graph with ambient occlusion
         try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
         try q.setAntialiasing(h, .none);
         try q.setUpscaler(h, .off);
-        try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
+        try std.testing.expectEqual(@as(usize, 0), singleSampleDepthPasses(h));
         try expectNoWarnings(h);
     };
 }
@@ -1509,7 +1504,7 @@ test "rendergraph: quality: an FXAA pass that is on stays when SMAA is added" {
     try expectNoWarnings(h);
 }
 
-test "rendergraph: quality: the velocity view is added after the last image, off, and shares the depth of the occlusion" {
+test "rendergraph: quality: the velocity view is added after the last image, off, and its velocity stage runs only while it is on" {
     if (!profile.has3d) return error.SkipZigTest;
     for (graphs) |path| for ([_]bool{ false, true }) |scaled| {
         const r = try Rig.open(path);
@@ -1521,7 +1516,7 @@ test "rendergraph: quality: the velocity view is added after the last image, off
         try std.testing.expect(q.has(h, .velocity_view));
         try expectRoundTrip(h);
         try expectNoWarnings(h);
-        try std.testing.expectEqual(@as(usize, 1), singleSampleDepthPasses(h));
+        try std.testing.expectEqual(@as(usize, 0), singleSampleDepthPasses(h));
         const view = passIndex(h, "velocity_view");
         try std.testing.expect(!h.parsed.graph.passes[view].enabled);
         try std.testing.expect(passIndex(h, "velocity_view") > passIndex(h, if (scaled) "resample" else "tonemap"));

@@ -62,6 +62,7 @@ const volfog = @import("volfog.zig");
 const build_options = @import("build_options");
 const shd_cluster = @import("shd_cluster");
 const shd_depth = @import("shd_depth");
+const shd_depth_resolve = @import("shd_depth_resolve");
 const shd_morph = @import("shd_morph");
 const shd_pbr = @import("shd_pbr");
 const shd_scene_copy = @import("shd_scene_copy");
@@ -838,6 +839,8 @@ const Gpu = struct {
     scene_depth_fallback: sg.Image = .{},
     scene_depth_fallback_view: sg.View = .{},
     scene_copy_pipe: sg.Pipeline = .{},
+    depth_resolve_pipe: sg.Pipeline = .{},
+    depth_copy_pipe: sg.Pipeline = .{},
     compute_pipe: sg.Pipeline = .{},
     morph_pipe: sg.Pipeline = .{},
     skin_pipe: sg.Pipeline = .{},
@@ -2487,7 +2490,7 @@ pub const Render3d = struct {
         self.sdfgi.invalidatePipelines();
         self.particles.invalidatePipelines();
         self.trails.invalidatePipelines();
-        for ([_]*sg.Pipeline{ &self.gpu.compute_pipe, &self.gpu.scene_copy_pipe }) |pipe| if (pipe.id != 0) {
+        for ([_]*sg.Pipeline{ &self.gpu.compute_pipe, &self.gpu.scene_copy_pipe, &self.gpu.depth_resolve_pipe, &self.gpu.depth_copy_pipe }) |pipe| if (pipe.id != 0) {
             sg.destroyPipeline(pipe.*);
             pipe.* = .{};
         };
@@ -3268,6 +3271,45 @@ pub const Render3d = struct {
         return .copied;
     }
 
+    pub fn resolveDepth(self: *Render3d, o: struct { gfx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep }) void {
+        const gx = o.gfx;
+        const mode = o.ss.depth_resolve orelse return;
+        const du = o.ss.depth orelse return;
+        if (!self.frame.ready or gx.headless) return;
+        const samples = gx.slotSamples(o.plan, du.slot);
+        const pipe = if (samples > 1) &self.gpu.depth_resolve_pipe else &self.gpu.depth_copy_pipe;
+        if (pipe.id == 0) {
+            var d: sg.PipelineDesc = .{ .shader = if (samples > 1) gx.programShader("depth_resolve", shd_depth_resolve.depthResolveShaderDesc) else gx.programShader("depth_copy", shd_depth_resolve.depthCopyShaderDesc), .color_count = 0 };
+            d.layout.attrs[0] = .{ .format = .FLOAT2 };
+            d.colors[0].pixel_format = .NONE;
+            // sokol's Vulkan backend switches the depth test off for ALWAYS, and Vulkan then writes no depth.
+            d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = true };
+            pipe.* = sg.makePipeline(d);
+        }
+        const size = gx.slotSize(du.slot);
+        var pa = sg.PassAction{};
+        pa.depth = .{ .load_action = .CLEAR, .store_action = .STORE, .clear_value = 1 };
+        sg.beginPass(.{ .action = pa, .attachments = .{ .depth_stencil = gx.slotResolve(du.slot) } });
+        sg.applyViewport(0, 0, size.w, size.h, gx.origin_top_left);
+        sg.applyPipeline(pipe.*);
+        var bind = sg.Bindings{};
+        bind.vertex_buffers[0] = self.gpu.tri_buf;
+        if (samples > 1) {
+            bind.views[shd_depth_resolve.VIEW_depth_ms] = gx.slotSamplesTexture(du.slot);
+            bind.samplers[shd_depth_resolve.SMP_fetch_smp] = self.gpu.smp_fetch;
+        } else {
+            bind.views[shd_depth_resolve.VIEW_depth_tex] = gx.slotSamplesTexture(du.slot);
+            bind.samplers[shd_depth_resolve.SMP_copy_smp] = self.gpu.smp_fetch;
+        }
+        sg.applyBindings(bind);
+        if (samples > 1) {
+            const params = shd_depth_resolve.DepthResolveParams{ .p = .{ @floatFromInt(samples), if (mode == .max) 1 else 0, 0, 0 } };
+            sg.applyUniforms(shd_depth_resolve.UB_depth_resolve_params, sg.asRange(&params));
+        }
+        sg.draw(0, 3, 1);
+        sg.endPass();
+    }
+
     fn runMeshPass(self: *Render3d, gx: *gfx.Gfx, plan: *const pl.Plan, ss: pl.Scene3DStep, lists: [2]*const DrawList) void {
         const cu = ss.color.?;
         const color_size = gx.slotSize(cu.slot);
@@ -3294,7 +3336,7 @@ pub const Render3d = struct {
         if (!blend and du.slot < max_prepass_slots) self.scene_depth.set(du.slot);
 
         var fsf = self.frameBlock(gx, plan, ss, color_size);
-        if (copied) fsf.scene_a = .{ 1, 0, 0, 0 };
+        if (copied) fsf.scene_a = .{ 1, 1, 0, 0 } else if (ss.resolved_depth) fsf.scene_a = .{ 0, 1, 0, 0 };
         const ao_slot = aoSlotOf(plan, ss);
         const ssil_slot = ssilSlotOf(plan, ss);
         self.drawMeshes(.{
@@ -3310,7 +3352,7 @@ pub const Render3d = struct {
             .views = .{
                 .light = self.gpu.light_view[self.view_set],
                 .scene_color = if (copied) self.scene_copies[self.view_set].color_tex else self.gpu.scene_color_fallback_view,
-                .scene_depth = if (copied) self.scene_copies[self.view_set].depth_tex else self.gpu.scene_depth_fallback_view,
+                .scene_depth = if (copied) self.scene_copies[self.view_set].depth_tex else if (ss.resolved_depth) gx.slotTexture(du.slot) else self.gpu.scene_depth_fallback_view,
                 .clusters = self.gpu.gpu_list_tex,
                 .ao = if (ao_slot) |sl| gx.slotTexture(sl) else self.ibl.dummyView(),
                 .vf = if (self.volfog.lookup(self.view_set)) |l| l.view else self.volfog.dummyView(),

@@ -1,11 +1,10 @@
-// The frame of the post effects page: a depth prepass for depth of field, the scene, then depth of
+// The frame of the post effects page: the scene, then depth of
 // field, exposure, glow and the tonemap. The stages are in the order they run.
 .{
     .layers = .{.{ .name = "hud" }},
     // ANCHOR: targets
     .targets = .{
         .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .samples = 4 },
-        .{ .name = "depth_ao", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
         .{ .name = "hdr", .format = .rgba16f, .clear = .{ 0.05, 0.07, 0.11, 1 }, .samples = 4 },
         .{ .name = "hdr_dof", .format = .rgba16f },
         .{ .name = "hdr_exposed", .format = .rgba16f },
@@ -14,10 +13,6 @@
     },
     // ANCHOR_END: targets
     .passes = .{
-        .{
-            .name = "depth_ao_prepass",
-            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } },
-        },
         .{
             .name = "opaque",
             .kind = .{ .scene3d = .{
@@ -29,7 +24,12 @@
         },
         .{
             .name = "sky",
-            .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } },
+            .kind = .{ .scene3d = .{
+                .stage = .sky,
+                .color = "hdr",
+                .depth = "depth",
+                .depth_resolve = .min,
+            } },
         },
         // ANCHOR: particles
         .{
@@ -44,7 +44,7 @@
             .kind = .{ .scene3d = .{
                 .stage = .dof,
                 .color = "hdr_dof",
-                .reads = .{ "hdr", "depth_ao" },
+                .reads = .{ "hdr", "depth" },
             } },
         },
         // ANCHOR_END: dof

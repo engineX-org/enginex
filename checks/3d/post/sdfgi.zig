@@ -1433,7 +1433,7 @@ fn setGi(world: *ecs.World, name: []const u8, mode: render3d.Mesh3D.GiMode) void
 
 /// Ambient occlusion of the screen darkens a pixel next to a dynamic mesh; the check looks at the light of SDFGI alone.
 fn setNoSsao(gx: *gfx.Gfx) void {
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |n| _ = gx.setPassEnabled(.{ .name = n, .on = false });
+    for ([_][]const u8{ "ssao", "ssao_blur" }) |n| _ = gx.setPassEnabled(.{ .name = n, .on = false });
 }
 
 fn hideLamps(world: *ecs.World) void {

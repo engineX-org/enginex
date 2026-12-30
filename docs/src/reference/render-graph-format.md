@@ -87,6 +87,7 @@ A `scene3d` pass needs a project with the 3D profile.
 | `reads`    | list of strings | empty   | The targets the stage samples, at most 5: shadow maps, an `r8` ambient occlusion map, the light of an `ssil` stage.              |
 | `material` | string          | `""`    | A material of the `static_mesh` layout for meshes without one of their own. Required by `opaque_pass` and `transparent_pass`.   |
 | `scene_copy` | bool          | `false` | `transparent_pass` only: copy `color` and `depth` before the meshes draw, for mesh shaders that refract the scene behind them. Both targets single-sample; a multisampled one gets no copies and a warning. |
+| `depth_resolve` | enum       | null    | `min` or `max`: after the pass, resolve its `depth` to the nearest or the farthest sample of each pixel, a copy on a single-sample depth. The passes after it read that image until a pass writes the depth again; a `particles` stage through its `reads` and the meshes of a `transparent_pass` as the scene depth, while they test against the depth. See [antialiasing](../manual/antialiasing.md#msaa). |
 
 | Stage              | What it draws                                                                                                          |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
