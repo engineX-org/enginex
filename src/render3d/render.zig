@@ -876,7 +876,15 @@ const PipeKey = struct {
     color: sg.PixelFormat = .NONE,
     samples: u8 = 1,
     limiter: bool = false,
+    prepassed: bool = false,
 };
+
+/// The depth bias of a draw over the depth the prepass wrote for it, in the depth's smallest steps. The two
+/// vertex stages compute the position apart and may round it a few steps apart; the bias keeps the draw from
+/// failing its depth test against its own prepass depth.
+const prepass_bias: f32 = -4;
+const max_prepass_slots = 256;
+
 const PipeEntry = struct { key: PipeKey, pipe: sg.Pipeline };
 
 fn cullMode(c: fxm.Cull) sg.CullMode {
@@ -897,6 +905,8 @@ fn meshLayout(o: struct { skinned: bool, full: bool }) sg.VertexLayoutState {
         l.attrs[1] = .{ .format = .FLOAT3, .offset = @offsetOf(assets.Vertex, "normal"), .buffer_index = 0 };
         l.attrs[2] = .{ .format = .FLOAT4, .offset = @offsetOf(assets.Vertex, "tangent"), .buffer_index = 0 };
         l.attrs[3] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = if (o.skinned) 2 else 0 };
+        l.attrs[7] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv1"), .buffer_index = if (o.skinned) 2 else 0 };
+        l.attrs[8] = .{ .format = .USHORT4N, .offset = @offsetOf(assets.Vertex, "color"), .buffer_index = if (o.skinned) 2 else 0 };
         if (o.skinned) l.buffers[2].stride = @sizeOf(assets.Vertex);
         inst = 4;
     }
@@ -910,8 +920,8 @@ fn velocityMeshLayout(skinned: bool) sg.VertexLayoutState {
     var l = meshLayout(.{ .skinned = skinned, .full = true });
     l.buffers[3] = .{ .stride = 48, .step_func = .PER_INSTANCE };
     l.buffers[4].stride = if (skinned) skin_prev_stride else @sizeOf(assets.Vertex);
-    inline for (0..3) |k| l.attrs[7 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 3 };
-    l.attrs[10] = .{ .format = .FLOAT3, .offset = 0, .buffer_index = 4 };
+    inline for (0..3) |k| l.attrs[9 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 3 };
+    l.attrs[12] = .{ .format = .FLOAT3, .offset = 0, .buffer_index = 4 };
     return l;
 }
 
@@ -926,9 +936,14 @@ fn velocityLayout(skinned: bool, cut: bool) sg.VertexLayoutState {
         l.attrs[1 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 1 };
         l.attrs[4 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 3 };
     }
-    if (cut) l.attrs[7] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = if (skinned) 2 else 0 };
+    if (cut) {
+        const vb: u8 = if (skinned) 2 else 0;
+        l.attrs[7] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv"), .buffer_index = vb };
+        l.attrs[8] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv1"), .buffer_index = vb };
+        l.attrs[9] = .{ .format = .USHORT4N, .offset = @offsetOf(assets.Vertex, "color"), .buffer_index = vb };
+    }
     if (cut and skinned) l.buffers[2].stride = @sizeOf(assets.Vertex);
-    l.attrs[@as(usize, 7) + @intFromBool(cut)] = .{ .format = .FLOAT3, .offset = 0, .buffer_index = 4 };
+    l.attrs[if (cut) 10 else 7] = .{ .format = .FLOAT3, .offset = 0, .buffer_index = 4 };
     return l;
 }
 
@@ -1139,6 +1154,8 @@ pub const Render3d = struct {
     color_slot_format: sg.PixelFormat = .RGBA16F,
     color_slot_samples: u8 = 1,
     depth_pass_samples: u8 = 1,
+    prepass_depth: std.bit_set.Static(max_prepass_slots) = .empty,
+    scene_depth: std.bit_set.Static(max_prepass_slots) = .empty,
     ssil_scene_slot: ?u16 = null,
     occlusion: occlusion.Buffer = .{},
     particles: particles.Pipes = .{},
@@ -1680,6 +1697,8 @@ pub const Render3d = struct {
         } else self.endTaa();
         self.frame.frustum = Frustum.fromViewProj(self.frame.vp_still);
         self.frame.ready = true;
+        self.prepass_depth = .empty;
+        self.scene_depth = .empty;
         self.last_stats = self.stats;
         self.stats = .{};
 
@@ -2309,7 +2328,7 @@ pub const Render3d = struct {
                 d.layout = velocityMeshLayout(key.skinned);
                 d.color_count = 1;
                 d.colors[0].pixel_format = key.color;
-                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.blend };
+                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.blend and !key.prepassed, .bias = if (key.prepassed) prepass_bias else 0 };
             },
             .velocity => {
                 if (self.shader_vel_static.id == 0) self.shader_vel_static = gx.programShader("velocity_static", shd_velocity.velocityStaticShaderDesc);
@@ -2319,7 +2338,7 @@ pub const Render3d = struct {
                 d.layout = velocityLayout(key.skinned, key.cut);
                 d.color_count = 1;
                 d.colors[0].pixel_format = key.color;
-                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.blend };
+                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.blend and !key.prepassed, .bias = if (key.prepassed) prepass_bias else 0 };
             },
             .velocity_sky => {
                 if (self.shader_vel_sky.id == 0) self.shader_vel_sky = gx.programShader("velocity_sky", shd_velocity.velocitySkyShaderDesc);
@@ -2354,7 +2373,7 @@ pub const Render3d = struct {
                     },
                     .add, .premul => gfx.blendState(key.blend_mode),
                 };
-                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.blend };
+                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.blend and !key.prepassed, .bias = if (key.prepassed) prepass_bias else 0 };
             },
         }
         const p = sg.makePipeline(d);
@@ -2421,9 +2440,11 @@ pub const Render3d = struct {
                 self.velocity_stage = on;
                 const fmt = gfx.slotFormat(plan, ss.color.?.slot);
                 for ([_]fxm.Cull{ .back, .none }) |c| for ([_]bool{ false, true }) |skinned| {
-                    _ = self.pipeFor(gx, .{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt });
-                    _ = self.pipeFor(gx, .{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt, .fade = true });
-                    _ = self.pipeFor(gx, .{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt, .cut = true });
+                    for ([_]bool{ false, true }) |prepassed| {
+                        _ = self.pipeFor(gx, .{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt, .prepassed = prepassed });
+                        _ = self.pipeFor(gx, .{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt, .fade = true, .prepassed = prepassed });
+                        _ = self.pipeFor(gx, .{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt, .cut = true, .prepassed = prepassed });
+                    }
                     _ = self.pipeFor(gx, .{ .kind = .velocity, .skinned = skinned, .cull = c, .color = fmt, .cut = true, .blend = true });
                 };
                 _ = self.pipeFor(gx, .{ .kind = .velocity_sky, .cull = .none, .color = fmt });
@@ -2485,8 +2506,8 @@ pub const Render3d = struct {
                 const blend = ss.stage == .transparent_pass;
                 if (ss.material != pl.none_effect) {
                     const ed = gx.effectDesc(ss.material);
-                    for ([_]bool{ false, true }) |skinned| for ([_]fxm.Cull{ ed.cull, .none }) |c| {
-                        _ = self.pipeFor(gx, .{ .kind = .pbr, .effect = ss.material, .skinned = skinned, .cull = c, .blend = blend, .color = fmt, .samples = self.color_slot_samples, .limiter = self.settings.roughness_limiter });
+                    for ([_]bool{ false, true }) |skinned| for ([_]fxm.Cull{ ed.cull, .none }) |c| for ([_]bool{ false, !blend }) |prepassed| {
+                        _ = self.pipeFor(gx, .{ .kind = .pbr, .effect = ss.material, .skinned = skinned, .cull = c, .blend = blend, .color = fmt, .samples = self.color_slot_samples, .limiter = self.settings.roughness_limiter, .prepassed = prepassed });
                     };
                 }
             },
@@ -2782,6 +2803,7 @@ pub const Render3d = struct {
         switch (stage) {
             .depth_prepass => {
                 sg.applyViewport(0, 0, size.w, size.h, gx.origin_top_left);
+                if (du.slot < max_prepass_slots) self.prepass_depth.set(du.slot);
                 const start = self.stats.draws;
                 self.drawOpaqueDepth(gx, &self.camera_opaque, self.frame.vp);
                 self.drawOpaqueDepth(gx, &self.context_opaque, self.frame.vp);
@@ -3044,6 +3066,8 @@ pub const Render3d = struct {
         sg.beginPass(.{ .action = pa, .attachments = at });
         sg.applyViewport(0, 0, color_size.w, color_size.h, gx.origin_top_left);
         const blend = ss.stage == .transparent_pass;
+        const after_prepass = !blend and du.clear == null and du.slot < max_prepass_slots and self.prepass_depth.isSet(du.slot);
+        if (!blend and du.slot < max_prepass_slots) self.scene_depth.set(du.slot);
 
         var fsf = self.frameBlock(gx, plan, ss, color_size);
         if (copied) fsf.scene_a = .{ 1, 0, 0, 0 };
@@ -3065,7 +3089,7 @@ pub const Render3d = struct {
             if (effect == pl.none_effect) continue;
             const ed = gx.effectDesc(effect);
             const cull: fxm.Cull = if (prim.double_sided) .none else ed.cull;
-            const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .blend_mode = if (blend) ed.blend else .none, .color = self.color_slot_format, .samples = samples, .limiter = self.settings.roughness_limiter };
+            const key = PipeKey{ .kind = .pbr, .effect = effect, .skinned = it.skinned, .cull = cull, .blend = blend, .blend_mode = if (blend) ed.blend else .none, .color = self.color_slot_format, .samples = samples, .limiter = self.settings.roughness_limiter, .prepassed = after_prepass and prim.alpha_cutoff < 0 };
             if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
                 const p = self.pipeFor(gx, key);
                 sg.applyPipeline(p);
@@ -3084,6 +3108,9 @@ pub const Render3d = struct {
                 bind.views[ts.view] = if (k == 3 and it.effect == no_effect) prim.bare.emissive_view else prim.views[k];
             };
             gx.bindMaterial(.{ .ed = ed, .bind = &bind, .assets = self.frame.assets.?, .fallback = self.gpu.smp_material });
+            for (ed.samplers) |slot| if (slot.model_texture) |k| if (prim.samplers[k].id != 0) {
+                bind.samplers[slot.slot] = prim.samplers[k];
+            };
             bind.views[fxm.mesh_view_scene_color] = scene_color;
             bind.views[fxm.mesh_view_scene_depth] = scene_depth;
             bind.views[shd_pbr.VIEW_sys_light_tex] = self.gpu.light_view[self.view_set];
@@ -3119,6 +3146,7 @@ pub const Render3d = struct {
             var draw_block = std.mem.zeroes(shd_pbr.SysFsDraw);
             draw_block.draw = .{ prim.alpha_cutoff, dim, if (it.gi_off) 0 else 1, if (it.fade < 1) it.fade else 0 };
             draw_block.draw_b = .{ @floatFromInt(it.layers & 0xfffff), 0, 0, 0 };
+            draw_block.uv_map = prim.uv_map;
             sg.applyUniforms(shd_pbr.UB_sys_fs_draw, sg.asRange(&draw_block));
             const rg = prim.range(it.lod);
             sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
@@ -3128,7 +3156,7 @@ pub const Render3d = struct {
         sg.endPass();
     }
 
-    fn drawVelocity(self: *Render3d, o: struct { gfx: *gfx.Gfx, list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velocity.SysVsFrame, prev: bool, kind: VelocityKind }) void {
+    fn drawVelocity(self: *Render3d, o: struct { gfx: *gfx.Gfx, list: *const DrawList, fmt: sg.PixelFormat, vsf: *const shd_velocity.SysVsFrame, prev: bool, kind: VelocityKind, scene_depth: bool }) void {
         var cur_key: ?PipeKey = null;
         for (o.list.batches.items) |b| {
             const it = &o.list.items.items[b.item];
@@ -3140,7 +3168,7 @@ pub const Render3d = struct {
             if (this != o.kind) continue;
             const cull: fxm.Cull = if (prim.double_sided) .none else .back;
             if (moving) {
-                const key = PipeKey{ .kind = .velocity_mesh, .effect = effect, .skinned = it.skinned, .cull = cull, .color = o.fmt, .blend = o.kind == .blended };
+                const key = PipeKey{ .kind = .velocity_mesh, .effect = effect, .skinned = it.skinned, .cull = cull, .color = o.fmt, .blend = o.kind == .blended, .prepassed = o.scene_depth and o.kind != .blended };
                 if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
                     sg.applyPipeline(self.pipeFor(o.gfx, key));
                     const vsf = shd_pbr.SysVsFrame{ .view_proj = o.vsf.view_proj, .cur_vp = o.vsf.cur_vp, .prev_vp = o.vsf.prev_vp, .time = .{ self.time_now, if (o.prev) self.time_prev else self.time_now, 0, 0 } };
@@ -3164,7 +3192,7 @@ pub const Render3d = struct {
                 continue;
             }
             const cut = o.kind != .opaque_;
-            const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = cull, .color = o.fmt, .fade = !cut and it.fade < 1, .cut = cut, .blend = o.kind == .blended };
+            const key = PipeKey{ .kind = .velocity, .skinned = it.skinned, .cull = cull, .color = o.fmt, .fade = !cut and it.fade < 1, .cut = cut, .blend = o.kind == .blended, .prepassed = o.scene_depth and o.kind != .blended };
             if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
                 sg.applyPipeline(self.pipeFor(o.gfx, key));
                 sg.applyUniforms(shd_velocity.UB_sys_vs_frame, sg.asRange(o.vsf));
@@ -3185,10 +3213,10 @@ pub const Render3d = struct {
             if (cut) {
                 if (effect == pl.none_effect) continue;
                 const alpha = materialBlock(.{ .ed = o.gfx.effectDesc(effect), .prim = prim, .bare = it.effect == no_effect }).base_color[3];
-                const fc = shd_velocity.SysFsCut{ .cut = .{ if (o.kind == .blended) blend_velocity_alpha else prim.alpha_cutoff, if (it.fade < 1) it.fade else 1, alpha, 0 } };
+                const fc = shd_velocity.SysFsCut{ .cut = .{ if (o.kind == .blended) blend_velocity_alpha else prim.alpha_cutoff, if (it.fade < 1) it.fade else 1, alpha, 0 }, .uv_map = .{ prim.uv_map[0], prim.uv_map[1] } };
                 sg.applyUniforms(shd_velocity.UB_sys_fs_cut, sg.asRange(&fc));
                 bind.views[shd_velocity.VIEW_base_tex] = prim.views[0];
-                bind.samplers[shd_velocity.SMP_smp] = self.gpu.smp_material;
+                bind.samplers[shd_velocity.SMP_smp] = if (prim.samplers[0].id != 0) prim.samplers[0] else self.gpu.smp_material;
             }
             sg.applyBindings(bind);
             const rg = prim.range(it.lod);
@@ -3217,11 +3245,12 @@ pub const Render3d = struct {
         vsf.view_proj = self.frame.vp.m;
         vsf.cur_vp = if (self.frame.taa_on) self.taa.vp.m else self.frame.vp.m;
         vsf.prev_vp = if (self.frame.taa_on) self.taa.prev_vp.m else self.frame.vp.m;
-        self.drawVelocity(.{ .gfx = gx, .list = &self.camera_opaque, .fmt = fmt, .vsf = &vsf, .prev = self.frame.taa_on, .kind = .opaque_ });
-        self.drawVelocity(.{ .gfx = gx, .list = &self.camera_opaque, .fmt = fmt, .vsf = &vsf, .prev = self.frame.taa_on, .kind = .masked });
+        const scene_depth = du.clear == null and du.slot < max_prepass_slots and self.scene_depth.isSet(du.slot);
+        self.drawVelocity(.{ .gfx = gx, .list = &self.camera_opaque, .fmt = fmt, .vsf = &vsf, .prev = self.frame.taa_on, .kind = .opaque_, .scene_depth = scene_depth });
+        self.drawVelocity(.{ .gfx = gx, .list = &self.camera_opaque, .fmt = fmt, .vsf = &vsf, .prev = self.frame.taa_on, .kind = .masked, .scene_depth = scene_depth });
         if (self.frame.taa_on) {
-            self.drawVelocity(.{ .gfx = gx, .list = &self.context_opaque, .fmt = fmt, .vsf = &vsf, .prev = false, .kind = .opaque_ });
-            self.drawVelocity(.{ .gfx = gx, .list = &self.context_opaque, .fmt = fmt, .vsf = &vsf, .prev = false, .kind = .masked });
+            self.drawVelocity(.{ .gfx = gx, .list = &self.context_opaque, .fmt = fmt, .vsf = &vsf, .prev = false, .kind = .opaque_, .scene_depth = scene_depth });
+            self.drawVelocity(.{ .gfx = gx, .list = &self.context_opaque, .fmt = fmt, .vsf = &vsf, .prev = false, .kind = .masked, .scene_depth = scene_depth });
         }
 
         sg.applyPipeline(self.pipeFor(gx, .{ .kind = .velocity_sky, .cull = .none, .color = fmt }));
@@ -3240,8 +3269,8 @@ pub const Render3d = struct {
         sg.applyBindings(tri);
         sg.draw(0, 3, 1);
         if (self.frame.taa_on) {
-            self.drawVelocity(.{ .gfx = gx, .list = &self.camera_transparent, .fmt = fmt, .vsf = &vsf, .prev = true, .kind = .blended });
-            self.drawVelocity(.{ .gfx = gx, .list = &self.context_transparent, .fmt = fmt, .vsf = &vsf, .prev = false, .kind = .blended });
+            self.drawVelocity(.{ .gfx = gx, .list = &self.camera_transparent, .fmt = fmt, .vsf = &vsf, .prev = true, .kind = .blended, .scene_depth = false });
+            self.drawVelocity(.{ .gfx = gx, .list = &self.context_transparent, .fmt = fmt, .vsf = &vsf, .prev = false, .kind = .blended, .scene_depth = false });
         }
         particles.drawVelocity(self.particleView(gx, vsf.cur_vp, vsf.prev_vp), fmt);
         sg.endPass();
@@ -3309,7 +3338,9 @@ pub const Render3d = struct {
             bind.views[shd_ssr.VIEW_g_brdf_tex] = self.ibl.lutView();
             bind.views[shd_ssr.VIEW_g_ao_tex] = ao_view orelse self.ibl.dummyView();
             bind.views[shd_ssr.VIEW_g_vf_tex] = if (vf_lookup) |l| l.view else self.volfog.dummyView();
-            bind.samplers[shd_ssr.SMP_smp] = self.gpu.smp_material;
+            bind.samplers[shd_ssr.SMP_smp] = if (prim.samplers[0].id != 0) prim.samplers[0] else self.gpu.smp_material;
+            bind.samplers[shd_ssr.SMP_normal_smp] = if (prim.samplers[1].id != 0) prim.samplers[1] else self.gpu.smp_material;
+            bind.samplers[shd_ssr.SMP_orm_smp] = if (prim.samplers[2].id != 0) prim.samplers[2] else self.gpu.smp_material;
             bind.samplers[shd_ssr.SMP_g_lut_smp] = self.ibl.lutSampler();
             bind.samplers[shd_ssr.SMP_g_vf_smp] = self.volfog.lookupSampler();
             sg.applyBindings(bind);
@@ -3318,6 +3349,7 @@ pub const Render3d = struct {
             sg.applyUniforms(shd_ssr.UB_fs_material, sg.asRange(&mb));
             var draw_block = std.mem.zeroes(shd_ssr.SsrGDraw);
             draw_block.draw = .{ prim.alpha_cutoff, 0, 0, if (it.fade < 1) it.fade else 0 };
+            draw_block.uv_map = prim.uv_map;
             sg.applyUniforms(shd_ssr.UB_ssr_g_draw, sg.asRange(&draw_block));
             const rg = prim.range(it.lod);
             sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
@@ -4136,7 +4168,7 @@ test "render3d: enginex/mesh.glsl puts its fade block, scene copies and vertex i
             const at = for (p.info.attrs) |at| {
                 if (at.location != null and at.location.? == slot) break at;
             } else return error.TestUnexpectedResult;
-            const want: sg.VertexFormat = if (std.mem.eql(u8, at.ty, "vec2")) .FLOAT2 else if (std.mem.eql(u8, at.ty, "vec3")) .FLOAT3 else .FLOAT4;
+            const want: sg.VertexFormat = if (std.mem.eql(u8, at.ty, "vec2")) .FLOAT2 else if (std.mem.eql(u8, at.ty, "vec3")) .FLOAT3 else if (std.mem.eql(u8, at.name, "color")) .USHORT4N else .FLOAT4;
             std.testing.expectEqual(want, layout.attrs[slot].format) catch |err| {
                 log.err("program {s}: input {s} at location {d}\n", .{ p.name, at.name, slot });
                 return err;

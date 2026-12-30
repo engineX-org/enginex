@@ -1,16 +1,17 @@
 // Morph target blend: one thread per vertex of a mesh, for one entity. The output vertex is
 // position + sum(weight * position delta) and normalize(normal + sum(weight * normal delta)), over the
-// targets that move the vertex (`morph.zig` is the CPU version of the same arithmetic). A vertex is 12 floats
-// (position, normal, tangent, texture coordinates) in three vec4s; the output goes to the frame's morph buffer,
-// which the mesh draws then read as their vertex buffer. The deltas are listed per vertex (`model.Morph`):
-// `offs[v]` to `offs[v + 1]` index `ents`, and the target number sits in the bits of `ents[i].dp.w`.
+// targets that move the vertex (`morph.zig` is the CPU version of the same arithmetic). A vertex is 64 bytes
+// (position, normal, tangent, texture coordinates, second texture coordinates, colour) in four vec4s; the output
+// goes to the frame's morph buffer, which the mesh draws then read as their vertex buffer. The deltas are listed per
+// vertex (`model.Morph`): `offs[v]` to `offs[v + 1]` index `ents`, and the target number sits in the bits of
+// `ents[i].dp.w`.
 @cs cs_morph
 layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
 layout(binding=0) uniform mp_params {
     ivec4 info;     // vertices, first vertex of the output, 1 to leave the normal deltas out, 0
     vec4 wt[16];    // the weights, four to a vec4
 };
-struct Vtx { vec4 a; vec4 b; vec4 c; };     // px py pz nx | ny nz tx ty | tz tw u v
+struct Vtx { vec4 a; vec4 b; vec4 c; vec4 d; };     // px py pz nx | ny nz tx ty | tz tw u v | u1 v1 colour (four 16-bit values)
 struct Ent { vec4 dp; vec4 dn; };
 struct Off { uint o; };
 layout(std430, binding=0) readonly buffer mp_base_t { Vtx base[]; };
@@ -43,6 +44,7 @@ void main() {
     o.a = vec4(p, n.x);
     o.b = vec4(n.y, n.z, v.b.z, v.b.w);
     o.c = v.c;
+    o.d = v.d;
     outv[uint(info.y) + i] = o;
 }
 @end

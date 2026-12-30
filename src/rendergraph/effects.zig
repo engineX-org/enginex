@@ -201,6 +201,9 @@ pub const Sampler = struct {
 pub const SamplerSlot = struct {
     slot: u8,
     sampler: ?Sampler = null,
+    /// For a mesh sampler without settings that samples one of `mesh_model_textures` and no other texture: its
+    /// index there. The draw binds the sampler the model's file gives that texture.
+    model_texture: ?u8 = null,
 };
 
 pub const Kind = enum {

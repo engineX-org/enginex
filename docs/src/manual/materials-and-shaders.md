@@ -142,7 +142,8 @@ named `sys_*`. It also holds the lighting of `builtin:pbr` as functions:
 
 | Function | What it does |
 | -------- | ------------ |
-| `enginex_emit(pos, normal, tangent)` | Writes the vertex outputs from a world position, normal and tangent. |
+| `enginex_emit(pos, normal, tangent)` | Writes the vertex outputs from a world position, normal and tangent, and passes on the vertex's texture coordinates and colour. |
+| `enginex_uv(k)` | The texture coordinates of the model's texture `k` (0 base colour, 1 normal, 2 occlusion-roughness-metalness, 3 emissive): its set of coordinates and its `KHR_texture_transform`. |
 | `enginex_pixel(pos)` | The view depth, the cluster and the ambient occlusion of the fragment. |
 | `enginex_light(shade, pixel)` | The sun with its cascaded shadow, the point and spot lights of the cluster with their shadows, and the ambient light. |
 | `enginex_decals(shade, pixel, emission)` | The decals over the point, before it is lit. |
@@ -155,7 +156,12 @@ named `sys_*`. It also holds the lighting of `builtin:pbr` as functions:
 the bindings the engine leaves free: blocks 1, 3, 5, 6 and 7, textures 0 to 3
 and 18 to 31, samplers 0 and 7 to 13. Each of its own samplers binds at its
 binding, with the settings its `textures` entries give. A texture named
-`base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` takes the model's image.
+`base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` takes the model's image,
+and a sampler without settings that reads only that texture takes the
+model's sampler for it.
+The fragment stage reads the vertex's texture coordinates in `v_uv` and `v_uv1`
+and its colour in `v_color`, white for a model without one; `builtin:pbr`
+multiplies the base colour by it.
 `time.x` of the vertex block `sys_vs_frame` is `Gfx.time`, which the game sets
 every frame, and `time.y` is its value at the last frame.
 

@@ -420,7 +420,18 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
         if (sm.kind != .comparison) if (set) |g| if (g.compare != .none) {
             ctx.at(from, "texture '{s}' gives sampler '{s}' of shader '{s}' a compare, which is for a comparison sampler (@sampler_type {s} comparison)", .{ from, sm.name, parsed.shader, sm.name });
         };
-        out.* = .{ .slot = sm.slot, .sampler = set };
+        var model_texture: ?u8 = null;
+        var shared = false;
+        if (set == null and parsed.layout == .static_mesh) for (prog.pairs) |pr| {
+            if (!std.mem.eql(u8, pr.sampler, sm.name)) continue;
+            const k: u8 = @intCast(fx.modelTexture(pr.image) orelse {
+                shared = true;
+                continue;
+            });
+            if (model_texture != null and model_texture.? != k) shared = true;
+            model_texture = k;
+        };
+        out.* = .{ .slot = sm.slot, .sampler = set, .model_texture = if (shared) null else model_texture };
     }
 
     if (reg.uniform_limits) |lim| ctx.uniformRoom(.{ .lim = lim, .prog = prog, .shader = parsed.shader });

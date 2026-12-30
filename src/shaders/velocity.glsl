@@ -8,6 +8,7 @@
 // Instances: rows of the 3x4 world matrix, as in depth.glsl, this frame in 1 to 3 and last frame in 4 to 6.
 
 @include enginex/fade.glsl
+@include enginex/uv.glsl
 
 @vs vs_static
 @glsl_options fixup_clipspace
@@ -69,11 +70,15 @@ layout(location=3) in vec4 inst2;
 layout(location=4) in vec4 prev0;
 layout(location=5) in vec4 prev1;
 layout(location=6) in vec4 prev2;
-layout(location=8) in vec3 ppos;
 layout(location=7) in vec2 uv0;
+layout(location=8) in vec2 uv1;
+layout(location=9) in vec4 color;
+layout(location=10) in vec3 ppos;
 out vec3 v_cur;
 out vec3 v_prev;
 out vec2 v_uv;
+out vec2 v_uv1;
+out float v_alpha;
 void main() {
     vec4 p = vec4(pos, 1.0);
     vec4 pp = vec4(ppos, 1.0);
@@ -83,6 +88,8 @@ void main() {
     vec4 c = cur_vp * wc;
     vec4 q = prev_vp * wp;
     v_uv = uv0;
+    v_uv1 = uv1;
+    v_alpha = color.a;
     v_cur = vec3(c.xy, c.w);
     v_prev = vec3(q.xy, q.w);
 }
@@ -91,6 +98,7 @@ void main() {
 @fs fs_cut
 layout(binding=3) uniform sys_fs_cut {
     vec4 cut;              // alpha cutoff, the share of the mesh that is drawn (1: all of it), alpha factor of the material, 0
+    vec4 uv_map[2];        // the base colour texture's rows of enginex/mesh.glsl's uv_map
 };
 layout(binding=0) uniform texture2D base_tex;
 layout(binding=0) uniform sampler smp;
@@ -98,10 +106,13 @@ layout(binding=0) uniform sampler smp;
 in vec3 v_cur;
 in vec3 v_prev;
 in vec2 v_uv;
+in vec2 v_uv1;
+in float v_alpha;
 out vec4 frag_color;
+@include_block enginex_uv
 void main() {
     if (cut.y < 1.0 && cut.y <= fade_threshold(gl_FragCoord.xy)) discard;
-    if (texture(sampler2D(base_tex, smp), v_uv).a * cut.z < cut.x) discard;
+    if (texture(sampler2D(base_tex, smp), enginex_map_uv(uv_map[0], uv_map[1], v_uv, v_uv1)).a * v_alpha * cut.z < cut.x) discard;
     vec2 a = v_cur.xy / v_cur.z;
     vec2 b = v_prev.z > 1e-5 ? v_prev.xy / v_prev.z : a;
     frag_color = vec4((a - b) * 0.5, 0.0, 1.0);

@@ -158,6 +158,16 @@ test "render3d: a library for another rig is refused, says why, and the model ke
     try std.testing.expectEqual(refused, env.loaded.clips.stats.notes);
 }
 
+test "render3d: the unnamed clips of a library take the names the model's own unnamed clips take" {
+    var env = try Env.begin(.{});
+    defer env.end();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const names = env.loaded.clips.clipNames(arena.allocator(), "node_clips.glb");
+    try std.testing.expectEqual(@as(usize, 3), names.len);
+    for (names, [_][]const u8{ "node_clips_1", "node_clips_0", "node_clips_2" }) |got, want| try std.testing.expectEqualStrings(want, got);
+}
+
 test "render3d: two meshes with the same rig in different files share one baked clip" {
     var env = try Env.begin(.{});
     defer env.end();

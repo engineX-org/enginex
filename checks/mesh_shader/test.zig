@@ -55,7 +55,7 @@ fn expectRefused(h: *e.app.Harness(Bare), text: [:0]const u8, needle: []const u8
     };
 }
 
-test "mesh shader: a graph's mesh passes draw with a game's program that moves vertices, its depth and velocity programs named, its parameters set, the camera fields and samplers its own" {
+test "mesh shader: a graph's mesh passes draw with a game's program that moves vertices, its depth and velocity programs named, its parameters set, the camera fields and samplers its own, a sampler that reads only base_tex taking the model's" {
     var h = try start();
     defer h.deinit();
     const host = h.ctx.gfx.graphHost().?;
@@ -76,8 +76,10 @@ test "mesh shader: a graph's mesh passes draw with a game's program that moves v
     try std.testing.expectEqual(@as(usize, 4), filled);
     try std.testing.expectEqual(@as(usize, 2), m.desc.samplers.len);
     try std.testing.expectEqual(@as(?e.rendergraph.effects.Sampler, null), m.desc.samplers[0].sampler);
+    try std.testing.expectEqual(@as(?u8, 0), m.desc.samplers[0].model_texture);
     try std.testing.expectEqual(@as(u8, 7), m.desc.samplers[1].slot);
     try std.testing.expectEqual(e.rendergraph.effects.Sampler{ .filter = .nearest, .wrap = .repeat }, m.desc.samplers[1].sampler.?);
+    try std.testing.expectEqual(@as(?u8, null), m.desc.samplers[1].model_texture);
 }
 
 test "mesh shader: a program on the engine's vertex stage needs no depth or velocity program" {

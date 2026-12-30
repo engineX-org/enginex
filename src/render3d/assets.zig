@@ -39,6 +39,8 @@ pub const Tex = struct {
 };
 
 /// A draw range of a mesh with everything the pixel shader needs from its material.
+const identity_uv_map: [8][4]f32 = (model_mod.TexMap{}).shaderRows() ++ (model_mod.TexMap{}).shaderRows() ++ (model_mod.TexMap{}).shaderRows() ++ (model_mod.TexMap{}).shaderRows();
+
 pub const Prim = struct {
     first_index: u32,
     index_count: u32,
@@ -60,6 +62,10 @@ pub const Prim = struct {
     emissive_average: [3]f32 = .{ 0, 0, 0 },
     /// Coarser index ranges of the same vertices (see `lod.zig`); `range` picks one.
     lods: []const model_mod.LodRange = &.{},
+    /// How each texture of `views` reads the vertex's texture coordinates, two rows each (`model.TexMap.shaderRows`).
+    uv_map: [8][4]f32 = identity_uv_map,
+    /// The sampler of each texture of `views`, from the file's samplers; no ids without a GPU.
+    samplers: [4]sg.Sampler = @splat(.{}),
 
     /// The index range of level of detail `level`; level 0 is the full mesh.
     pub fn range(p: *const Prim, level: u8) model_mod.LodRange {
@@ -196,6 +202,7 @@ pub const Models = struct {
     staging_bytes: usize = 0,
     copies: std.ArrayList(StagedCopy) = .empty,
     flushed_frame: u64 = std.math.maxInt(u64),
+    samplers: std.ArrayList(struct { settings: model_mod.TexSampler, sampler: sg.Sampler }) = .empty,
 
     pub fn deinit(m: *Models) void {
         m.unloadAll();
@@ -210,6 +217,28 @@ pub const Models = struct {
             destroyTex(t.*);
             t.* = .{};
         }
+        for (m.samplers.items) |ms| sg.destroySampler(ms.sampler);
+        m.samplers.clearAndFree(alloc);
+    }
+
+    /// The sampler of the glTF sampler `s`, made the first time a texture uses it, so textures with the same
+    /// settings share one. The mips of a linear one blend with anisotropy, as the engine's default does.
+    pub fn sampler(m: *Models, s: model_mod.TexSampler) sg.Sampler {
+        for (m.samplers.items) |ms| if (std.meta.eql(ms.settings, s)) return ms.sampler;
+        const filter = [_]sg.Filter{ .NEAREST, .LINEAR };
+        const wrap = [_]sg.Wrap{ .REPEAT, .CLAMP_TO_EDGE, .MIRRORED_REPEAT };
+        const all_linear = s.mag == .linear and s.min == .linear and s.mip != null and s.mip.? == .linear;
+        const made = sg.makeSampler(.{
+            .min_filter = filter[@backingInt(s.min)],
+            .mag_filter = filter[@backingInt(s.mag)],
+            .mipmap_filter = if (s.mip) |f| filter[@backingInt(f)] else .NEAREST,
+            .max_lod = if (s.mip == null) 0 else std.math.floatMax(f32),
+            .wrap_u = wrap[@backingInt(s.wrap_u)],
+            .wrap_v = wrap[@backingInt(s.wrap_v)],
+            .max_anisotropy = if (all_linear) 8 else 1,
+        });
+        m.samplers.append(alloc, .{ .settings = s, .sampler = made }) catch @panic("oom");
+        return made;
     }
 
     pub fn get(m: *const Models, h: Handle) *Asset {
@@ -407,10 +436,11 @@ pub const Models = struct {
 
     /// Makes the model `o.name` from triangles, or gives the model of that name these triangles, and returns its
     /// handle. The name starts with `runtime:`, and a `Mesh3D` draws the model when its `mesh` is that name, as it
-    /// would a file. `positions` are in the model's space; `normals` and `uvs` have one entry per position, or
-    /// none: without normals a vertex takes the normals of its triangles, weighted by their areas, and without
-    /// uvs every vertex has 0, 0. `indices` hold three positions per triangle, counter-clockwise on its front.
-    /// The model has one surface, `material`.
+    /// would a file. `positions` are in the model's space; `normals`, `uvs`, `uvs1` and `colors` have one entry
+    /// per position, or none: without normals a vertex takes the normals of its triangles, weighted by their
+    /// areas, without uvs every vertex has 0, 0, without uvs1 a vertex takes its uv, and without colors it is
+    /// white. `colors` are linear RGBA from 0 to 1 and multiply the base colour. `indices` hold three positions
+    /// per triangle, counter-clockwise on its front. The model has one surface, `material`.
     ///
     /// Call it again at any time, as often as every frame, with as many vertices as needed: the next frame draws
     /// the new triangles, culled by their new bounds, with the motion of each vertex since the last frame drawn
@@ -419,7 +449,7 @@ pub const Models = struct {
     /// `gi_mode` of the `Mesh3D` (it receives the light as `.dynamic` does), and has no levels of detail.
     /// `error.Invalid`, with the reason in the log, for a name without the prefix, lengths that do not match, no
     /// triangle or an index past the positions.
-    pub fn fromVertices(m: *Models, o: struct { name: []const u8, positions: []const m3.Vec3, normals: []const m3.Vec3 = &.{}, uvs: []const math.Vec2 = &.{}, indices: []const u32, material: Surface = .{} }) VertexError!Handle {
+    pub fn fromVertices(m: *Models, o: struct { name: []const u8, positions: []const m3.Vec3, normals: []const m3.Vec3 = &.{}, uvs: []const math.Vec2 = &.{}, uvs1: []const math.Vec2 = &.{}, colors: []const [4]f32 = &.{}, indices: []const u32, material: Surface = .{} }) VertexError!Handle {
         const n = o.positions.len;
         if (!std.mem.startsWith(u8, o.name, model_mod.runtime_prefix)) {
             log.err("render3d: fromVertices: the name '{s}' does not start with " ++ model_mod.runtime_prefix ++ "\n", .{o.name});
@@ -431,6 +461,14 @@ pub const Models = struct {
         }
         if (o.uvs.len != 0 and o.uvs.len != n) {
             log.err("render3d: fromVertices: {s}: {d} uvs for {d} positions\n", .{ o.name, o.uvs.len, n });
+            return error.Invalid;
+        }
+        if (o.uvs1.len != 0 and o.uvs1.len != n) {
+            log.err("render3d: fromVertices: {s}: {d} uvs1 for {d} positions\n", .{ o.name, o.uvs1.len, n });
+            return error.Invalid;
+        }
+        if (o.colors.len != 0 and o.colors.len != n) {
+            log.err("render3d: fromVertices: {s}: {d} colors for {d} positions\n", .{ o.name, o.colors.len, n });
             return error.Invalid;
         }
         if (o.indices.len == 0 or o.indices.len % 3 != 0) {
@@ -449,7 +487,12 @@ pub const Models = struct {
         try verts.ensureTotalCapacity(alloc, n);
         var bounds: m3.Aabb = .{};
         for (o.positions, 0..) |p, i| {
-            verts.appendAssumeCapacity(.{ .pos = .{ p.x, p.y, p.z }, .normal = if (o.normals.len > 0) .{ o.normals[i].x, o.normals[i].y, o.normals[i].z } else .{ 0, 0, 0 }, .tangent = .{ 1, 0, 0, 1 }, .uv = if (o.uvs.len > 0) .{ o.uvs[i].x, o.uvs[i].y } else .{ 0, 0 } });
+            const uv: [2]f32 = if (o.uvs.len > 0) .{ o.uvs[i].x, o.uvs[i].y } else .{ 0, 0 };
+            var color: [4]u16 = @splat(65535);
+            if (o.colors.len > 0) for (&color, o.colors[i]) |*ch, f| {
+                ch.* = @intFromFloat(@round(std.math.clamp(f, 0, 1) * 65535));
+            };
+            verts.appendAssumeCapacity(.{ .pos = .{ p.x, p.y, p.z }, .normal = if (o.normals.len > 0) .{ o.normals[i].x, o.normals[i].y, o.normals[i].z } else .{ 0, 0, 0 }, .tangent = .{ 1, 0, 0, 1 }, .uv = uv, .uv1 = if (o.uvs1.len > 0) .{ o.uvs1[i].x, o.uvs1[i].y } else uv, .color = color });
             bounds.grow(p);
         }
         if (o.normals.len == 0) {
@@ -693,6 +736,8 @@ pub const Models = struct {
                         .emissive_view = if (a.has_gpu) m.imageView(.{ .a = a, .image = mt.emissive_image, .srgb = true, .slot = 3 }) else .{},
                     },
                     .lods = p.lods,
+                    .uv_map = (mt.base_color_map.shaderRows() ++ mt.normal_map.shaderRows() ++ mt.orm_map.shaderRows() ++ mt.emissive_map.shaderRows()),
+                    .samplers = if (a.has_gpu) .{ m.sampler(mt.base_color_map.sampler), m.sampler(mt.normal_map.sampler), m.sampler(mt.orm_map.sampler), m.sampler(mt.emissive_map.sampler) } else @splat(.{}),
                     .base_average = imageAverage(a, mt.base_color_image) orelse .{ 1, 1, 1 },
                     .emissive_average = imageAverage(a, mt.emissive_image) orelse .{ 0, 0, 0 },
                 };

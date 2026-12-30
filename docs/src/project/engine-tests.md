@@ -95,6 +95,7 @@ request.
 | `test-checks3d-fsr2` | Rendered check of FSR2 upscaling (window and GPU) |
 | `test-checks3d-fx` | Rendered check of ambient occlusion and fog (window and GPU) |
 | `test-checks3d-glow` | Rendered check of glow (window and GPU) |
+| `test-checks3d-gltfimport` | Rendered check of glTF files with KHR_texture_transform, vertex colours, a second set of texture coordinates and KHR_mesh_quantization, against the Khronos samples' reference images (window and GPU) |
 | `test-checks3d-influence8` | Rendered check of vertices weighted to 8 joints (window and GPU) |
 | `test-checks3d-line3d` | Rendered check of Line3D: hidden by a wall in front of it, lit by the sun, casting a shadow, fogged far away, and with the motion of its points in the velocity target (window and GPU) |
 | `test-checks3d-lod` | Rendered check of mesh levels of detail (window and GPU) |

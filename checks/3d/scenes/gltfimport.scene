@@ -1,0 +1,77 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 0, 9 } },
+                .Camera3D = .{ .fov_deg = 50, .far = 60, .priority = 1 },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .rot_deg = .{ -20, 10, 0 } },
+                .DirectionalLight3D = .{ .intensity = 2, .shadow_distance = 30 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .zenith = "8a8f99", .horizon = "8a8f99", .ground = "8a8f99", .sun_size_deg = 0, .reflections = false },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "texture transform",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -2.4, 1.3, 0 } },
+                .Mesh3D = .{ .mesh = "checks/TextureTransformTest/TextureTransformTest.gltf", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "vertex colours",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.4, 1.3, 0 } },
+                .Mesh3D = .{ .mesh = "checks/VertexColorTest.glb", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "cube",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -1.8, -1.9, 0 }, .rot_deg = .{ 25, 35, 0 }, .scale = .{ 0.6, 0.6, 0.6 } },
+                .Mesh3D = .{ .mesh = "checks/AnimatedMorphCube.glb", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "quantized cube",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -1.8, -1.9, 0 }, .rot_deg = .{ 25, 35, 0 }, .scale = .{ 0.6, 0.6, 0.6 } },
+                .Mesh3D = .{ .mesh = "checks/AnimatedMorphCubeQuantized/AnimatedMorphCube.gltf", .visible = false, .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "second uv set",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 2.4, -1.8, 0 } },
+                .Mesh3D = .{ .mesh = "checks/uv1_quads.glb", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "animated box",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0.2, -2.9, 0 }, .scale = .{ 0.5, 0.5, 0.5 } },
+                .Mesh3D = .{ .mesh = "checks/BoxAnimated.glb", .cast_shadows = false },
+                .Animator3D = .{ .lod_pin = true },
+            },
+        },
+    },
+}

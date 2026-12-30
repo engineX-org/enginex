@@ -1,6 +1,6 @@
 // Skin cache: one thread per vertex of a skinned mesh, for each of up to 128 poses of it (the y of the dispatch). The output vertex is the source vertex (the mesh's
 // own, or the morph blend's output) blended by the bone palette of the frame: position, normal and tangent in the
-// mesh's space, 40 bytes. The texture coordinates stay in the mesh's own vertex buffer. Every pass that draws the mesh (depth, shadows, colour, velocity,
+// mesh's space, 40 bytes. Every pass that draws the mesh (depth, shadows, colour, velocity,
 // reflections) reads the output as its vertex buffer and applies the entity's matrix. For the velocity pass the thread
 // also writes the position the vertex had in the last frame, with the last frame's palette and morph blend.
 //
@@ -13,7 +13,7 @@ layout(binding=0) uniform sk_params {
     ivec4 info;     // vertices of the mesh, 8 when it has a second set of influences, poses, 0
     ivec4 pose[256];    // per pose, two: first output vertex, first source vertex of this frame, of the last frame, last frame's position (0 no, 1 blend it, 2 same as this frame's) | slot of joint 0 this frame, last frame, 0, 0
 };
-struct Vtx { vec4 a; vec4 b; vec4 c; };     // px py pz nx | ny nz tx ty | tz tw u v
+struct Vtx { vec4 a; vec4 b; vec4 c; vec4 d; };     // px py pz nx | ny nz tx ty | tz tw u v | u1 v1 colour (four 16-bit values)
 struct PalRow { vec4 v; };
 struct Inf { uint j; uint w; };
 struct Pos { float x; float y; float z; };

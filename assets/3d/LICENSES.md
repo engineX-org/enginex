@@ -16,6 +16,11 @@
 | `checks/twoskin.glb` | CC0 1.0 (public domain dedication), made by `tools/make_two_skins.py` for the check of a file with two skins: two ribbons, one skin each, on one chain of four joints |
 | `checks/textures/` | CC0 1.0 (public domain dedication), made by `tools/make_texture_check.py` for the textures check: a ramp, a grey texel, a checker and a Radiance sky of one colour |
 | `checks/AnimatedMorphCube.glb` | CC0 1.0, see below |
+| `checks/AnimatedMorphCubeQuantized/` | CC0 1.0, see below |
+| `checks/BoxAnimated.glb` | CC BY 4.0, see below |
+| `checks/TextureTransformTest/` | CC0 1.0, see below |
+| `checks/VertexColorTest.glb` | CC BY 4.0, see below |
+| `checks/uv1_quads.glb` | CC0 1.0 (public domain dedication), made by `tools/make_gltf_import.py` for the glTF import check: quads that read their texture through the second set of texture coordinates |
 
 ## checks/AnimatedMorphCube.glb
 
@@ -30,3 +35,57 @@
   (https://creativecommons.org/publicdomain/zero/1.0/); the sample assets' own
   documentation is CC BY 4.0.
 - Fetched: 2026-12-22.
+
+## checks/AnimatedMorphCubeQuantized/
+
+- Work: Animated Morph Cube, the `KHR_mesh_quantization` version of
+  `checks/AnimatedMorphCube.glb`.
+- Author: Microsoft, 2017.
+- Source: the Khronos glTF Sample Assets,
+  https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/AnimatedMorphCube
+  (`glTF-Quantized/AnimatedMorphCube.gltf`, 4072 bytes, SHA-256
+  ff514453beb4b2130fe4c0857a71f8af568a86258f814b4c7b9ac9a55722a850, and
+  `glTF-Quantized/AnimatedMorphCube.bin`, 1700 bytes, SHA-256
+  bde22d01f34dd8f5d83cfbb20a1a6d117ec48596157df5d484a58eba13cdff51), unchanged.
+- Licence: Creative Commons Zero v1.0 Universal
+  (https://creativecommons.org/publicdomain/zero/1.0/).
+- Fetched: 2026-12-29.
+
+## checks/BoxAnimated.glb
+
+- Work: Box Animated, a box that rises out of an outer box and turns over, by
+  a clip on nodes without a skin.
+- Author: Cesium, 2017.
+- Source: the Khronos glTF Sample Assets,
+  https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/BoxAnimated
+  (`glTF-Binary/BoxAnimated.glb`, 11944 bytes, unchanged, SHA-256
+  ad0d18d9a21df0d7c2bd3890e60ce69d60d39a55d9b82bacea7e77ac9e583839).
+- Licence: Creative Commons Attribution 4.0 International
+  (https://creativecommons.org/licenses/by/4.0/).
+- Fetched: 2026-12-30.
+
+## checks/TextureTransformTest/
+
+- Work: Texture Transform Test, six quads that test the offset, rotation and
+  scale of `KHR_texture_transform`.
+- Author: Microsoft, 2018.
+- Source: the Khronos glTF Sample Assets,
+  https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/TextureTransformTest
+  (the seven files of `glTF/`, unchanged; `TextureTransformTest.gltf` has
+  SHA-256 c22c8c6c96c0ea4bcbb9b47ea245a093c5ef59acc5fd425effa4c00da4cdf164).
+- Licence: Creative Commons Zero v1.0 Universal
+  (https://creativecommons.org/publicdomain/zero/1.0/).
+- Fetched: 2026-12-29.
+
+## checks/VertexColorTest.glb
+
+- Work: Vertex Color Test, checkmarks multiplied by red, green and blue vertex
+  colours above a row that shows how they should look.
+- Author: Ed Mackey, Analytical Graphics, Inc., 2018.
+- Source: the Khronos glTF Sample Assets,
+  https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/VertexColorTest
+  (`glTF-Binary/VertexColorTest.glb`, 26220 bytes, unchanged, SHA-256
+  58006bdcff8084339da0f6e24400160890638c16dbcb83c362ccaf150e8c6e10).
+- Licence: Creative Commons Attribution 4.0 International
+  (https://creativecommons.org/licenses/by/4.0/).
+- Fetched: 2026-12-29.
