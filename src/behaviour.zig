@@ -1,5 +1,7 @@
-//! Rules a scene file holds as components, so the editor writes them and changing one needs no rebuild.
-//! `OnTouch` runs a list of actions when another entity starts to touch its own.
+//! Rules a scene file holds as components, so the editor writes them and changing one needs no rebuild. A rule
+//! is a trigger with a list of actions. `OnTouch` runs its actions when another entity starts to touch its own.
+//! `OnAction` and `OnAnimEvent` each hold a list of rules: one of `OnAction` runs when its input action is
+//! pressed, and one of `OnAnimEvent` when an animation of the entity sends its event.
 //!
 //!     behaviour.install(world, .{ .prefabs = ctx.prefabs });
 //!
@@ -33,9 +35,18 @@
 //!
 //! The physics raises the touch: the entity needs a body and a collider, and its layer has to touch the
 //! other's. `physics2d.Event` and `physics3d.Event` say which pairs raise events.
+//!
+//! A door that opens when the player stands at it and presses `use`, and a step sound on a frame of a clip:
+//!
+//!     behaviour.OnAction{ .rules = .init(&.{.{ .action = "use", .touching = true, .other_has = scene.nameOf(Player), .actions = .init(&.{.{ .play_timeline = .{} }}) }}) }
+//!     behaviour.OnAnimEvent{ .rules = .init(&.{.{ .event = "step", .actions = .init(&.{.{ .play_sound = .{ .sound = "sfx/step.wav" } }}) }}) }
+//!
+//! `OnAction` reads the `input.Actions` of the world, which the game runner fills from the `input.ActionMap`
+//! fields of the game. `OnAnimEvent` reads the events of `anim`.
 const anim = @import("anim/anim.zig");
 const audio = @import("audio.zig");
 const ecs = @import("ecs/ecs.zig");
+const input = @import("input.zig");
 const m = @import("math.zig");
 const m3 = @import("math3d.zig");
 const pick = @import("scene/pick.zig");
@@ -48,8 +59,9 @@ const transform = @import("transform.zig");
 
 const Entity = ecs.Entity;
 
-/// The entity an action changes: the entity of the rule, the one that touched it, or the entity the
-/// action's `entity` field holds.
+/// The entity an action changes: the entity of the rule, the other entity of its trigger, or the entity the
+/// action's `entity` field holds. The other entity is the one that touches the rule's. A rule of `OnAnimEvent`,
+/// and one of `OnAction` without `touching`, have none, and an action that names it is reported and does nothing.
 pub const Target = enum { self, other, entity };
 
 /// Destroys the target at the end of the phase.
@@ -62,9 +74,9 @@ pub const Destroy = struct {
     /// With `.target = .entity`: an entity of the scene. A scene file holds its id.
     entity: Entity = Entity.null_entity,
 
-    fn run(a: *const Destroy, t: *Touch) void {
-        const e = t.entityOf(.{ .target = a.target, .entity = a.entity, .action = "destroy" }) orelse return;
-        var cmd = t.w.commands();
+    fn run(a: *const Destroy, r: *Run) void {
+        const e = r.entityOf(.{ .target = a.target, .entity = a.entity, .action = "destroy" }) orelse return;
+        var cmd = r.w.commands();
         cmd.destroy(e);
     }
 };
@@ -85,10 +97,10 @@ pub const Set = struct {
     /// Its kind must match the field's, except that an int fits a float field.
     to: anim.Value = .{ .float = 0 },
 
-    fn run(a: *const Set, t: *Touch) void {
-        const an = t.animOf("set") orelse return;
-        const e = t.entityOf(.{ .target = a.target, .entity = a.entity, .action = "set" }) orelse return;
-        an.set(.{ .target = e, .path = a.path, .to = a.to }) catch t.fail("set", an.message());
+    fn run(a: *const Set, r: *Run) void {
+        const an = r.animOf("set") orelse return;
+        const e = r.entityOf(.{ .target = a.target, .entity = a.entity, .action = "set" }) orelse return;
+        an.set(.{ .target = e, .path = a.path, .to = a.to }) catch r.fail("set", an.message());
     }
 };
 
@@ -107,12 +119,12 @@ pub const TweenTo = struct {
     seconds: f32 = 0,
     ease: anim.Ease = .linear,
 
-    fn run(a: *const TweenTo, t: *Touch) void {
-        const an = t.animOf("tween") orelse return;
-        const e = t.entityOf(.{ .target = a.target, .entity = a.entity, .action = "tween" }) orelse return;
-        an.check(.{ .target = e, .path = a.path, .to = a.to }) catch return t.fail("tween", an.message());
-        var cmd = t.w.commands();
-        an.tween(.{ .cmd = &cmd, .target = e, .path = a.path, .to = a.to, .seconds = a.seconds, .ease = a.ease }) catch t.fail("tween", an.message());
+    fn run(a: *const TweenTo, r: *Run) void {
+        const an = r.animOf("tween") orelse return;
+        const e = r.entityOf(.{ .target = a.target, .entity = a.entity, .action = "tween" }) orelse return;
+        an.check(.{ .target = e, .path = a.path, .to = a.to }) catch return r.fail("tween", an.message());
+        var cmd = r.w.commands();
+        an.tween(.{ .cmd = &cmd, .target = e, .path = a.path, .to = a.to, .seconds = a.seconds, .ease = a.ease }) catch r.fail("tween", an.message());
     }
 };
 
@@ -126,9 +138,9 @@ pub const PlayTimeline = struct {
     /// With `.target = .entity`: an entity of the scene. A scene file holds its id.
     entity: Entity = Entity.null_entity,
 
-    fn run(a: *const PlayTimeline, t: *Touch) void {
-        const e = t.entityOf(.{ .target = a.target, .entity = a.entity, .action = "play_timeline" }) orelse return;
-        const player = t.w.get(anim.TimelinePlayer, e) orelse return t.fail("play_timeline", "the entity has no TimelinePlayer");
+    fn run(a: *const PlayTimeline, r: *Run) void {
+        const e = r.entityOf(.{ .target = a.target, .entity = a.entity, .action = "play_timeline" }) orelse return;
+        const player = r.w.get(anim.TimelinePlayer, e) orelse return r.fail("play_timeline", "the entity has no TimelinePlayer");
         player.restart();
     }
 };
@@ -147,10 +159,10 @@ pub const PlayClip = struct {
     /// A clip of the animator's sheet. Empty is the first one.
     clip: []const u8 = "",
 
-    fn run(a: *const PlayClip, t: *Touch) void {
-        const an = t.animOf("play_clip") orelse return;
-        const e = t.entityOf(.{ .target = a.target, .entity = a.entity, .action = "play_clip" }) orelse return;
-        const animator = t.w.get(anim.SpriteAnimator2D, e) orelse return t.fail("play_clip", "the entity has no SpriteAnimator2D");
+    fn run(a: *const PlayClip, r: *Run) void {
+        const an = r.animOf("play_clip") orelse return;
+        const e = r.entityOf(.{ .target = a.target, .entity = a.entity, .action = "play_clip" }) orelse return;
+        const animator = r.w.get(anim.SpriteAnimator2D, e) orelse return r.fail("play_clip", "the entity has no SpriteAnimator2D");
         animator.play(an.intern(a.clip));
     }
 
@@ -196,6 +208,7 @@ pub const Spawn = struct {
 
     const Queued = struct {
         prefabs: *scene.Prefabs,
+        rule: []const u8,
         path: []const u8,
         at: Place,
         offset: m3.Vec3,
@@ -203,7 +216,7 @@ pub const Spawn = struct {
 
         fn make(w: *ecs.World, p: *anyopaque) void {
             const q: *const Queued = @ptrCast(@alignCast(p));
-            const e = scene.instantiate(w, q.prefabs, q.path, .{}) catch |err| return report.add(w, "OnTouch: the spawn action could not make '{s}': {s}", .{ q.path, @errorName(err) });
+            const e = scene.instantiate(w, q.prefabs, q.path, .{}) catch |err| return report.add(w, "{s}: the spawn action could not make '{s}': {s}", .{ q.rule, q.path, @errorName(err) });
             if (q.scope != 0) w.add(e, scene.InScene{ .scope = q.scope });
             switch (q.at) {
                 .none => {},
@@ -213,19 +226,19 @@ pub const Spawn = struct {
         }
     };
 
-    fn run(a: *const Spawn, t: *Touch) void {
-        if (a.prefab.len == 0) return t.fail("spawn", "it names no prefab file");
-        const e = t.entityOf(.{ .target = a.target, .entity = a.entity, .action = "spawn" }) orelse return;
+    fn run(a: *const Spawn, r: *Run) void {
+        if (a.prefab.len == 0) return r.fail("spawn", "it names no prefab file");
+        const e = r.entityOf(.{ .target = a.target, .entity = a.entity, .action = "spawn" }) orelse return;
         var diag: scene.Diag = .{};
-        const template = t.b.prefabs.get(a.prefab, &diag) catch |err| {
+        const template = r.b.prefabs.get(a.prefab, &diag) catch |err| {
             var buf: [report.Reports.line_len]u8 = undefined;
             const why = if (err == error.FileNotFound) std.mem.print(&buf, "no prefab file '{s}'", .{a.prefab}) else std.mem.print(&buf, "{s}", .{if (diag.len > 0) diag.message() else @errorName(err)});
-            return t.fail("spawn", why catch buf[0..]);
+            return r.fail("spawn", why catch buf[0..]);
         };
-        const at: Place = if (transform.world2D(t.w, e)) |g| .{ .flat = g.pos } else if (transform.world3D(t.w, e)) |g| .{ .space = g.pos } else .none;
-        const scope: u32 = if (t.w.get(scene.SceneId, t.self)) |id| id.scope else if (t.w.get(scene.InScene, t.self)) |in| in.scope else 0;
-        var cmd = t.w.commands();
-        cmd.buf.record(cmd.sys, cmd.job, Queued, Queued.make, .{ .prefabs = t.b.prefabs, .path = template.path, .at = at, .offset = a.offset, .scope = scope });
+        const at: Place = if (transform.world2D(r.w, e)) |g| .{ .flat = g.pos } else if (transform.world3D(r.w, e)) |g| .{ .space = g.pos } else .none;
+        const scope: u32 = if (r.w.get(scene.SceneId, r.self)) |id| id.scope else if (r.w.get(scene.InScene, r.self)) |in| in.scope else 0;
+        var cmd = r.w.commands();
+        cmd.buf.record(cmd.sys, cmd.job, Queued, Queued.make, .{ .prefabs = r.b.prefabs, .rule = r.trigger, .path = template.path, .at = at, .offset = a.offset, .scope = scope });
     }
 };
 
@@ -260,15 +273,15 @@ pub const PlaySound = struct {
     /// As `AudioSource.rolloff`.
     rolloff: audio.Rolloff = .inverse,
 
-    fn run(a: *const PlaySound, t: *Touch) void {
-        if (a.sound.len == 0) return t.fail("play_sound", "it names no sound file");
-        const at: ?Entity = if (a.positional) t.entityOf(.{ .target = a.target, .entity = a.entity, .action = "play_sound" }) orelse return else null;
-        _ = audio.Mixer.playOnce(t.w, .{ .asset = a.sound, .at = at, .volume_db = a.volume_db, .pitch = a.pitch, .bus = a.bus, .min_distance = a.min_distance, .max_distance = a.max_distance, .rolloff = a.rolloff }) catch |err| switch (err) {
+    fn run(a: *const PlaySound, r: *Run) void {
+        if (a.sound.len == 0) return r.fail("play_sound", "it names no sound file");
+        const at: ?Entity = if (a.positional) r.entityOf(.{ .target = a.target, .entity = a.entity, .action = "play_sound" }) orelse return else null;
+        _ = audio.Mixer.playOnce(r.w, .{ .asset = a.sound, .at = at, .volume_db = a.volume_db, .pitch = a.pitch, .bus = a.bus, .min_distance = a.min_distance, .max_distance = a.max_distance, .rolloff = a.rolloff }) catch |err| switch (err) {
             error.NoVoice => return,
-            error.NotInstalled => return t.fail("play_sound", "the world has no audio mixer"),
+            error.NotInstalled => return r.fail("play_sound", "the world has no audio mixer"),
             error.NotLoaded => {
                 var buf: [report.Reports.line_len]u8 = undefined;
-                return t.fail("play_sound", std.mem.print(&buf, "cannot load the sound file '{s}'", .{a.sound}) catch buf[0..]);
+                return r.fail("play_sound", std.mem.print(&buf, "cannot load the sound file '{s}'", .{a.sound}) catch buf[0..]);
             },
         };
     }
@@ -283,14 +296,14 @@ pub const ChangeScene = struct {
     /// A scene file below the game's source folder.
     scene: []const u8 = "",
 
-    fn run(a: *const ChangeScene, t: *Touch) void {
-        if (a.scene.len == 0) return t.fail("change_scene", "it names no scene file");
+    fn run(a: *const ChangeScene, r: *Run) void {
+        if (a.scene.len == 0) return r.fail("change_scene", "it names no scene file");
         var buf: [report.Reports.line_len]u8 = undefined;
-        const b = t.b;
+        const b = r.b;
         b.next_scene.clearRetainingCapacity();
         b.next_rule.clearRetainingCapacity();
         b.next_scene.appendSlice(std.heap.c_allocator, a.scene) catch @panic("behaviour: out of memory");
-        b.next_rule.appendSlice(std.heap.c_allocator, t.who(&buf)) catch @panic("behaviour: out of memory");
+        b.next_rule.appendSlice(std.heap.c_allocator, r.who(&buf)) catch @panic("behaviour: out of memory");
     }
 };
 
@@ -306,39 +319,100 @@ pub const Action = union(enum) {
     spawn: Spawn,
     play_sound: PlaySound,
     change_scene: ChangeScene,
+
+    fn notes(o: struct { list: []const Action, w: *ecs.World, e: Entity, out: *registry.Notes, other: bool, rule: ?usize = null }) void {
+        const w = o.w;
+        const out = o.out;
+        var buf: [32]u8 = undefined;
+        const in = if (o.rule) |k| std.mem.print(&buf, "rules[{d}].", .{k}) catch "" else "";
+        if (o.list.len == 0) {
+            if (o.rule) |k| out.problem("rules[{d}]: no actions: the rule does nothing", .{k}) else out.problem("no actions: the rule does nothing", .{});
+        }
+        for (o.list, 0..) |action, i| {
+            const target: Target, const entity: Entity = switch (action) {
+                .change_scene => .{ .self, Entity.null_entity },
+                .play_sound => |a| if (a.positional) .{ a.target, a.entity } else .{ .self, Entity.null_entity },
+                inline .destroy, .set, .tween, .play_timeline, .play_clip, .spawn => |a| .{ a.target, a.entity },
+            };
+            const picked = target == .entity and w.isAlive(entity);
+            if (target == .entity and entity.isNull()) out.problem("{s}actions[{d}]: no entity: pick the one the {s} action changes", .{ in, i, @tagName(action) });
+            if (target == .other and !o.other) out.problem("{s}actions[{d}]: no other entity: this rule has none, so the {s} action does nothing", .{ in, i, @tagName(action) });
+            const path: []const u8, const value: ?anim.Value = switch (action) {
+                .destroy, .play_timeline => continue,
+                .spawn => |a| {
+                    if (a.prefab.len == 0) out.problem("{s}actions[{d}]: no prefab: pick the file the spawn action makes", .{ in, i });
+                    continue;
+                },
+                .play_sound => |a| {
+                    if (a.sound.len == 0) out.problem("{s}actions[{d}]: no sound: pick the file the play_sound action plays", .{ in, i });
+                    continue;
+                },
+                .change_scene => |a| {
+                    if (a.scene.len == 0) out.problem("{s}actions[{d}]: no scene: pick the file the change_scene action changes to", .{ in, i });
+                    continue;
+                },
+                .set => |a| .{ a.path, a.to },
+                .tween => |a| .{ a.path, a.to },
+                .play_clip => .{ "", null },
+            };
+            const an = w.resource(anim.Anim) orelse {
+                out.problem("{s}actions[{d}]: {s} needs anim.install, which this game has not called", .{ in, i, @tagName(action) });
+                continue;
+            };
+            const to = value orelse continue;
+            if (path.len == 0) {
+                out.problem("{s}actions[{d}]: no path: pick the field the {s} action changes", .{ in, i, @tagName(action) });
+                continue;
+            }
+            an.check(.{ .target = if (picked) entity else o.e, .path = path, .to = to }) catch |err| {
+                if (err != error.NoComponent or target == .self) out.problem("{s}actions[{d}]: {s}", .{ in, i, an.message() });
+            };
+        }
+    }
 };
 
-const Touch = struct {
+const Run = struct {
     w: *ecs.World,
     b: *Behaviour,
+    trigger: []const u8,
     self: Entity,
-    other: Entity,
+    other: Entity = Entity.null_entity,
 
-    fn entityOf(t: *Touch, o: struct { target: Target, entity: Entity, action: []const u8 }) ?Entity {
+    fn actions(r: *Run, list: []const Action) void {
+        for (list) |*action| switch (action.*) {
+            inline else => |*a| a.run(r),
+        };
+    }
+
+    fn entityOf(r: *Run, o: struct { target: Target, entity: Entity, action: []const u8 }) ?Entity {
+        if (o.target == .other and r.other.isNull()) {
+            r.fail(o.action, "the rule has no other entity");
+            return null;
+        }
         const e = switch (o.target) {
-            .self => t.self,
-            .other => t.other,
+            .self => r.self,
+            .other => r.other,
             .entity => o.entity,
         };
-        if (!e.isNull() and t.w.isAlive(e)) return e;
-        t.fail(o.action, "the entity it names is gone");
+        if (!e.isNull() and r.w.isAlive(e)) return e;
+        r.fail(o.action, "the entity it names is gone");
         return null;
     }
 
-    fn animOf(t: *Touch, action: []const u8) ?*anim.Anim {
-        if (t.w.resource(anim.Anim)) |an| return an;
-        t.fail(action, "the game does not call anim.install");
+    fn animOf(r: *Run, action: []const u8) ?*anim.Anim {
+        if (r.w.resource(anim.Anim)) |an| return an;
+        r.fail(action, "the game does not call anim.install");
         return null;
     }
 
-    fn who(t: *Touch, buf: []u8) []const u8 {
-        const made = if (t.w.get(scene.Name, t.self)) |n| std.mem.print(buf, "OnTouch of '{s}'", .{n.str}) else std.mem.print(buf, "OnTouch of entity {d}", .{t.self.toBits()});
+    fn who(r: *Run, buf: []u8) []const u8 {
+        const made = if (r.w.get(scene.Name, r.self)) |n| std.mem.print(buf, "{s} of '{s}'", .{ r.trigger, n.str }) else std.mem.print(buf, "{s} of entity {d}", .{ r.trigger, r.self.toBits() });
         return made catch buf;
     }
 
-    fn fail(t: *Touch, action: []const u8, why: []const u8) void {
+    fn fail(r: *Run, action: []const u8, why: []const u8) void {
         var buf: [report.Reports.line_len]u8 = undefined;
-        t.b.reportOnce(t.w, "{s}: the {s} action does nothing: {s}", .{ t.who(&buf), action, why });
+        r.b.reportOnce(r.w, "{s}: the {s} action does nothing: {s}", .{ r.who(&buf), action, why });
     }
 };
 
@@ -365,58 +439,231 @@ pub const OnTouch = struct {
     fn touched(t: *const OnTouch, go: ecs.GameObject, other: ecs.GameObject) void {
         const w = go.world();
         const b = w.resource(Behaviour) orelse return;
-        if (t.other_has.len > 0) {
-            const i = b.reg.find(t.other_has) orelse return b.reportOnce(w, "OnTouch: the game has no component '{s}', so the rules whose .other_has names it never run", .{t.other_has});
-            if (!w.hasId(other.entity(), b.reg.ids[i])) return;
-        }
-        var touch: Touch = .{ .w = w, .b = b, .self = go.entity(), .other = other.entity() };
-        for (t.actions.slice()) |*action| switch (action.*) {
-            inline else => |*a| a.run(&touch),
-        };
+        if (!b.otherFits(.{ .w = w, .trigger = "OnTouch", .other_has = t.other_has, .other = other.entity() })) return;
+        var run: Run = .{ .w = w, .b = b, .trigger = "OnTouch", .self = go.entity(), .other = other.entity() };
+        run.actions(t.actions.slice());
     }
 
     pub fn sceneNotes(t: *const OnTouch, w: *ecs.World, e: Entity, out: *registry.Notes) void {
-        if (t.actions.len == 0) out.problem("no actions: the rule does nothing", .{});
-        for (t.actions.slice(), 0..) |action, i| {
-            const target: Target, const entity: Entity = switch (action) {
-                .change_scene => .{ .self, Entity.null_entity },
-                .play_sound => |a| if (a.positional) .{ a.target, a.entity } else .{ .self, Entity.null_entity },
-                inline .destroy, .set, .tween, .play_timeline, .play_clip, .spawn => |a| .{ a.target, a.entity },
-            };
-            const picked = target == .entity and w.isAlive(entity);
-            if (target == .entity and entity.isNull()) out.problem("actions[{d}]: no entity: pick the one the {s} action changes", .{ i, @tagName(action) });
-            const path: []const u8, const value: ?anim.Value = switch (action) {
-                .destroy, .play_timeline => continue,
-                .spawn => |a| {
-                    if (a.prefab.len == 0) out.problem("actions[{d}]: no prefab: pick the file the spawn action makes", .{i});
+        Action.notes(.{ .list = t.actions.slice(), .w = w, .e = e, .out = out, .other = true });
+        const b = w.resource(Behaviour) orelse return;
+        b.noteBodies(w, e, out);
+    }
+};
+
+/// Rules that each run their actions when an input action of the game is pressed: once per press, in the
+/// tick the press starts, and not again while the action is held. The world finds the action through its
+/// `input.Actions`.
+pub const OnAction = struct {
+    pub const scene_group = "Behaviour";
+    pub const scene_needs = .{ .install = @import("behaviour.zig"), .call = "behaviour.install" };
+
+    /// With `touching` the rule runs only while another entity touches the entity of the component, and
+    /// that entity is the other entity of the actions; when several touch it, the one that began first.
+    /// Without `touching` the rule has no other entity.
+    pub const Rule = struct {
+        pub const scene_hints = .{
+            .action = .{ .pick = .action },
+            .other_has = .{ .pick = .component, .when = .{ .touching = .{true} } },
+        };
+
+        /// The name of the action: a tag of the enum of one of the game's `input.ActionMap`s, as
+        /// `project.zon` writes it.
+        action: []const u8 = "",
+        /// Run only while another entity touches this one. The entity then needs a body and a collider.
+        touching: bool = false,
+        /// With `touching`: only an entity that has the component of this name counts. Empty: any entity.
+        other_has: []const u8 = "",
+        /// Run in order.
+        actions: reflect.BoundedList(Action, 4) = .{},
+    };
+
+    /// Each runs on its own action, in order. Several can name one action.
+    rules: reflect.BoundedList(Rule, 4) = .{},
+
+    pub fn onTriggerEnter(_: *OnAction, go: ecs.GameObject, other: ecs.GameObject) void {
+        Behaviour.setTouching(.{ .w = go.world(), .self = go.entity(), .other = other.entity(), .on = true });
+    }
+
+    pub fn onTriggerExit(_: *OnAction, go: ecs.GameObject, other: ecs.GameObject) void {
+        Behaviour.setTouching(.{ .w = go.world(), .self = go.entity(), .other = other.entity(), .on = false });
+    }
+
+    pub fn onCollisionEnter(_: *OnAction, go: ecs.GameObject, other: ecs.GameObject) void {
+        Behaviour.setTouching(.{ .w = go.world(), .self = go.entity(), .other = other.entity(), .on = true });
+    }
+
+    pub fn onCollisionExit(_: *OnAction, go: ecs.GameObject, other: ecs.GameObject) void {
+        Behaviour.setTouching(.{ .w = go.world(), .self = go.entity(), .other = other.entity(), .on = false });
+    }
+
+    fn runPressed(w: *ecs.World) void {
+        const b = w.resource(Behaviour) orelse return;
+        var kept: usize = 0;
+        for (b.touching.items) |pair| {
+            if (!w.isAlive(pair.self) or !w.isAlive(pair.other)) continue;
+            b.touching.items[kept] = pair;
+            kept += 1;
+        }
+        b.touching.shrinkRetainingCapacity(kept);
+        const maps: []const input.Actions.View = if (w.resource(input.Actions)) |a| a.maps else &.{};
+        while (b.seen_updates.items.len < maps.len) b.seen_updates.append(std.heap.c_allocator, 0) catch @panic("behaviour: out of memory");
+        var it = w.query(.{OnAction}).chunks();
+        while (it.next()) |ch| for (ch.entities(), ch.slice(OnAction)) |e, *on| {
+            for (on.rules.slice()) |*rule| {
+                var run: Run = .{ .w = w, .b = b, .trigger = "OnAction", .self = e };
+                var buf: [report.Reports.line_len]u8 = undefined;
+                const found = if (w.resource(input.Actions)) |a| a.find(rule.action) else null;
+                const at = found orelse {
+                    if (rule.action.len == 0) {
+                        b.reportOnce(w, "{s}: a rule names no input action, so it never runs", .{run.who(&buf)});
+                    } else if (w.resource(input.Actions) == null) {
+                        b.reportOnce(w, "OnAction: the world has no input.Actions, so the rules never run", .{});
+                    } else b.reportOnce(w, "OnAction: the game has no input action '{s}', so the rules that name it never run", .{rule.action});
                     continue;
-                },
-                .play_sound => |a| {
-                    if (a.sound.len == 0) out.problem("actions[{d}]: no sound: pick the file the play_sound action plays", .{i});
-                    continue;
-                },
-                .change_scene => |a| {
-                    if (a.scene.len == 0) out.problem("actions[{d}]: no scene: pick the file the change_scene action changes to", .{i});
-                    continue;
-                },
-                .set => |a| .{ a.path, a.to },
-                .tween => |a| .{ a.path, a.to },
-                .play_clip => .{ "", null },
-            };
-            const an = w.resource(anim.Anim) orelse {
-                out.problem("actions[{d}]: {s} needs anim.install, which this game has not called", .{ i, @tagName(action) });
-                continue;
-            };
-            const to = value orelse continue;
-            if (path.len == 0) {
-                out.problem("actions[{d}]: no path: pick the field the {s} action changes", .{ i, @tagName(action) });
-                continue;
+                };
+                if (!maps[at.map].just_pressed[at.index] or maps[at.map].updates.* == b.seen_updates.items[at.map]) continue;
+                if (rule.touching) {
+                    run.other = for (b.touching.items) |pair| {
+                        if (pair.self.eql(e) and b.otherFits(.{ .w = w, .trigger = "OnAction", .other_has = rule.other_has, .other = pair.other })) break pair.other;
+                    } else continue;
+                }
+                run.actions(rule.actions.slice());
             }
-            an.check(.{ .target = if (picked) entity else e, .path = path, .to = to }) catch |err| {
-                if (err != error.NoComponent or target == .self) out.problem("actions[{d}]: {s}", .{ i, an.message() });
-            };
+        };
+        for (maps, b.seen_updates.items[0..maps.len]) |map, *seen| seen.* = map.updates.*;
+    }
+
+    fn listActions(req: *const pick.Request, out: pick.ChoiceSink) pick.Answer {
+        const a = req.world.resource(input.Actions) orelse return .unknown;
+        for (a.maps) |map| {
+            for (map.names) |name| out.name(name);
+        }
+        return .listed;
+    }
+
+    pub fn sceneNotes(t: *const OnAction, w: *ecs.World, e: Entity, out: *registry.Notes) void {
+        if (t.rules.len == 0) out.problem("no rules: the component does nothing", .{});
+        if (w.resource(input.Actions) == null) out.problem("the world has no input.Actions, so no rule runs: the game runner inserts it, and a game that owns its world does so itself", .{});
+        var touching = false;
+        for (t.rules.slice(), 0..) |*rule, i| {
+            if (rule.action.len == 0) out.problem("rules[{d}]: no action: pick the input action that starts the rule", .{i});
+            Action.notes(.{ .list = rule.actions.slice(), .w = w, .e = e, .out = out, .other = rule.touching, .rule = i });
+            touching = touching or rule.touching;
         }
         const b = w.resource(Behaviour) orelse return;
+        if (touching) b.noteBodies(w, e, out);
+    }
+};
+
+/// Rules that each run their actions when an animation of this entity sends an event: an event key of the
+/// timeline its `TimelinePlayer` plays, a frame event of a clip of its `SpriteAnimator2D`, or an event of a
+/// clip of its `AnimGraph`. A rule runs once per event, in the tick the animation sends it, and has no
+/// other entity. The game calls `anim.install`.
+pub const OnAnimEvent = struct {
+    pub const scene_group = "Behaviour";
+    pub const scene_needs = .{ .install = @import("behaviour.zig"), .call = "behaviour.install" };
+
+    pub const Rule = struct {
+        pub const scene_hints = .{ .event = .{ .pick = .anim_event } };
+
+        /// The name of the event, as the timeline, the sprite sheet or the animation graph writes it.
+        event: []const u8 = "",
+        /// Run in order.
+        actions: reflect.BoundedList(Action, 4) = .{},
+    };
+
+    /// Each runs on its own event, in order. Several can name one event.
+    rules: reflect.BoundedList(Rule, 4) = .{},
+
+    fn runSent(w: *ecs.World, in: ecs.EventReader(anim.Event)) void {
+        const b = w.resource(Behaviour) orelse return;
+        var it = w.query(.{OnAnimEvent}).chunks();
+        while (it.next()) |ch| for (ch.entities(), ch.slice(OnAnimEvent)) |e, *on| {
+            for (on.rules.slice()) |*rule| {
+                if (rule.event.len > 0) continue;
+                var run: Run = .{ .w = w, .b = b, .trigger = "OnAnimEvent", .self = e };
+                var buf: [report.Reports.line_len]u8 = undefined;
+                b.reportOnce(w, "{s}: a rule names no event, so it never runs", .{run.who(&buf)});
+            }
+        };
+        b.sent.clearRetainingCapacity();
+        for (in.read()) |ev| switch (ev.kind) {
+            .timeline_event, .sprite_frame_event, .graph_event => b.sent.append(std.heap.c_allocator, .{ .entity = ev.entity, .name = ev.name }) catch @panic("behaviour: out of memory"),
+            else => {},
+        };
+        for (b.sent.items) |ev| {
+            const on = w.get(OnAnimEvent, ev.entity) orelse continue;
+            for (on.rules.slice()) |*rule| {
+                if (!std.mem.eql(u8, rule.event, ev.name)) continue;
+                var run: Run = .{ .w = w, .b = b, .trigger = "OnAnimEvent", .self = ev.entity };
+                run.actions(rule.actions.slice());
+            }
+        }
+    }
+
+    pub fn sceneNotes(t: *const OnAnimEvent, w: *ecs.World, e: Entity, out: *registry.Notes) void {
+        if (t.rules.len == 0) out.problem("no rules: the component does nothing", .{});
+        if (w.resource(anim.Anim) == null) out.problem("needs anim.install, which this game has not called", .{});
+        if (!w.has(anim.TimelinePlayer, e) and !w.has(anim.SpriteAnimator2D, e) and !w.has(anim.AnimGraph, e)) out.problem("no TimelinePlayer, SpriteAnimator2D or AnimGraph: no animation sends events from this entity", .{});
+        for (t.rules.slice(), 0..) |*rule, i| {
+            if (rule.event.len == 0) out.problem("rules[{d}]: no event: pick the animation event that starts the rule", .{i});
+            Action.notes(.{ .list = rule.actions.slice(), .w = w, .e = e, .out = out, .other = false, .rule = i });
+        }
+    }
+};
+
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{ OnTouch, OnAction, OnAnimEvent };
+
+const Behaviour = struct {
+    reg: *const registry.Registry,
+    prefabs: *scene.Prefabs,
+    reported: std.ArrayList(u64) = .empty,
+    next_scene: std.ArrayList(u8) = .empty,
+    next_rule: std.ArrayList(u8) = .empty,
+    touching: std.ArrayList(Pair) = .empty,
+    seen_updates: std.ArrayList(u64) = .empty,
+    sent: std.ArrayList(Sent) = .empty,
+
+    const Pair = struct { self: Entity, other: Entity };
+
+    const Sent = struct { entity: Entity, name: []const u8 };
+
+    pub fn deinit(b: *Behaviour) void {
+        b.touching.deinit(std.heap.c_allocator);
+        b.seen_updates.deinit(std.heap.c_allocator);
+        b.sent.deinit(std.heap.c_allocator);
+        b.reported.deinit(std.heap.c_allocator);
+        b.next_scene.deinit(std.heap.c_allocator);
+        b.next_rule.deinit(std.heap.c_allocator);
+    }
+
+    fn has(b: *const Behaviour, w: *ecs.World, e: Entity, component: []const u8) bool {
+        const i = b.reg.find(component) orelse return false;
+        return w.hasId(e, b.reg.ids[i]);
+    }
+
+    fn setTouching(o: struct { w: *ecs.World, self: Entity, other: Entity, on: bool }) void {
+        const b = o.w.resource(Behaviour) orelse return;
+        if (o.on) return b.touching.append(std.heap.c_allocator, .{ .self = o.self, .other = o.other }) catch @panic("behaviour: out of memory");
+        for (b.touching.items, 0..) |pair, i| {
+            if (!pair.self.eql(o.self) or !pair.other.eql(o.other)) continue;
+            _ = b.touching.orderedRemove(i);
+            return;
+        }
+    }
+
+    fn otherFits(b: *Behaviour, o: struct { w: *ecs.World, trigger: []const u8, other_has: []const u8, other: Entity }) bool {
+        if (o.other_has.len == 0) return true;
+        const i = b.reg.find(o.other_has) orelse {
+            b.reportOnce(o.w, "{s}: the game has no component '{s}', so the rules whose .other_has names it never run", .{ o.trigger, o.other_has });
+            return false;
+        };
+        return o.w.hasId(o.other, b.reg.ids[i]);
+    }
+
+    fn noteBodies(b: *const Behaviour, w: *ecs.World, e: Entity, out: *registry.Notes) void {
         var bodies: usize = 0;
         inline for (.{ .{ "Body2D", "Collider2D" }, .{ "Body3D", "Collider3D" } }) |pair| {
             const body = b.has(w, e, pair[0]);
@@ -427,28 +674,6 @@ pub const OnTouch = struct {
             bodies += @intFromBool(body or collider);
         }
         if (bodies == 0) out.problem("no body and no collider: nothing touches this entity", .{});
-    }
-};
-
-/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{OnTouch};
-
-const Behaviour = struct {
-    reg: *const registry.Registry,
-    prefabs: *scene.Prefabs,
-    reported: std.ArrayList(u64) = .empty,
-    next_scene: std.ArrayList(u8) = .empty,
-    next_rule: std.ArrayList(u8) = .empty,
-
-    pub fn deinit(b: *Behaviour) void {
-        b.reported.deinit(std.heap.c_allocator);
-        b.next_scene.deinit(std.heap.c_allocator);
-        b.next_rule.deinit(std.heap.c_allocator);
-    }
-
-    fn has(b: *const Behaviour, w: *ecs.World, e: Entity, component: []const u8) bool {
-        const i = b.reg.find(component) orelse return false;
-        return w.hasId(e, b.reg.ids[i]);
     }
 
     fn reportOnce(b: *Behaviour, w: *ecs.World, comptime fmt: []const u8, args: anytype) void {
@@ -463,11 +688,17 @@ const Behaviour = struct {
 
 /// Makes the rules of `w` run. `prefabs` are the ones the scenes of the world load with; they must outlive
 /// the world. A `spawn` action reads its file through them, and `other_has` names a component of their
-/// registry. Calling it again does nothing.
+/// registry. The `OnAction` rules run in `.update` with the game's systems, and the `OnAnimEvent` rules in
+/// the set `.react`, after the animation step. Calling it again does nothing.
 pub fn install(w: *ecs.World, o: struct { prefabs: *scene.Prefabs }) void {
     if (!w.firstInstall(@This())) return;
     w.insertResource(Behaviour{ .reg = o.prefabs.reg, .prefabs = o.prefabs });
-    pick.Table.of(w).register(.clip, clip_set, PlayClip.listClips);
+    w.addEvents(anim.Event);
+    w.addSystemIn(.update, .game, "behaviour_actions", OnAction.runPressed);
+    w.addSystemIn(.update, .react, "behaviour_anim_events", OnAnimEvent.runSent);
+    const picks = pick.Table.of(w);
+    picks.register(.clip, clip_set, PlayClip.listClips);
+    picks.register(.action, "", OnAction.listActions);
 }
 
 /// Changes `scenes` to the scene a `change_scene` action of `w` asked for since the last call. True when the

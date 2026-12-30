@@ -1,0 +1,60 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: door
+        .{
+            .id = 1,
+            .name = "door",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 30, 0 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
+                .Door = .{},
+                .TimelinePlayer = .{ .asset = "anim/open.timeline", .playing = false },
+                .OnAction = .{ .rules = .{
+                    .{ .action = "use", .touching = true, .other_has = "Player", .actions = .{
+                        .{ .play_timeline = .{} },
+                    } },
+                    .{ .action = "lock", .actions = .{
+                        .{ .set = .{ .path = "Door.locked", .to = .{ .bool = true } } },
+                    } },
+                } },
+                .OnAnimEvent = .{ .rules = .{
+                    .{ .event = "opened", .actions = .{
+                        .{ .set = .{ .path = "Door.open", .to = .{ .bool = true } } },
+                    } },
+                } },
+            },
+        },
+        // ANCHOR_END: door
+        // ANCHOR: walker
+        .{
+            .id = 2,
+            .name = "walker",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 400, 0 } },
+                .Sprite2D = .{ .texture = "art/walker.png" },
+                .SpriteAnimator2D = .{ .sheet = "anim/walker.anim2d", .clip = "walk" },
+                .OnAnimEvent = .{ .rules = .{
+                    .{ .event = "step", .actions = .{
+                        .{ .spawn = .{ .prefab = "prefabs/puff.scene" } },
+                    } },
+                    .{ .event = "stop", .actions = .{
+                        .{ .set = .{ .path = "SpriteAnimator2D.flip_x", .to = .{ .bool = true } } },
+                    } },
+                } },
+            },
+        },
+        // ANCHOR_END: walker
+        .{
+            .id = 3,
+            .name = "player",
+            .components = .{
+                .Transform2D = .{},
+                .Body2D = .{ .kind = .kinematic },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .player },
+                .Player = .{},
+            },
+        },
+    },
+}

@@ -7,6 +7,7 @@ const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
+const input = @import("../input.zig");
 const lights2d = @import("../lights2d.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
@@ -63,9 +64,17 @@ const hero_sheet: [:0]const u8 =
     \\.{ .version = 1, .fps = 12, .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 2 }, .clips = .{
     \\    .{ .name = "walk", .row = 0 },
     \\    .{ .name = "walk_left", .row = 0, .flip_x = true },
-    \\    .{ .name = "hit", .row = 1, .count = 3, .mode = .once },
+    \\    .{ .name = "hit", .row = 1, .count = 3, .mode = .once, .events = .{ .{ .frame = 1, .name = "strike" }, .{ .frame = 2, .name = "strike" } } },
     \\} }
 ;
+
+const fall_timeline: [:0]const u8 =
+    \\.{ .version = 1, .duration = 1, .events = .{ .{ .t = 0.5, .name = "land" } } }
+;
+
+const Act = enum { use, jump };
+const controls: input.ActionMap(Act) = .{};
+const action_views = [_]input.Actions.View{controls.view()};
 
 const box_prefab: [:0]const u8 =
     \\.{ .version = 1, .components = .{ .Transform2D = .{}, .Lamp = .{ .energy = 4 } } }
@@ -78,6 +87,7 @@ const other_scene: [:0]const u8 =
 const files = [_]scene.EmbeddedFile{
     .{ .path = "scenes/third.scene", .bytes = other_scene },
     .{ .path = "anim/hero.anim2d", .bytes = hero_sheet },
+    .{ .path = "anim/fall.timeline", .bytes = fall_timeline },
     .{ .path = "prefabs/box.scene", .bytes = box_prefab },
     .{ .path = "scenes/other.scene", .bytes = other_scene },
 };
@@ -122,6 +132,7 @@ const Game = struct {
         camera2d.install(&g.world, .{});
         nav2d.install(&g.world, .{});
         behaviour.install(&g.world, .{ .prefabs = &g.prefabs });
+        g.world.insertResource(input.Actions{ .maps = &action_views });
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
@@ -1893,6 +1904,112 @@ test "editor: a tween action added to an OnTouch in the Inspector picks its enti
     const n = r.notes(4, "OnTouch");
     try expect(problem(&n, "actions[0].entity: lamp has no Lamp"));
     try expectEqual(@as(usize, 2), problems(&n));
+}
+
+test "editor: an OnAction and an OnAnimEvent added in the Inspector take a list of rules; a rule picks its action from the game's or its event from the clips and the timeline of its entity; both are saved and reload, and a name that is not there, a missing animator and an action on the other entity are noted" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    r.select(5);
+    for ([_][]const u8{ "OnAction", "OnAnimEvent" }) |comp| {
+        const entry = doc.reg.find(comp).?;
+        r.clickAt(r.ed.inspector.add_button.x, r.ed.inspector.add_button.y);
+        r.clickAt(r.ed.inspector.add_option[entry].x, r.ed.inspector.add_option[entry].y);
+    }
+    try expect(r.world().has(behaviour.OnAction, r.entity(5)) and r.world().has(behaviour.OnAnimEvent, r.entity(5)));
+    try expect(problem(&r.notes(5, "OnAction"), "no rules: the component does nothing"));
+    try expect(problem(&r.notes(5, "OnAnimEvent"), "no rules: the component does nothing"));
+
+    try r.click("list:OnAction.rules");
+    try r.click("add:OnAction.rules");
+    try r.click("add:OnAction.rules");
+    r.settle();
+    {
+        const n = r.notes(5, "OnAction");
+        try expect(problem(&n, "rules[0]: no action: pick the input action that starts the rule"));
+        try expect(problem(&n, "rules[1]: no actions: the rule does nothing"));
+        try expectEqual(@as(usize, 4), problems(&n));
+    }
+    try expect(!r.has("pick:OnAction.rules[0].other_has"));
+    try r.click("pick:OnAction.rules[0].action");
+    try expect(r.has("opt:use") and r.has("opt:jump"));
+    try r.click("opt:use");
+    try r.click("pick:OnAction.rules[1].action");
+    try r.click("opt:jump");
+    try r.click("list:OnAction.rules[0].actions");
+    try r.click("add:OnAction.rules[0].actions");
+    try r.click("enum:OnAction.rules[0].actions[0].target");
+    try r.click("opt:other");
+    r.settle();
+    try expect(problem(&r.notes(5, "OnAction"), "rules[0].actions[0]: no other entity: this rule has none, so the destroy action does nothing"));
+
+    try doc.addComponent(.{ .ids = &.{5}, .comp = "TimelinePlayer" });
+    try doc.setField(5, "TimelinePlayer", "asset", @as([]const u8, "anim/fall.timeline"));
+    r.select(5);
+    try r.click("list:OnAnimEvent.rules");
+    try r.click("add:OnAnimEvent.rules");
+    try r.click("add:OnAnimEvent.rules");
+    r.settle();
+    try r.click("pick:OnAnimEvent.rules[0].event");
+    try expect(r.has("opt:land") and r.has("opt:strike"));
+    try r.click("opt:strike");
+    try r.click("pick:OnAnimEvent.rules[1].event");
+    try r.click("opt:land");
+    try r.click("list:OnAnimEvent.rules[0].actions");
+    try r.click("add:OnAnimEvent.rules[0].actions");
+    try r.click("list:OnAnimEvent.rules[1].actions");
+    try r.click("add:OnAnimEvent.rules[1].actions");
+    r.settle();
+    try expectEqual(@as(usize, 0), problems(&r.notes(5, "OnAnimEvent")));
+
+    try doc.save();
+    const saved = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.find(u8, saved, ".OnAction = .{ .rules = .{ .{ .action = \"use\", .touching = false, .other_has = \"\", .actions = .{ .{ .destroy = .{ .target = .other, .entity = null } } } }, .{ .action = \"jump\", .touching = false, .other_has = \"\", .actions = .{} } } }") != null);
+    try expect(std.mem.find(u8, saved, ".OnAnimEvent = .{ .rules = .{ .{ .event = \"strike\", .actions = .{ .{ .destroy = .{ .target = .self, .entity = null } } } }, .{ .event = \"land\", .actions = .{ .{ .destroy = .{ .target = .self, .entity = null } } } } } }") != null);
+    doc.reloadTimed(.{ .bytes = saved });
+    r.settle();
+    {
+        const rules = r.world().get(behaviour.OnAction, r.entity(5)).?.rules.slice();
+        try expectEqual(@as(usize, 2), rules.len);
+        try expectEqualStrings("use", rules[0].action);
+        try expectEqualStrings("jump", rules[1].action);
+        try expect(!rules[0].touching);
+        try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .{ .target = .other } }}, rules[0].actions.slice());
+        const sent = r.world().get(behaviour.OnAnimEvent, r.entity(5)).?.rules.slice();
+        try expectEqualStrings("strike", sent[0].event);
+        try expectEqualStrings("land", sent[1].event);
+        try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .{} }}, sent[1].actions.slice());
+    }
+
+    const edits = [_][2][]const u8{
+        .{ ".action = \"use\", .touching = false", ".action = \"use\", .touching = true" },
+        .{ ".action = \"jump\"", ".action = \"fly\"" },
+        .{ ".event = \"land\"", ".event = \"gone\"" },
+    };
+    var text = try alloc.dupe(u8, saved);
+    defer alloc.free(text);
+    for (edits) |edit| {
+        try expect(std.mem.find(u8, text, edit[0]) != null);
+        const next = try std.mem.replaceOwned(u8, alloc, text, edit[0], edit[1]);
+        alloc.free(text);
+        text = next;
+    }
+    doc.reloadTimed(.{ .bytes = text });
+    r.select(5);
+    if (!r.has("pick:OnAction.rules[1].action")) try r.click("list:OnAction.rules");
+    try expect(r.has("pick:OnAction.rules[0].other_has") and !r.has("pick:OnAction.rules[1].other_has"));
+    {
+        const n = r.notes(5, "OnAction");
+        try expect(!problem(&n, "no other entity"));
+        try expect(problem(&n, "no body and no collider: nothing touches this entity"));
+    }
+    try expect(problem(&r.notes(5, "OnAction"), "rules[1].action: the game has no input action 'fly'"));
+    try expect(problem(&r.notes(5, "OnAnimEvent"), "rules[1].event: the animations of this entity send no event 'gone'"));
+    try doc.removeComponent(.{ .ids = &.{5}, .comp = "TimelinePlayer" });
+    try doc.removeComponent(.{ .ids = &.{5}, .comp = "SpriteAnimator2D" });
+    r.select(5);
+    try expect(problem(&r.notes(5, "OnAnimEvent"), "no TimelinePlayer, SpriteAnimator2D or AnimGraph: no animation sends events from this entity"));
 }
 
 fn actionOf(r: *Rig, i: usize) behaviour.Action {

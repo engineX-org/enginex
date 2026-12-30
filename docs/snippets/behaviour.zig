@@ -11,16 +11,24 @@ const Transform2D = e.transform.Transform2D;
 pub const Layer = enum { world, player, pickup };
 const Collider2D = physics2d.Layers(Layer).Collider2D;
 
+pub const Input = enum { use, lock };
+
 pub const Player = struct {};
-pub const Door = struct { open: bool = false };
+pub const Door = struct { open: bool = false, locked: bool = false };
 
 pub const Game = struct {
     pub const components = .{ Collider2D, Player, Door };
+
+    controls: e.input.ActionMap(Input) = .{},
 
     pub fn install(ctx: *e.app.Ctx) !void {
         physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer), .gravity = e.math.v2(0, 0) });
         anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
         behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
+    }
+
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        g.controls.update(ctx.input);
     }
 };
 // ANCHOR_END: install
@@ -56,6 +64,18 @@ fn spawnPlate(world: *e.ecs.World, door: e.ecs.Entity) e.ecs.Entity {
 }
 // ANCHOR_END: plate
 
+// ANCHOR: lever
+fn spawnLever(world: *e.ecs.World, door: e.ecs.Entity) e.ecs.Entity {
+    return world.spawn(.{
+        Transform2D{},
+        behaviour.OnAction{ .rules = .init(&.{.{
+            .action = @tagName(Input.use),
+            .actions = .init(&.{.{ .play_timeline = .{ .target = .entity, .entity = door } }}),
+        }}) },
+    });
+}
+// ANCHOR_END: lever
+
 // ANCHOR: own_world
 fn update(world: *e.ecs.World, scenes: *e.scene.Scenes, dt: f32) void {
     world.update(dt);
@@ -63,12 +83,28 @@ fn update(world: *e.ecs.World, scenes: *e.scene.Scenes, dt: f32) void {
 }
 // ANCHOR_END: own_world
 
+// ANCHOR: own_actions
+const OwnWorld = struct {
+    world: e.ecs.World,
+    controls: e.input.ActionMap(Input) = .{},
+    views: [1]e.input.Actions.View = undefined,
+
+    fn lendActions(g: *OwnWorld) void {
+        g.views = .{g.controls.view()};
+        g.world.insertResource(e.input.Actions{ .maps = &g.views });
+    }
+};
+// ANCHOR_END: own_actions
+
 const files = [_]e.scene.EmbeddedFile{
-    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\", .collisions = .{ .player = .{ .world, .pickup } } }" },
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\", .actions = .{ .use = .{ .{ .key = .E } }, .lock = .{ .{ .key = .L } } }, .collisions = .{ .player = .{ .world, .pickup } } }" },
     .{ .path = "scenes/main.scene", .bytes = @embedFile("behaviour.scene") },
     .{ .path = "scenes/door.scene", .bytes = @embedFile("behaviour_door.scene") },
     .{ .path = "anim/plate.anim2d", .bytes = @embedFile("behaviour_plate.anim2d") },
     .{ .path = "scenes/goal.scene", .bytes = @embedFile("behaviour_goal.scene") },
+    .{ .path = "scenes/triggers.scene", .bytes = @embedFile("behaviour_triggers.scene") },
+    .{ .path = "anim/open.timeline", .bytes = @embedFile("behaviour_open.timeline") },
+    .{ .path = "anim/walker.anim2d", .bytes = @embedFile("behaviour_walker.anim2d") },
     .{ .path = "prefabs/puff.scene", .bytes = ".{ .version = 1, .components = .{ .Transform2D = .{}, .Door = .{ .open = true } } }" },
 };
 
@@ -167,4 +203,39 @@ test "rules: the coin of the page's scene spawns its prefab above itself and pla
     _ = try h.ctx.scenes.change("scenes/goal.scene", .{});
     for (0..90) |_| update(w, h.ctx.scenes, 1.0 / 60.0);
     try std.testing.expectEqualStrings("scenes/main.scene", h.ctx.scenes.pathAt(0));
+}
+
+test "rules: the door of the page's scene opens by its timeline when the player at it presses use, and the timeline's event sets its field; its second rule locks it on another action; the walker's step event spawns its prefab once and its stop event flips its sprite; a lever spawned in code plays the door's timeline again on a press, and a game that owns its world gives it its actions" {
+    var h = try e.app.Harness(Game).initScene(gpa, options, "scenes/triggers.scene");
+    defer h.deinit();
+    const w = h.ctx.world;
+    const loaded = h.ctx.scenes.first().?;
+    const door = loaded.find(1).?;
+    h.tick(30);
+    try std.testing.expectEqual(@as(f32, 0), w.get(Transform2D, door).?.pos.y);
+    try std.testing.expect(!w.get(Door, door).?.open);
+    try std.testing.expectEqual(@as(usize, 2), w.query(.{ Transform2D, Door }).count());
+    try std.testing.expect(w.get(anim.SpriteAnimator2D, loaded.find(2).?).?.flip_x);
+
+    try h.press(.{ .action = .{ .controls = .use } });
+    h.tick(40);
+    try h.release(.{ .action = .{ .controls = .use } });
+    try std.testing.expectEqual(@as(f32, -64), w.get(Transform2D, door).?.pos.y);
+    try std.testing.expect(w.get(Door, door).?.open and !w.get(Door, door).?.locked);
+    try std.testing.expectEqual(@as(usize, 2), w.query(.{ Transform2D, Door }).count());
+    try h.tap(.{ .target = .{ .action = .{ .controls = .lock } } });
+    try std.testing.expect(w.get(Door, door).?.locked);
+    try std.testing.expectEqual(@as(usize, 0), e.report.of(w).total);
+
+    _ = spawnLever(w, door);
+    h.tick(2);
+    try h.tap(.{ .target = .{ .action = .{ .controls = .use } } });
+    h.tick(5);
+    const y = w.get(Transform2D, door).?.pos.y;
+    try std.testing.expect(y < 0 and y > -64);
+
+    var own: OwnWorld = .{ .world = try e.ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null }) };
+    defer own.world.deinit();
+    own.lendActions();
+    try std.testing.expectEqual(@as(usize, 0), own.world.resource(e.input.Actions).?.find("use").?.index);
 }

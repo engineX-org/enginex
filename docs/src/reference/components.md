@@ -1043,3 +1043,19 @@ Runs its actions when another entity starts to touch this one: a trigger enter o
 | --- | --- | --- | --- |
 | `other_has` | string | `""` | The touch counts only when the other entity has the component of this name. Empty: any entity. |
 | `actions` | list of at most 4 Action (`.destroy`, `.set`, `.tween`, `.play_timeline`, `.play_clip`, `.spawn`, `.play_sound`, `.change_scene`) | `.{}` | Run in order. |
+
+## OnAction
+
+Rules that each run their actions when an input action of the game is pressed: once per press, in the tick the press starts, and not again while the action is held. The world finds the action through its `input.Actions`.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `rules` | list of at most 4 Rule | `.{}` | Each runs on its own action, in order. Several can name one action. |
+
+## OnAnimEvent
+
+Rules that each run their actions when an animation of this entity sends an event: an event key of the timeline its `TimelinePlayer` plays, a frame event of a clip of its `SpriteAnimator2D`, or an event of a clip of its `AnimGraph`. A rule runs once per event, in the tick the animation sends it, and has no other entity. The game calls `anim.install`.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `rules` | list of at most 4 Rule | `.{}` | Each runs on its own event, in order. Several can name one event. |

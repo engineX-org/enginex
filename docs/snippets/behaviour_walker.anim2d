@@ -1,0 +1,9 @@
+.{
+    .version = 1,
+    .texture = "art/walker.png",
+    .fps = 12,
+    .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 1 },
+    .clips = .{
+        .{ .name = "walk", .row = 0, .mode = .once, .events = .{ .{ .frame = 1, .name = "step" }, .{ .frame = 3, .name = "stop" } } },
+    },
+}

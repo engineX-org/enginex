@@ -27,6 +27,16 @@ makes its own `input.State` and feeds it events with `onEvent`:
 {{#include ../../snippets/input.zig:event}}
 ```
 
+## Actions by name
+
+Code that knows an action only by its name finds it through
+`input.Actions`, a resource of the world. It holds a view of each action map:
+the names of its actions and whether each was just pressed. The runner gives
+every world it makes a view of each `input.ActionMap` field of the game. The
+`OnAction` rules of [Rules](behaviour.md#an-input-action) read it, so a scene
+file names an action as `project.zon` does. A game that owns its world inserts
+the resource, as [Rules](behaviour.md#install) shows.
+
 ## Gamepads
 
 `ctx.input.pads` is an `enginex.gamepad.Pads` and gives direct access to up
