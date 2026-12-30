@@ -52,8 +52,8 @@ fn drive(w: *World, hero: Entity, speed: f32, jump: bool) void {
     if (jump) g.trigger(p.jump);
 }
 
-fn swung(w: *World) bool {
-    for (w.resource(anim.AnimEvents).?.all()) |ev| {
+fn swung(w: *World, cursor: *e.ecs.Events(anim.Event).Cursor) bool {
+    for (w.resource(e.ecs.Events(anim.Event)).?.read(cursor)) |ev| {
         if (ev.kind == .graph_event and std.mem.eql(u8, ev.name, "swing")) return true;
     }
     return false;
@@ -91,22 +91,23 @@ test "animation graph: a trigger moves the machine to the jump state and its exi
     try std.testing.expectEqualStrings("ground", state(w, hero, &buf));
 }
 
-test "animation graph: a clip event of a layer arrives in AnimEvents once the layer has weight" {
+test "animation graph: a clip event of a layer arrives as an anim.Event once the layer has weight" {
     var h = try open();
     defer h.deinit();
     const w = h.ctx.world;
     const hero = spawnHero(w);
     const upper = (try w.resource(anim.Anim).?.loadGraph("anim/hero.animgraph")).param("upper").?;
     var fired = false;
+    var cursor: e.ecs.Events(anim.Event).Cursor = .{};
     for (0..60) |_| {
         h.tick(1);
-        fired = fired or swung(w);
+        fired = fired or swung(w, &cursor);
     }
     try std.testing.expect(!fired);
     w.get(anim.AnimGraph, hero).?.setFloat(upper, 1);
     for (0..240) |_| {
         h.tick(1);
-        fired = fired or swung(w);
+        fired = fired or swung(w, &cursor);
     }
     try std.testing.expect(fired);
 }

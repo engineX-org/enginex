@@ -95,6 +95,7 @@ pub const Game = struct {
     scenes: scene_types.Scenes = undefined,
     rng: m.Rng,
     world: ecs.World,
+    anim_events: ecs.Events(anim.Event).Cursor = .{},
     hero_e: ecs.Entity = ecs.Entity.null_entity,
     halo_e: ecs.Entity = ecs.Entity.null_entity,
     heal_e: ecs.Entity = ecs.Entity.null_entity,
@@ -321,7 +322,7 @@ pub const Game = struct {
     }
 
     fn handleAnimEvents(g: *Game) void {
-        for (g.world.resource(anim.AnimEvents).?.all()) |ev| {
+        for (g.world.resource(ecs.Events(anim.Event)).?.read(&g.anim_events)) |ev| {
             if (ev.kind == .call_done) g.onAction(@fromBackingInt(@intCast(ev.tag)));
         }
     }

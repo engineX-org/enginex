@@ -115,6 +115,7 @@ pub const Physics2D = struct {
     ring: ?*TaskRing = null,
     /// Events found by movers on worker threads, one list per thread.
     thread_events: []std.ArrayList(events.Event) = &.{},
+    tick_events: std.ArrayList(events.Event) = .empty,
     /// Box2D workers used by the step (1 = single threaded).
     box2d_workers: u32 = 1,
     tile_bodies: std.AutoHashMapUnmanaged(u64, TileBody) = .empty,
@@ -160,6 +161,7 @@ pub const Physics2D = struct {
         p.tile_bodies.deinit(gpa);
         for (p.thread_events) |*l| l.deinit(gpa);
         gpa.free(p.thread_events);
+        p.tick_events.deinit(gpa);
         if (p.ring) |r| gpa.destroy(r);
         p.* = undefined;
     }

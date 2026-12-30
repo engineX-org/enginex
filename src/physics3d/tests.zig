@@ -3,7 +3,9 @@
 //! can run just these.
 const ecs = @import("../ecs/ecs.zig");
 const log = @import("../log.zig");
+const math = @import("../math.zig");
 const p3 = @import("physics3d.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
@@ -610,6 +612,40 @@ test "physics3d: a character raises collision events against static bodies" {
     walk(&w, hero, 0, 0, 60);
     try std.testing.expectEqual(@as(u32, 1), w.get(Rec, floor).?.collision_enter);
     try ex(@src(), w.get(Rec, floor).?.last_other.eql(hero));
+}
+
+fn isPair(a: Entity, b: Entity, x: Entity, y: Entity) bool {
+    return (a.eql(x) and b.eql(y)) or (a.eql(y) and b.eql(x));
+}
+
+test "physics3d: in a world with both physics, a 2D contact is only in the 2D queue and a 3D contact only in the 3D queue" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const L2 = physics2d.Layers(Layer);
+    var mx2 = L2.Matrix.none();
+    mx2.collide(.crate, .world);
+    physics2d.install(&w, .{ .layers = mx2, .gravity = math.v2(0, 900), .workers = 1 });
+    const floor3 = spawnFloor(&w);
+    const crate3 = spawnBox(.{ .w = &w, .x = 0, .y = 2, .z = 0, .half = 0.5, .layer = .crate });
+    const floor2 = w.spawn(.{ physics2d.Transform2D{ .pos = .{ .x = 0, .y = 100 } }, physics2d.Body2D{ .kind = .static }, L2.Collider2D{ .shape = .{ .box = .{ .x = 200, .y = 10 } }, .layer = .world } });
+    const crate2 = w.spawn(.{ physics2d.Transform2D{ .pos = .{ .x = 0, .y = 50 } }, physics2d.Body2D{}, L2.Collider2D{ .shape = .{ .circle = 8 }, .layer = .crate } });
+    var cursor2: ecs.Events(physics2d.Event).Cursor = .{};
+    var cursor3: ecs.Events(p3.Event).Cursor = .{};
+    var enters2: u32 = 0;
+    var enters3: u32 = 0;
+    for (0..120) |_| {
+        w.update(dt);
+        for (w.resource(ecs.Events(physics2d.Event)).?.read(&cursor2)) |ev| {
+            try ex(@src(), isPair(ev.a, ev.b, floor2, crate2));
+            enters2 += @intFromBool(ev.kind == .collision_enter);
+        }
+        for (w.resource(ecs.Events(p3.Event)).?.read(&cursor3)) |ev| {
+            try ex(@src(), isPair(ev.a, ev.b, floor3, crate3));
+            enters3 += @intFromBool(ev.kind == .collision_enter);
+        }
+    }
+    try std.testing.expectEqual(@as(u32, 1), enters2);
+    try std.testing.expectEqual(@as(u32, 1), enters3);
 }
 
 // ---------------------------------------------------------------------------------- queries

@@ -786,7 +786,7 @@ fn listClips(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.pick.A
 
 /// Adds the `Assets` resource, the step system and the render hook that draws the skeletons (with the
 /// lights of the world, see `lights2d.install`). The step runs in the set `.skeleton`, after `.anim`. A world that
-/// steps skeletons needs `anim.install` before its first update. Graph events of the tick are in `AnimEvents` after
+/// steps skeletons needs `anim.install` before its first update. Graph events of the tick are in the queue of `anim.Event`s after
 /// this system, as for 3D graphs. Calling it again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (!w.firstInstall(@This())) return;
@@ -798,8 +798,8 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     w.addRenderHook(.draw, drawHook);
 }
 
-fn pushGraphEvent(events: *anim.AnimEvents, ent: Entity, f: graph.Fired) void {
-    (events).push(.{ .kind = .graph_event, .entity = ent, .target = ent, .name = f.name, .tag = f.clip_node });
+fn pushGraphEvent(events: *ecs.Events(anim.Event), ent: Entity, f: graph.Fired) void {
+    events.send(.{ .kind = .graph_event, .entity = ent, .target = ent, .name = f.name, .tag = f.clip_node });
 }
 
 const Rt = struct {
@@ -942,7 +942,7 @@ fn stepSystem(w: *ecs.World) void {
     if (w.resource(anim.Anim) == null) @panic("skel2d: the world has no anim.install; skeleton animation graphs need it");
     resolve(w, as);
     w.query(.{ *Skeleton2D, ?*graph.AnimGraph }).parEachCtxMin(w.dt, updateOne, 4);
-    if (w.resource(anim.AnimEvents)) |events| graph.collectEvents(w, events, pushGraphEvent);
+    if (w.resource(ecs.Events(anim.Event))) |events| graph.collectEvents(w, events, pushGraphEvent);
 }
 
 fn resolve(w: *ecs.World, as: *Assets) void {

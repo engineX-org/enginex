@@ -258,7 +258,8 @@ ends. Add the names of the two scenes and the function that finds the event to
 ```
 
 `tick` runs before the world updates, so it reads the events of the last
-step. This is the finished `Game`:
+step. The game keeps its place in the events in `anim_events`, so it reads
+each event once. This is the finished `Game`:
 
 ```zig
 {{#include ../../tutorials/2d-platformer/src/main.zig:game}}

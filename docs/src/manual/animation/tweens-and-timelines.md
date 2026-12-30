@@ -149,8 +149,9 @@ paths and the errors.
 
 ## Events
 
-`AnimEvents` is a resource that lists what happened in the last step. A game
-reads it by polling, like the physics `CollisionEvents`:
+`anim.install` adds the event queue `e.ecs.Events(anim.Event)`, and the step
+sends what happened to it. A system reads the events with
+`e.ecs.EventReader(anim.Event)`, as [ECS](../ecs.md#events) describes:
 
 ```zig
 {{#include ../../../snippets/tweens_and_timelines.zig:events}}
@@ -159,10 +160,12 @@ reads it by polling, like the physics `CollisionEvents`:
 The kinds are `tween_done`, `tween_cancelled`, `tween_failed`, `call_done`,
 `call_cancelled`, `group_done`, `timeline_event`, `timeline_done`,
 `timeline_failed`, `sprite_frame_event`, `sprite_clip_done`, `sprite_failed` and
-`graph_event`. The step runs in `.update` and rebuilds the list each tick.
-Systems in the set `.react` (`world.addSystemIn(.update, .react, "name", f)`),
-and everything in `.post_update` and `.render_extract`, see this tick's events,
-whatever order they were added in. Other `.update` systems see the last tick's.
+`graph_event`. The step runs in `.update`. Systems in the set `.react`
+(`world.addSystemIn(.update, .react, "name", f)`), and everything in
+`.post_update` and `.render_extract`, read this tick's events, whatever order
+they were added in. Other `.update` systems read them on the next tick. Code
+outside the systems keeps an `Events(anim.Event).Cursor` and reads with
+`world.resource(e.ecs.Events(anim.Event)).?.read(&cursor)`.
 
 A timeline, an animation graph or a sheet that fails to load also logs its
 message, naming the file, once at the error level, and the engine does not read the file

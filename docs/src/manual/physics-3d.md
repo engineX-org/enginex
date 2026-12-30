@@ -94,8 +94,11 @@ A script component on the entity gets the hooks of 2D physics:
 {{#include ../../snippets/physics_3d.zig:script}}
 ```
 
-The same events are in the `CollisionEvents` resource, by kind and then by
-entity. Systems in the set `.react` see this tick's events. The events come
+The same events go to the event queue `e.ecs.Events(physics3d.Event)`, by kind
+and then by entity, and a system reads them with
+`e.ecs.EventReader(physics3d.Event)`, as [ECS](ecs.md#events) describes.
+Systems in the set `.react` read this tick's events, and systems that run
+before the physics read them on the next tick. The events come
 from collisions of a dynamic body with anything, of a character with a static
 or kinematic body, and from every body that is not static entering or leaving
 a trigger. In a trigger event `a` is the trigger. Two kinematic or character

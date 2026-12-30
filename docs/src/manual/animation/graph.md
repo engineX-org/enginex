@@ -18,8 +18,8 @@ and a `Mesh3D`.
   values every tick with the handle, with no strings: `setFloat`, `setBool`,
   `setInt` and `trigger`.
 - A trigger stays set until a transition that waits for it starts.
-- A clip event arrives in `AnimEvents` as a `graph_event`. `name` is the
-  event, and `tag` is the id of the clip node.
+- A clip event arrives in the queue of `anim.Event`s as a `graph_event`.
+  `name` is the event, and `tag` is the id of the clip node.
 
 `AnimGraph` is a built-in component. A scene saves its asset, speed,
 parameters and state, never the graph. The clip nodes of a graph also play

@@ -30,9 +30,11 @@ const options: e.app.Options = .{
     .audio = false,
 };
 
-fn count(world: *e.ecs.World, kind: anim.EventKind, name: []const u8) u32 {
+const AnimEvents = e.ecs.Events(anim.Event);
+
+fn count(events: []const anim.Event, kind: anim.EventKind, name: []const u8) u32 {
     var n: u32 = 0;
-    for (world.resource(anim.AnimEvents).?.all()) |ev| {
+    for (events) |ev| {
         if (ev.kind == kind and std.mem.eql(u8, ev.name, name)) n += 1;
     }
     return n;
@@ -43,6 +45,7 @@ test "sprite animation: 12 fps at 60 Hz changes frame every 5 ticks, plays the l
     defer h.deinit();
     const w = h.ctx.world;
     const hero = h.ctx.scenes.first().?.find(2).?;
+    var cursor: AnimEvents.Cursor = .{};
     var steps: u32 = 0;
     h.tick(1);
     const sp = w.get(Sprite2D, hero).?;
@@ -52,13 +55,15 @@ test "sprite animation: 12 fps at 60 Hz changes frame every 5 ticks, plays the l
     w.get(anim.SpriteAnimator2D, hero).?.variant = "";
     for (0..3) |_| {
         h.tick(1);
-        steps += count(w, .sprite_frame_event, "step");
+        const evs = w.resource(AnimEvents).?.read(&cursor);
+        steps += count(evs, .sprite_frame_event, "step");
     }
     try std.testing.expectEqual(@as(f32, 0), w.get(Sprite2D, hero).?.region.pos.x);
     try std.testing.expect(!w.get(Sprite2D, hero).?.flip_x);
     try std.testing.expectEqual(@as(u32, 0), steps);
     h.tick(1);
-    steps += count(w, .sprite_frame_event, "step");
+    const evs = w.resource(AnimEvents).?.read(&cursor);
+    steps += count(evs, .sprite_frame_event, "step");
     try std.testing.expectEqual(@as(f32, 16), w.get(Sprite2D, hero).?.region.pos.x);
     try std.testing.expectEqual(@as(u32, 1), steps);
 }
@@ -70,12 +75,14 @@ test "sprite animation: a once clip raises its event and sprite_clip_done, then 
     const hero = h.ctx.scenes.first().?.find(2).?;
     h.tick(1);
     hit(w, hero);
+    var cursor: AnimEvents.Cursor = .{};
     var impacts: u32 = 0;
     var done: u32 = 0;
     for (0..30) |_| {
         h.tick(1);
-        impacts += count(w, .sprite_frame_event, "impact");
-        done += count(w, .sprite_clip_done, "hit");
+        const evs = w.resource(AnimEvents).?.read(&cursor);
+        impacts += count(evs, .sprite_frame_event, "impact");
+        done += count(evs, .sprite_clip_done, "hit");
     }
     try std.testing.expectEqual(@as(u32, 1), impacts);
     try std.testing.expectEqual(@as(u32, 1), done);

@@ -81,6 +81,100 @@ test "app loop: a game flag reaches create" {
     try std.testing.expectEqual(@as(f32, 2), h.game.speed_scale);
 }
 
+const arcade_files = [_]e.scene.EmbeddedFile{
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/run.scene\" }" },
+    .{
+        .path = "scenes/run.scene",
+        .bytes =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "runner", .components = .{ .Transform2D = .{}, .Runner = .{} } },
+        \\    .{ .id = 2, .components = .{ .Transform2D = .{ .pos = .{ 10, 0 } }, .Coin = .{} } },
+        \\    .{ .id = 3, .components = .{ .Transform2D = .{ .pos = .{ 20, 0 } }, .Coin = .{} } },
+        \\    .{ .id = 4, .components = .{ .Transform2D = .{ .pos = .{ 30, 0 } }, .Coin = .{ .value = 2 } } },
+        \\} }
+        ,
+    },
+};
+
+// ANCHOR: layout
+pub const Runner = struct { stride: f32 = 10 };
+pub const Coin = struct { value: u32 = 1 };
+pub const Collected = struct { value: u32 };
+
+pub const Arcade = struct {
+    pub const components = .{ Runner, Coin };
+
+    score: u32 = 0,
+    goal: u32 = 4,
+    rounds: u32 = 0,
+
+    pub fn install(ctx: *e.app.Ctx) void {
+        e.installDefaults(ctx.world);
+        ctx.world.addEvents(Collected);
+        ctx.world.addSystem(.update, run);
+        ctx.world.addSystem(.update, collect);
+        ctx.world.addSystem(.update, count);
+    }
+
+    pub fn tick(g: *Arcade, ctx: *e.app.Ctx, _: f32) void {
+        if (g.score < g.goal) return;
+        g.rounds += 1;
+        g.score = 0;
+        ctx.reloadScene();
+    }
+
+    fn run(q: e.ecs.Query(.{ *Transform2D, Runner })) void {
+        q.each(struct {
+            fn f(t: *Transform2D, r: Runner) void {
+                t.pos.x += r.stride;
+            }
+        }.f);
+    }
+
+    fn collect(
+        runners: e.ecs.Query(.{ Transform2D, e.ecs.With(Runner) }),
+        coins: e.ecs.Query(.{ Transform2D, Coin }),
+        out: e.ecs.EventWriter(Collected),
+        cmd: *e.ecs.Commands,
+    ) void {
+        var rs = runners.chunks();
+        while (rs.next()) |rch| for (rch.slice(Transform2D)) |r| {
+            var cs = coins.chunks();
+            while (cs.next()) |cch| for (cch.entities(), cch.slice(Transform2D), cch.slice(Coin)) |ent, t, coin| {
+                if (@abs(t.pos.x - r.pos.x) > 5) continue;
+                out.send(.{ .value = coin.value });
+                cmd.destroy(ent);
+            };
+        };
+    }
+
+    fn count(in: e.ecs.EventReader(Collected), game: e.ecs.ResMut(Arcade)) void {
+        for (in.read()) |c| game.get().score += c.value;
+    }
+};
+// ANCHOR_END: layout
+
+pub const arcade_options: e.app.Options = .{
+    .name = "arcade",
+    .files = &arcade_files,
+    .assets = false,
+    .audio = false,
+};
+
+test "app loop: systems pick up the coins, the game counts them through an event and restarts the round at its goal" {
+    var h = try e.app.Harness(Arcade).init(std.testing.allocator, arcade_options);
+    defer h.deinit();
+    h.tick(2);
+    try std.testing.expectEqual(@as(u32, 2), h.game.score);
+    h.tick(1);
+    try std.testing.expectEqual(@as(u32, 4), h.game.score);
+    try std.testing.expectEqual(@as(usize, 0), h.ctx.world.query(.{Coin}).count());
+    h.tick(2);
+    try std.testing.expectEqual(@as(u32, 1), h.game.rounds);
+    try std.testing.expectEqual(@as(u32, 1), h.game.score);
+    try std.testing.expectEqual(@as(usize, 2), h.ctx.world.query(.{Coin}).count());
+}
+
 // ANCHOR: report
 const Door = struct { key: ?[]const u8 = null };
 

@@ -94,9 +94,12 @@ test "the hero stops at a wall tile, touching the map, and walks over water, whi
     defer h.deinit();
     place(&h, .{ .x = 11, .y = 3 });
     var touched = false;
+    const queue = h.ctx.world.resource(e.ecs.Events(e.physics2d.Event)).?;
+    var cursor: e.ecs.Events(e.physics2d.Event).Cursor = .{};
+    _ = queue.read(&cursor);
     for (0..60) |_| {
         walkFor(&h, m.v2(1, 0), 1);
-        for (h.ctx.world.resource(e.physics2d.CollisionEvents).?.all()) |ev| {
+        for (queue.read(&cursor)) |ev| {
             if (ev.kind == .collision_enter and (ev.a.eql(entity(&h, 2)) or ev.b.eql(entity(&h, 2)))) touched = true;
         }
     }

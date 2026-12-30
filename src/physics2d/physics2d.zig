@@ -76,7 +76,6 @@ pub const max_layers = layers.max_layers;
 pub const Physics2D = world_mod.Physics2D;
 pub const Hit = world_mod.Hit;
 pub const QueryOptions = world_mod.QueryOptions;
-pub const CollisionEvents = events.CollisionEvents;
 pub const Event = events.Event;
 pub const EventKind = events.EventKind;
 
@@ -109,7 +108,7 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     if (@hasField(Cfg, "substeps")) pc.substeps = cfg.substeps;
     if (@hasField(Cfg, "workers")) pc.workers = cfg.workers;
     w.insertResource(Physics2D.init(w.pool, pc));
-    w.insertResource(CollisionEvents{});
+    w.addEvents(Event);
 
     const P = systems.Pipeline(Layer);
     transform.install2D(w);

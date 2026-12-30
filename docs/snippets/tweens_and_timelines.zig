@@ -16,6 +16,8 @@ const Game = struct {
 
     pub fn install(ctx: *e.app.Ctx) void {
         anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
+        ctx.world.insertResource(Seen{});
+        ctx.world.addSystemIn(.update, .react, "doors.react", react);
     }
 };
 // ANCHOR_END: install
@@ -73,8 +75,9 @@ fn keepPlaying(world: *e.ecs.World, call: u32) void {
 const Seen = struct { opened: u32 = 0, groups: u32 = 0, respawns: u32 = 0, keys: u32 = 0 };
 
 // ANCHOR: events
-fn react(world: *e.ecs.World, seen: *Seen) void {
-    for (world.resource(anim.AnimEvents).?.all()) |ev| switch (ev.kind) {
+fn react(in: e.ecs.EventReader(anim.Event), out: e.ecs.ResMut(Seen)) void {
+    const seen = out.get();
+    for (in.read()) |ev| switch (ev.kind) {
         .tween_done => if (ev.tag == door_tag) {
             seen.opened += 1;
         },
@@ -113,15 +116,11 @@ test "tweens: a tween of 0.5 s ends on tick 30 exactly on its value and raises t
     const w = h.ctx.world;
     const door = h.ctx.scenes.first().?.find(1).?;
     try raise(w, door);
-    var seen: Seen = .{};
-    for (0..29) |_| {
-        h.tick(1);
-        react(w, &seen);
-    }
+    const seen = h.ctx.world.resource(Seen).?;
+    h.tick(29);
     try std.testing.expectEqual(@as(u32, 0), seen.opened);
     try std.testing.expect(w.get(Transform3D, door).?.pos.y < 3);
     h.tick(1);
-    react(w, &seen);
     try std.testing.expectEqual(@as(u32, 1), seen.opened);
     try std.testing.expectEqual(@as(f32, 3), w.get(Transform3D, door).?.pos.y);
 }
@@ -132,14 +131,10 @@ test "tweens: a sequence ends with one group_done after the sum of its steps" {
     const w = h.ctx.world;
     const door = h.ctx.scenes.first().?.find(1).?;
     _ = try raiseAndTurn(w, door, e.math3d.Quat.axisAngle(.{ .x = 0, .y = 1, .z = 0 }, 1));
-    var seen: Seen = .{};
-    for (0..59) |_| {
-        h.tick(1);
-        react(w, &seen);
-    }
+    const seen = h.ctx.world.resource(Seen).?;
+    h.tick(59);
     try std.testing.expectEqual(@as(u32, 0), seen.groups);
     h.tick(1);
-    react(w, &seen);
     try std.testing.expectEqual(@as(u32, 1), seen.groups);
 }
 
@@ -153,11 +148,8 @@ test "tweens: a named entity's field is reached from any entity, and a delayed c
     const second = respawnLater(w);
     keepPlaying(w, second);
     _ = first;
-    var seen: Seen = .{};
-    for (0..72) |_| {
-        h.tick(1);
-        react(w, &seen);
-    }
+    const seen = h.ctx.world.resource(Seen).?;
+    h.tick(72);
     try std.testing.expectEqual(@as(f32, 1), w.get(Fade, h.ctx.scenes.first().?.find(2).?).?.alpha);
     try std.testing.expectEqual(@as(u32, 1), seen.respawns);
 }
@@ -165,11 +157,8 @@ test "tweens: a named entity's field is reached from any entity, and a delayed c
 test "tweens: a looping timeline player fires its event keys once a lap" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
-    var seen: Seen = .{};
-    for (0..120) |_| {
-        h.tick(1);
-        react(h.ctx.world, &seen);
-    }
+    const seen = h.ctx.world.resource(Seen).?;
+    h.tick(120);
     try std.testing.expectEqual(@as(u32, 2), seen.keys);
 }
 
@@ -195,19 +184,19 @@ test "tweens: set writes the field at once and ends the tween that ran on it, an
     h.tick(10);
     try drop(w, door);
     try std.testing.expectEqual(@as(f32, 0), w.get(Transform3D, door).?.pos.y);
-    var seen: Seen = .{};
+    const seen = w.resource(Seen).?;
+    const queue = w.resource(e.ecs.Events(anim.Event)).?;
+    var cursor: e.ecs.Events(anim.Event).Cursor = .{};
+    _ = queue.read(&cursor);
     h.tick(1);
     var cancelled: u32 = 0;
-    for (w.resource(anim.AnimEvents).?.all()) |ev| cancelled += @intFromBool(ev.kind == .tween_cancelled);
+    for (queue.read(&cursor)) |ev| cancelled += @intFromBool(ev.kind == .tween_cancelled);
     try std.testing.expectEqual(@as(u32, 1), cancelled);
     h.tick(30);
     try std.testing.expectEqual(@as(f32, 0), w.get(Transform3D, door).?.pos.y);
     try drop(w, door);
     try raise(w, door);
-    for (0..30) |_| {
-        h.tick(1);
-        react(w, &seen);
-    }
+    h.tick(30);
     try std.testing.expectEqual(@as(u32, 1), seen.opened);
     try std.testing.expectEqual(@as(f32, 3), w.get(Transform3D, door).?.pos.y);
     const an = w.resource(anim.Anim).?;

@@ -377,16 +377,16 @@ const Silent = struct {
 };
 
 const Raise = struct {
-    events: *anim.AnimEvents,
+    events: *ecs.Events(anim.Event),
     e: Entity,
     clip: []const u8,
 
     fn frameEvent(r: Raise, name: []const u8, pos: u32) void {
-        (r.events).push(.{ .kind = .sprite_frame_event, .entity = r.e, .target = r.e, .name = name, .tag = pos });
+        r.events.send(.{ .kind = .sprite_frame_event, .entity = r.e, .target = r.e, .name = name, .tag = pos });
     }
 
     fn done(r: Raise) void {
-        (r.events).push(.{ .kind = .sprite_clip_done, .entity = r.e, .target = r.e, .name = r.clip });
+        r.events.send(.{ .kind = .sprite_clip_done, .entity = r.e, .target = r.e, .name = r.clip });
     }
 };
 
@@ -442,7 +442,7 @@ pub fn pose(an: *anim.Anim, a: *const SpriteAnimator2D, sp: *Sprite2D) bool {
 
 pub const Item = struct { e: Entity, a: *SpriteAnimator2D, sp: *Sprite2D };
 
-fn bind(an: *anim.Anim, events: ?*anim.AnimEvents, e: Entity, a: *SpriteAnimator2D) ?*const Compiled {
+fn bind(an: *anim.Anim, events: ?*ecs.Events(anim.Event), e: Entity, a: *SpriteAnimator2D) ?*const Compiled {
     if (a.sheet.len == 0) return null;
     if (a.bound != 0) {
         const c = an.sheets.items[a.bound - 1];
@@ -451,7 +451,7 @@ fn bind(an: *anim.Anim, events: ?*anim.AnimEvents, e: Entity, a: *SpriteAnimator
     const c = an.loadSheet(a.sheet) catch {
         if (a.playing) {
             a.playing = false;
-            if (events) |ev| (ev).push(.{ .kind = .sprite_failed, .entity = e, .target = e, .name = an.intern(an.diag.message()) });
+            if (events) |ev| ev.send(.{ .kind = .sprite_failed, .entity = e, .target = e, .name = an.intern(an.diag.message()) });
         }
         a.bound = 0;
         return null;
@@ -460,7 +460,7 @@ fn bind(an: *anim.Anim, events: ?*anim.AnimEvents, e: Entity, a: *SpriteAnimator
     return c;
 }
 
-pub fn stepAnimators(w: *ecs.World, an: *anim.Anim, events: *anim.AnimEvents, dt: f64) void {
+pub fn stepAnimators(w: *ecs.World, an: *anim.Anim, events: *ecs.Events(anim.Event), dt: f64) void {
     an.sprite_items.clearRetainingCapacity();
     var q = w.query(.{ *SpriteAnimator2D, *Sprite2D }).chunks();
     while (q.next()) |ch| {

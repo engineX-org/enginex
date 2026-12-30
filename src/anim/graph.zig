@@ -75,7 +75,7 @@
 //!
 //! Events. A clip's `events` fire on the tick its phase passes their `t` (0..1, `t = 0` fires on each
 //! wrap of a loop, not on entry), once per pass, also across loop wraps, while the clip has weight.
-//! `AnimEvents` gets one `graph_event` per event (`name` is the event, `tag` the clip node's id).
+//! The queue of `anim.Event`s gets one `graph_event` per event (`name` is the event, `tag` the clip node's id).
 //!
 //! Poses. `evaluate` computes the pose bottom-up from `PoseArena` scratch poses and writes the
 //! palette. The pose arithmetic is presentation (optimised float mode); the logic above is not.

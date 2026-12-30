@@ -6,6 +6,7 @@ const clock = @import("../clock.zig");
 const cmds = @import("commands.zig");
 const cpu = @import("../platform/cpu.zig");
 const debug = @import("../debug.zig");
+const events = @import("events.zig");
 const gfx = @import("../gfx.zig");
 const jobs = @import("jobs.zig");
 const prof = @import("prof.zig");
@@ -105,6 +106,9 @@ pub const World = struct {
     query_caches: std.ArrayList(?QueryCache) = .empty,
 
     resource_ptrs: [cfg.max_resources]?[*]u8 = @splat(null),
+    borrowed: std.bit_set.Static(cfg.max_resources) = .empty,
+    event_queues: std.ArrayList(*anyopaque) = .empty,
+    event_ends: std.ArrayList(*const fn (*anyopaque) void) = .empty,
 
     pool: *jobs.Pool,
     cmd_bufs: []cmds.CmdBuf,
@@ -178,8 +182,11 @@ pub const World = struct {
         for (w.query_caches.items) |maybe| if (maybe) |c| c.free(c.ptr, w.alloc);
         w.query_caches.deinit(w.alloc);
         w.slots.deinit(w.alloc);
+        w.event_queues.deinit(w.alloc);
+        w.event_ends.deinit(w.alloc);
         for (w.resource_ptrs, 0..) |maybe, id| {
             const p = maybe orelse continue;
+            if (w.borrowed.isSet(id)) continue;
             const info = reg.resources.info(@intCast(id));
             if (info.deinit) |f| f(p);
             if (info.size > 0) w.alloc.rawFree(p[0..info.size], .fromByteUnits(info.alignment), @returnAddress());
@@ -605,11 +612,16 @@ pub const World = struct {
 
     // ------------------------------------------------------------------ resources
 
-    /// Stores (or replaces) the singleton of type `@TypeOf(value)`.
+    /// Stores (or replaces) the singleton of type `@TypeOf(value)`. It replaces a borrowed resource of the type
+    /// without touching the borrowed value.
     pub fn insertResource(w: *World, value: anytype) void {
         const T = @TypeOf(value);
         const id = reg.resources.of(T);
         const info = reg.resources.info(id);
+        if (w.borrowed.isSet(id)) {
+            w.borrowed.unset(id);
+            w.resource_ptrs[id] = null;
+        }
         if (w.resource_ptrs[id]) |old| {
             if (info.deinit) |f| f(old);
             if (@sizeOf(T) > 0) @as(*T, @ptrCast(@alignCast(old))).* = value;
@@ -621,6 +633,10 @@ pub const World = struct {
             w.alloc.rawAlloc(@sizeOf(T), .fromByteUnits(@alignOf(T)), @returnAddress()) orelse @panic("ecs: out of memory (resource)");
         if (@sizeOf(T) > 0) @as(*T, @ptrCast(@alignCast(p))).* = value;
         w.resource_ptrs[id] = p;
+        if (comptime @typeInfo(T) == .@"struct" and @hasDecl(T, "ecs_event_queue")) {
+            w.event_queues.append(w.alloc, p) catch @panic("ecs: out of memory (events)");
+            w.event_ends.append(w.alloc, T.endUpdate) catch @panic("ecs: out of memory (events)");
+        }
     }
 
     /// Builds the singleton of type `T` in its own slot, which the world keeps for good: the value is
@@ -630,6 +646,10 @@ pub const World = struct {
     pub fn insertCreate(w: *World, T: type, args: T.CreateArgs) void {
         const id = reg.resources.of(T);
         const info = reg.resources.info(id);
+        if (w.borrowed.isSet(id)) {
+            w.borrowed.unset(id);
+            w.resource_ptrs[id] = null;
+        }
         const p: [*]u8 = if (w.resource_ptrs[id]) |old| blk: {
             if (info.deinit) |f| f(old);
             break :blk old;
@@ -639,6 +659,29 @@ pub const World = struct {
             break :blk fresh;
         };
         T.create(.{ .slot = @ptrCast(@alignCast(p)), .args = args });
+    }
+
+    /// Makes `ptr` the singleton of type `T` without copying it: systems reach `ptr.*` through `Res(T)` and
+    /// `ResMut(T)`. The world never frees or deinits it, so `ptr` must outlive the world or be replaced first.
+    pub fn borrowResource(w: *World, T: type, ptr: *T) void {
+        if (comptime @typeInfo(T) == .@"struct" and @hasDecl(T, "ecs_event_queue")) @compileError("ecs: add an event queue with addEvents");
+        const id = reg.resources.of(T);
+        if (w.resource_ptrs[id]) |old| {
+            if (!w.borrowed.isSet(id)) {
+                const info = reg.resources.info(id);
+                if (info.deinit) |f| f(old);
+                if (info.size > 0) w.alloc.rawFree(old[0..info.size], .fromByteUnits(info.alignment), @returnAddress());
+            }
+        }
+        w.resource_ptrs[id] = @ptrCast(ptr);
+        w.borrowed.set(id);
+    }
+
+    /// Adds the queue of the events of type `T`, `Events(T)`, which `EventWriter(T)` and `EventReader(T)` reach
+    /// (`events.zig`). Adding it again does nothing.
+    pub fn addEvents(w: *World, T: type) void {
+        if (w.resource(events.Events(T)) != null) return;
+        w.insertResource(events.Events(T).init(w.alloc));
     }
 
     pub fn resource(w: *World, T: type) ?*T {
@@ -816,7 +859,8 @@ pub const World = struct {
         w.sync();
     }
 
-    /// Runs every phase in order, with a sync point after each.
+    /// Runs every phase in order, with a sync point after each, then drops the events of the update before
+    /// (`events.zig`).
     pub fn update(w: *World, dt: f32) void {
         w.updateScaled(dt, dt);
     }
@@ -827,5 +871,6 @@ pub const World = struct {
         if (@import("builtin").mode.runtimeSafety()) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
         w.real_dt = real_dt;
         inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), dt);
+        for (w.event_queues.items, w.event_ends.items) |q, end| end(q);
     }
 };

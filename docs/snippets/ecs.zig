@@ -38,6 +38,31 @@ fn reap(q: ecs.Query(.{Health})) void {
 }
 // ANCHOR_END: commands
 
+// ANCHOR: events
+const Coin = struct { value: u32 = 5 };
+const Picked = struct { value: u32 };
+const Wallet = struct { total: u32 = 0 };
+
+fn pickCoins(q: ecs.Query(.{Coin}), out: ecs.EventWriter(Picked), cmd: *ecs.Commands) void {
+    var it = q.chunks();
+    while (it.next()) |ch| for (ch.entities(), ch.slice(Coin)) |ent, coin| {
+        out.send(.{ .value = coin.value });
+        cmd.destroy(ent);
+    };
+}
+
+fn fillWallet(in: ecs.EventReader(Picked), wallet: ecs.ResMut(Wallet)) void {
+    for (in.read()) |p| wallet.get().total += p.value;
+}
+
+fn installCoins(world: *ecs.World) void {
+    world.addEvents(Picked);
+    world.insertResource(Wallet{});
+    world.addSystem(.update, pickCoins);
+    world.addSystem(.update, fillWallet);
+}
+// ANCHOR_END: events
+
 const Order = struct { seen: [2]u8 = .{ 0, 0 }, n: usize = 0 };
 
 // ANCHOR: sets
@@ -81,6 +106,19 @@ test "ecs: commands apply after the phase" {
     world.update(1.0 / 60.0);
     try std.testing.expect(!world.isAlive(dead));
     try std.testing.expect(world.isAlive(alive));
+}
+
+test "ecs: a system reads the events a system before it sent in the same tick, each once" {
+    var world = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = null });
+    defer world.deinit();
+    installCoins(&world);
+    _ = world.spawn(.{Coin{}});
+    _ = world.spawn(.{Coin{ .value = 2 }});
+    world.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(u32, 7), world.resource(Wallet).?.total);
+    try std.testing.expectEqual(@as(usize, 0), world.query(.{Coin}).count());
+    world.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(u32, 7), world.resource(Wallet).?.total);
 }
 
 test "ecs: sets order systems whatever order they were added in" {

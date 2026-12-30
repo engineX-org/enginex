@@ -13,7 +13,7 @@
 //!     try seq.tween(.{ .target = door, .path = "Transform3D.pos.y", .to = .of(3.0), .seconds = 0.5 });
 //!     try seq.tween(.{ .target = door, .path = "Transform3D.rot", .to = .of(turn), .seconds = 0.25 });
 //!
-//!     for (world.resource(anim.AnimEvents).?.all()) |ev| switch (ev.kind) { ... };
+//!     fn react(in: ecs.EventReader(anim.Event)) void { for (in.read()) |ev| switch (ev.kind) { ... }; }
 //!
 //! Tweens are entities that carry a `Tween` component; a timeline plays from a `TimelinePlayer`
 //! component that names a `.timeline` file (`timeline.zig`).
@@ -31,7 +31,7 @@
 //!
 //!     const id = an.after(&cmd, 1.2, .{ .tag = @intFromEnum(Action.respawn) });
 //!     an.cancelCall(id);
-//!     // `.call_done` with the tag comes in `AnimEvents`; `.callback` also runs a function.
+//!     // `.call_done` with the tag comes as an `anim.Event`; `.callback` also runs a function.
 //!
 //! Unscaled time. A tween or a delayed call made with `.unscaled = true` advances by `World.real_dt`, the
 //! tick's time before the game's time scale (`World.updateScaled`), so it keeps running through a hit-stop
@@ -49,9 +49,12 @@
 //! Sprite animators (`sprite_anim.zig`) play clips of a `.anim2d` file on a `Sprite2D`.
 //! They step after tweens and timelines.
 //!
-//! Events are polled, like collision events: `AnimEvents` is rebuilt every tick when the step runs,
-//! so systems in the set `.react` (`addSystemIn(.update, .react, "name", f)`), and `.post_update` and later, see
-//! this tick's events, whatever order they were added in. A `.game` system sees the last tick's.
+//! Events. `install` adds the queue `ecs.Events(anim.Event)` (`ecs/events.zig`), and the step sends to it, so a
+//! system reads them with `ecs.EventReader(anim.Event)`. Systems in the set `.react`
+//! (`addSystemIn(.update, .react, "name", f)`), and `.post_update` and later, read this tick's events, whatever
+//! order they were added in. The step runs after `.game`, so a `.game` system reads them on the next tick, whether it
+//! was added before `install` or after it. Code outside the systems reads them
+//! with a cursor: `world.resource(ecs.Events(anim.Event)).?.read(&cursor)`.
 //!
 //! Interruption. A tween that starts takes its field over: it begins at the field's current value
 //! (no jump), and a tween that was running on the same field is cancelled (`tween_cancelled`). A
@@ -398,29 +401,14 @@ pub const Event = struct {
     group: u32 = 0,
 };
 
-/// Resource with the events of the last step. See the module header for who sees which tick's.
-pub const AnimEvents = struct {
-    list: std.ArrayList(Event) = .empty,
+const Events = ecs.Events(Event);
 
-    pub fn all(self: *const AnimEvents) []const Event {
-        return self.list.items;
+fn fireKeys(o: struct { events: *Events, c: *const Compiled, e: Entity, target: Entity, lo: f64, hi: f64, eps: f64 }) void {
+    for (o.c.events) |ev| {
+        const t: f64 = ev.t;
+        if (t <= o.hi + o.eps and !(t <= o.lo + o.eps)) o.events.send(.{ .kind = .timeline_event, .entity = o.e, .target = o.target, .name = ev.name });
     }
-
-    pub fn deinit(self: *AnimEvents) void {
-        self.list.deinit(gpa);
-    }
-
-    fn fire(events: *AnimEvents, o: struct { c: *const Compiled, e: Entity, target: Entity, lo: f64, hi: f64, eps: f64 }) void {
-        for (o.c.events) |ev| {
-            const t: f64 = ev.t;
-            if (t <= o.hi + o.eps and !(t <= o.lo + o.eps)) push(events, .{ .kind = .timeline_event, .entity = o.e, .target = o.target, .name = ev.name });
-        }
-    }
-
-    pub fn push(events: *AnimEvents, ev: Event) void {
-        events.list.append(gpa, ev) catch @panic("oom");
-    }
-};
+}
 
 /// Steps that run one after another (`Anim.sequence`) or all at once (`Anim.parallel`). The
 /// `group_done` event, with this `id` as its `group`, comes when the last of them ends.
@@ -811,17 +799,18 @@ pub const Config = struct {
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{ Tween, DelayedCall, TimelinePlayer, AnimGraph, SpriteAnimator2D };
 
-/// Adds the `Anim` and `AnimEvents` resources and the step system (`.update`, set `.anim`, before `.skeleton`), and in
+/// Adds the `Anim` resource, the queue of `Event`s and the step system (`.update`, set `.anim`, after `.game` and
+/// before `.skeleton`), and in
 /// `.render_extract` shows the frame of the sprite animators spawned after the step. Calling it again does nothing.
 pub fn install(w: *ecs.World, cfg: Config) void {
     if (!w.firstInstall(@This())) return;
     w.insertResource(Anim.init(w, cfg.registry, cfg.source));
     w.resource(Anim).?.root = cfg.root;
-    w.insertResource(AnimEvents{});
+    w.addEvents(Event);
     const picks = scene.pick.Table.of(w);
     picks.register(.field_path, "", listFieldPaths);
     sprite_anim.registerPicks(picks);
-    w.configureSet(.update, .anim, .{ .before = &.{.skeleton} });
+    w.configureSet(.update, .anim, .{ .after = &.{.game}, .before = &.{.skeleton} });
     w.configureSet(.update, .react, .{ .after = &.{ .anim, .skeleton } });
     w.addSystemWith(.update, .{ .set = .anim, .name = "anim", .timed = true }, step);
     w.addSystemWith(.render_extract, .{ .set = .anim, .name = "anim_show_spawned", .timed = true }, sprite_anim.showSpawned);
@@ -841,8 +830,7 @@ fn step(w: *ecs.World) void {
     an.prev_real = an.step_real;
     an.step_dt = w.dt;
     an.step_real = w.real_dt;
-    const events = w.resource(AnimEvents).?;
-    events.list.clearRetainingCapacity();
+    const events = w.resource(Events).?;
     const dt: f64 = w.dt;
     const real: f64 = w.real_dt;
     stepTweens(w, an, events, dt, real);
@@ -852,8 +840,8 @@ fn step(w: *ecs.World) void {
     graph.collectEvents(w, events, pushGraphEvent);
 }
 
-fn pushGraphEvent(events: *AnimEvents, ent: Entity, f: graph.Fired) void {
-    (events).push(.{ .kind = .graph_event, .entity = ent, .target = ent, .name = f.name, .tag = f.clip_node });
+fn pushGraphEvent(events: *Events, ent: Entity, f: graph.Fired) void {
+    events.send(.{ .kind = .graph_event, .entity = ent, .target = ent, .name = f.name, .tag = f.clip_node });
 }
 
 fn lessItem(_: void, a: Anim.Item, b: Anim.Item) bool {
@@ -861,9 +849,9 @@ fn lessItem(_: void, a: Anim.Item, b: Anim.Item) bool {
     return a.e.toBits() < b.e.toBits();
 }
 
-fn end(w: *ecs.World, events: *AnimEvents, it: *Anim.Item, kind: EventKind) void {
+fn end(w: *ecs.World, events: *Events, it: *Anim.Item, kind: EventKind) void {
     it.ended = true;
-    (events).push(.{ .kind = kind, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = it.t.group });
+    events.send(.{ .kind = kind, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = it.t.group });
     var cmd = w.commands();
     cmd.destroy(it.e);
 }
@@ -891,7 +879,7 @@ fn stepOf(unscaled: bool, dt: f64, real: f64) f64 {
     return if (unscaled) real else dt;
 }
 
-fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64, real: f64) void {
+fn stepTweens(w: *ecs.World, an: *Anim, events: *Events, dt: f64, real: f64) void {
     an.items.clearRetainingCapacity();
     var q = w.query(.{*Tween}).chunks();
     while (q.next()) |ch| {
@@ -974,7 +962,7 @@ fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64, real: f64)
         for (items) |*o| if (!o.ended and o.t.group == g) {
             alive = true;
         };
-        if (!alive) (events).push(.{ .kind = .group_done, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = g });
+        if (!alive) events.send(.{ .kind = .group_done, .entity = it.e, .target = it.t.target, .tag = it.t.tag, .group = g });
     }
 }
 
@@ -987,14 +975,14 @@ fn madeBefore(w: *ecs.World, a: Anim.CallItem, b: Anim.CallItem) bool {
     return w.spawnOrder(a.e) < w.spawnOrder(b.e);
 }
 
-fn endCall(w: *ecs.World, events: *AnimEvents, it: *Anim.CallItem, kind: EventKind) void {
+fn endCall(w: *ecs.World, events: *Events, it: *Anim.CallItem, kind: EventKind) void {
     it.ended = true;
-    (events).push(.{ .kind = kind, .entity = it.e, .target = Entity.null_entity, .tag = it.c.tag });
+    events.send(.{ .kind = kind, .entity = it.e, .target = Entity.null_entity, .tag = it.c.tag });
     var cmd = w.commands();
     cmd.destroy(it.e);
 }
 
-fn stepCalls(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64, real: f64) void {
+fn stepCalls(w: *ecs.World, an: *Anim, events: *Events, dt: f64, real: f64) void {
     an.call_items.clearRetainingCapacity();
     var q = w.query(.{*DelayedCall}).chunks();
     while (q.next()) |ch| {
@@ -1046,7 +1034,7 @@ fn finishing(t: *const Tween, eps: f64) bool {
     return t.duration <= 0 or t.elapsed - t.delay + eps >= t.duration;
 }
 
-fn apply(w: *ecs.World, events: *AnimEvents, it: *Anim.Item, eps: f64) void {
+fn apply(w: *ecs.World, events: *Events, it: *Anim.Item, eps: f64) void {
     const t = it.t;
     const bytes = w.componentBytes(t.target, t.bound.slot.comp) orelse {
         end(w, events, it, .tween_cancelled);
@@ -1064,7 +1052,7 @@ fn apply(w: *ecs.World, events: *AnimEvents, it: *Anim.Item, eps: f64) void {
     t.bound.slot.write(bytes, value.mix(t.from, t.to, t.ease.apply(u)));
 }
 
-fn stepPlayers(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
+fn stepPlayers(w: *ecs.World, an: *Anim, events: *Events, dt: f64) void {
     an.players.clearRetainingCapacity();
     var q = w.query(.{*TimelinePlayer}).chunks();
     while (q.next()) |ch| {
@@ -1078,7 +1066,7 @@ fn stepPlayers(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64) void {
     for (an.players.items) |pi| stepPlayer(.{ .w = w, .an = an, .events = events, .e = pi.e, .p = pi.p, .dt = dt });
 }
 
-fn stepPlayer(o: struct { w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer, dt: f64 }) void {
+fn stepPlayer(o: struct { w: *ecs.World, an: *Anim, events: *Events, e: Entity, p: *TimelinePlayer, dt: f64 }) void {
     if (!o.p.playing) return;
     const speed: f64 = @max(o.p.speed, 0);
     if (speed == 0) return;
@@ -1090,7 +1078,7 @@ fn stepPlayer(o: struct { w: *ecs.World, an: *Anim, events: *AnimEvents, e: Enti
     var now = o.p.time + o.dt * speed;
     var finished = false;
     while (now + eps >= length) {
-        (o.events).fire(.{ .c = c, .e = o.e, .target = target, .lo = lo, .hi = length, .eps = eps });
+        fireKeys(.{ .events = o.events, .c = c, .e = o.e, .target = target, .lo = lo, .hi = length, .eps = eps });
         if (o.p.loop and length > 0) {
             now = @max(now - length, 0);
             lo = -std.math.inf(f64);
@@ -1100,7 +1088,7 @@ fn stepPlayer(o: struct { w: *ecs.World, an: *Anim, events: *AnimEvents, e: Enti
             break;
         }
     }
-    if (!finished) (o.events).fire(.{ .c = c, .e = o.e, .target = target, .lo = lo, .hi = now, .eps = eps });
+    if (!finished) fireKeys(.{ .events = o.events, .c = c, .e = o.e, .target = target, .lo = lo, .hi = now, .eps = eps });
     o.p.time = now;
     o.p.begun = true;
     const at: f32 = @floatCast(now);
@@ -1110,7 +1098,7 @@ fn stepPlayer(o: struct { w: *ecs.World, an: *Anim, events: *AnimEvents, e: Enti
     }
     if (finished) {
         o.p.playing = false;
-        (o.events).push(.{ .kind = .timeline_done, .entity = o.e, .target = target });
+        o.events.send(.{ .kind = .timeline_done, .entity = o.e, .target = target });
     }
 }
 
@@ -1234,14 +1222,14 @@ fn describe(w: *ecs.World, r: Walk, buf: []u8) []const u8 {
     return out.buffered();
 }
 
-fn bindPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *TimelinePlayer) ?*const Compiled {
+fn bindPlayer(w: *ecs.World, an: *Anim, events: *Events, e: Entity, p: *TimelinePlayer) ?*const Compiled {
     if (p.bound != 0 and an.bindings.contains(e.toBits())) {
         const c = an.compiled.items[p.bound - 1];
         if (std.mem.eql(u8, c.path, p.asset)) return c;
     }
     const c = an.load(p.asset) catch {
         p.playing = false;
-        (events).push(.{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(an.diag.message()) });
+        events.send(.{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(an.diag.message()) });
         return null;
     };
     const root = if (p.target.isNull()) e else p.target;
@@ -1257,7 +1245,7 @@ fn bindPlayer(w: *ecs.World, an: *Anim, events: *AnimEvents, e: Entity, p: *Time
         var why: [400]u8 = undefined;
         var buf: [560]u8 = undefined;
         const msg = std.mem.print(&buf, "{s}: track {d} ({s}): {s}", .{ c.path, i, track.label, describe(w, r, &why) }) catch buf[0..];
-        (events).push(.{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(msg) });
+        events.send(.{ .kind = .timeline_failed, .entity = e, .target = p.target, .name = an.intern(msg) });
         return null;
     }
     if (an.bindings.fetchPut(gpa, e.toBits(), ents) catch @panic("oom")) |old| gpa.free(old.value);

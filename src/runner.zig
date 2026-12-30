@@ -47,12 +47,16 @@
 //! loads the files of its last rebuild in edit mode, the one Play made. In an editor session the tab's
 //! file stays loaded: when `sceneLoaded` changed away from it, the runner loads it again in place of the
 //! first file held, except in the rebuild that starts Play, which keeps what `sceneLoaded` did.
+//! From `create` on, the game is the resource `G` of every world the runner makes (`World.borrowResource`), so a
+//! system reaches it with `ecs.Res(G)` or `ecs.ResMut(G)`. `install` runs before `create` on the first world,
+//! so a system added there first runs in the first tick, with the game there.
 //!
 //! Tier 2 (no `.start_scene`): the game owns its world; the runner gives flags, config, embedded files, modes
 //! and editor wiring (`configureEditor` sets `scene_path`; the host is the game's `editorHost`, or its
 //! `editor*` methods when it has `editorWorld`). A tier 2 host has `editorFiles(g: *G) *scene.Source`, or
 //! it does not compile: the slot its `Prefabs` read ahead of its own files (`editor/host.zig`). A game
-//! that reads through `ctx.source` returns `ctx.editor_files`.
+//! that reads through `ctx.source` returns `ctx.editor_files`. A tier 2 game whose systems reach it calls
+//! `world.borrowResource(G, g)` on each world it makes.
 const app = @import("app.zig");
 const Assets = @import("Assets.zig");
 const audio = @import("audio.zig");
@@ -642,6 +646,7 @@ fn Runner(G: type) type {
             r.teardownScene();
             r.world = try ecs.World.init(.{ .gpa = r.gpa, .threads = r.ctx.flags.workers orelse r.opts.workers, .link = &r.run.link });
             errdefer r.scenes.deinitWorld();
+            if (r.game_ready) r.world.borrowResource(G, r.game);
             r.installReports();
             r.prefabs = scene.Prefabs.init(.{ .gpa = r.gpa, .reg = &r.registry, .source = r.ctx.source });
             r.prefabs.quiet = r.editor != null or r.checking;
@@ -735,6 +740,7 @@ fn Runner(G: type) type {
                 r.game.* = .{};
             }
             r.game_ready = true;
+            if (r.hasScene()) r.world.borrowResource(G, r.game);
             for (r.project.actions) |a| {
                 var bound = false;
                 inline for (maps.names, maps.types) |field, A| {

@@ -241,6 +241,7 @@ fn runDemo(out: *Out, args: []const [:0]const u8) !void {
     var i: u32 = 0;
     var stopped_since: ?u32 = null;
     var peak: [5]f32 = @splat(0);
+    var collisions: ecs.Events(p3.Event).Cursor = .{};
     while (i < ticks) : (i += 1) {
         // The hero's script: walk +x. It climbs the stairs, crosses the zone and stops at the steep ramp.
         drive(&w, s.hero, 3, 0);
@@ -254,7 +255,7 @@ fn runDemo(out: *Out, args: []const [:0]const u8) !void {
             if (stopped_since == null) stopped_since = i;
         } else stopped_since = null;
 
-        for (w.resource(p3.CollisionEvents).?.all()) |ev| {
+        for (w.resource(ecs.Events(p3.Event)).?.read(&collisions)) |ev| {
             out.say("t={d:0>5} {s} {s} {s}", .{ i, @tagName(ev.kind), s.name(ev.a), s.name(ev.b) });
         }
         if (i % every == 0) traceLine(out, &w, &s, i);

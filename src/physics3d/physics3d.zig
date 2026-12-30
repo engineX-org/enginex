@@ -98,7 +98,6 @@ pub const max_layers = physics_layers.max_layers;
 pub const Physics3D = world_mod.Physics3D;
 pub const Hit = world_mod.Hit;
 pub const QueryOptions = world_mod.QueryOptions;
-pub const CollisionEvents = events.CollisionEvents;
 pub const Event = events.Event;
 pub const EventKind = events.EventKind;
 
@@ -143,7 +142,7 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     }
     if (@hasField(Cfg, "camera_layers")) pc.camera_mask = cfg.camera_layers;
     w.insertCreate(Physics3D, .{ .pool = w.pool, .config = pc });
-    w.insertResource(CollisionEvents{});
+    w.addEvents(Event);
 
     const P = systems.Pipeline(Layer);
     tr.install3D(w);

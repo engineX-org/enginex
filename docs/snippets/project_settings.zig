@@ -94,9 +94,10 @@ test "project settings: with the collisions of the page a player that enters a p
             \\} }
         );
         var enters: usize = 0;
+        var cursor: e.ecs.Events(e.physics2d.Event).Cursor = .{};
         for (0..3) |_| {
             h.tick(1);
-            for (h.ctx.world.resource(e.physics2d.CollisionEvents).?.all()) |ev| enters += @intFromBool(ev.kind == .trigger_enter);
+            for (h.ctx.world.resource(e.ecs.Events(e.physics2d.Event)).?.read(&cursor)) |ev| enters += @intFromBool(ev.kind == .trigger_enter);
         }
         try std.testing.expectEqual(@as(usize, case[1]), enters);
     }
