@@ -28,12 +28,14 @@
 //!     map.fillRect(.{ .x = 0, .y = 10, .w = 40, .h = 1, .tile = 1 });
 //!     if (map.cellAt(hero_pos)) |c| if (map.tile(c)) |t| if (std.mem.eql(u8, t.name, "spikes")) hurt();
 const Assets = @import("Assets.zig");
+const data_files = @import("data_files.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
 const lights2d = @import("lights2d.zig");
 const log = @import("log.zig");
 const m = @import("math.zig");
+const navfile = @import("navfile.zig");
 const reflect = @import("scene/reflect.zig");
 const scene = @import("scene/scene.zig");
 const scene_parse = @import("scene/parse.zig");
@@ -313,7 +315,7 @@ pub const TileMap2D = struct {
     pub const scene_group = "Rendering";
     pub const scene_dims = .@"2d";
     pub const scene_hints = .{
-        .tile_set = .{ .asset = .data, .ext = ".tileset" },
+        .tile_set = .{ .asset = .data, .ext = data_files.tileset },
         .cells = .{ .hidden = true },
         .layer = .{ .pick = .layer },
         .normal_layer = .{ .pick = .layer, .group = "Lighting" },
@@ -389,6 +391,12 @@ comptime {
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
 pub const components = .{TileMap2D};
+
+/// The kind of file `TileMap2D.tile_set` names, for the editor: `.tileset` files in the asset folder, which it
+/// lists and checks but does not open.
+pub fn dataSets() [1]scene.DataSet {
+    return .{navfile.dataSet("tileset", data_files.tileset)};
+}
 
 pub const Grids = struct {
     grids: std.AutoHashMapUnmanaged(u64, *Grid) = .empty,

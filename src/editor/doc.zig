@@ -2937,6 +2937,13 @@ pub const Doc = struct {
                 n += 1;
             }
         }
+        if (d.reg.indexOf(tilemap2d.TileMap2D) != null) {
+            for (tilemap2d.dataSets()) |s| {
+                if (n == d.data_buf.len) break;
+                d.data_buf[n] = s;
+                n += 1;
+            }
+        }
         d.rig_set = null;
         if (d.host.world(d.host.ctx).resource(skel2d.Assets)) |assets| {
             d.rig_disk = .{ .root = if (assets.root == .assets) d.assetRoot() else d.opts.source_dir };
