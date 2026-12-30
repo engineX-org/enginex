@@ -344,6 +344,28 @@ const Rig = struct {
         r.settle();
     }
 
+    fn typeInto(r: *Rig, key: []const u8, chars: [:0]const u8) !void {
+        r.frame();
+        const q = r.ed.inspector.marks.rect(key) orelse {
+            log.err("no widget called '{s}' was drawn\n", .{key});
+            return error.TestUnexpectedResult;
+        };
+        c.ImGuiIO_AddMousePosEvent(ig.io(), q[0] + 12, q[1] + q[3] * 0.5);
+        r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, true);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
+        r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.ImGuiIO_AddKeyEvent(ig.io(), c.ImGuiMod_Ctrl, false);
+        r.settle();
+        r.typeText(chars);
+        r.press(c.ImGuiKey_Enter);
+    }
+
     fn press(r: *Rig, key: c.ImGuiKey) void {
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, true);
@@ -1064,6 +1086,28 @@ test "editor: a SpriteAnimator2D in a game that never calls anim.install says it
     try expectEqual(@as(usize, 0), after.len);
 }
 
+test "editor: an OnTouch with a tween action in a game that never calls anim.install says the action needs it, and a destroy action does not" {
+    const reg = registry();
+    var world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer world.deinit();
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .OnTouch = .{ .actions = .{ .{ .destroy = .{} }, .{ .tween = .{ .path = \"Transform2D.pos.x\" } } } } } } } }", .{ .diag = &diag });
+    defer loaded.deinit();
+    const en = &reg.entries[reg.find("OnTouch").?];
+
+    var notes: scene.Notes = .{};
+    fields.notesOf(en, &world, loaded.find(1).?, &notes);
+    try expect(problem(&notes, "actions[1]: tween needs anim.install, which this game has not called"));
+    try expect(!problem(&notes, "actions[0]"));
+
+    anim.install(&world, .{ .registry = &reg, .source = source.source() });
+    var after: scene.Notes = .{};
+    fields.notesOf(en, &world, loaded.find(1).?, &after);
+    try expect(!problem(&after, "anim.install"));
+}
+
 const unlit_graph_path = "tools/enginex/templates/2d/unlit/render.zon";
 
 fn compositeModulate(gx: *gfx.Gfx) ?[4]f32 {
@@ -1717,17 +1761,17 @@ test "editor: an OnTouch added in the Inspector picks its component from the gam
     r.settle();
     const rule = r.world().get(behaviour.OnTouch, r.entity(4)).?;
     try expectEqualStrings("Lamp", rule.other_has);
-    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .self }}, rule.actions.slice());
+    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .{} }}, rule.actions.slice());
     try expect(!r.has("missing:OnTouch.other_has"));
-    try r.click("enum:OnTouch.actions[0]");
+    try r.click("enum:OnTouch.actions[0].target");
     try r.click("opt:other");
     r.settle();
-    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .other }}, r.world().get(behaviour.OnTouch, r.entity(4)).?.actions.slice());
+    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .{ .target = .other } }}, r.world().get(behaviour.OnTouch, r.entity(4)).?.actions.slice());
     try doc.save();
     {
         const saved = try r.scratch.read("scenes/t.scene");
         defer fileio.alloc.free(saved);
-        try expect(std.mem.find(u8, saved, ".OnTouch = .{ .other_has = \"Lamp\", .actions = .{ .{ .destroy = .other } } }") != null);
+        try expect(std.mem.find(u8, saved, ".OnTouch = .{ .other_has = \"Lamp\", .actions = .{ .{ .destroy = .{ .target = .other, .entity = null } } } }") != null);
     }
 
     try doc.setField(4, "OnTouch", "other_has", @as([]const u8, "Gone"));
@@ -1738,4 +1782,127 @@ test "editor: an OnTouch added in the Inspector picks its component from the gam
     try expect(problem(&n, "no Collider2D: the body has no shape, so nothing touches this entity"));
     try expectEqual(@as(usize, 2), problems(&n));
     try expect(r.has("missing:OnTouch.other_has"));
+}
+
+test "editor: a tween action added to an OnTouch in the Inspector picks its entity, its path and its ease from lists, takes typed numbers, is saved and reloads; a play_clip action lists the clips of its entity" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    try doc.addComponent(.{ .ids = &.{4}, .comp = "OnTouch" });
+    try doc.addComponent(.{ .ids = &.{4}, .comp = "Transform2D" });
+    r.select(4);
+    try r.click("list:OnTouch.actions");
+    try r.click("add:OnTouch.actions");
+    try r.click("variant:OnTouch.actions[0]");
+    try expect(r.has("opt:destroy") and r.has("opt:set") and r.has("opt:tween") and r.has("opt:play_timeline") and r.has("opt:play_clip"));
+    try r.click("opt:tween");
+    r.settle();
+    try expect(!r.has("entity:OnTouch.actions[0].entity"));
+    {
+        const n = r.notes(4, "OnTouch");
+        try expect(!problem(&n, "actions[0]: no entity: pick the one the tween action changes"));
+        try expect(problem(&n, "actions[0]: no path: pick the field the tween action changes"));
+    }
+    try r.click("pick:OnTouch.actions[0].path");
+    try expect(r.has("opt:Transform2D.pos.x") and !r.has("opt:Lamp.energy") and !r.has("opt:Lamp.tint.a"));
+    r.press(c.ImGuiKey_Escape);
+    r.press(c.ImGuiKey_Escape);
+    try r.click("enum:OnTouch.actions[0].target");
+    try expect(r.has("opt:self") and r.has("opt:other") and r.has("opt:entity"));
+    try r.click("opt:other");
+    try r.click("pick:OnTouch.actions[0].path");
+    try expect(r.has("opt:Transform2D.pos.x") and r.has("opt:Lamp.energy") and r.has("opt:Lamp.tint.a"));
+    r.typeText("Lamp.en");
+    try r.click("opt:Lamp.energy");
+    r.settle();
+    try expectEqual(@as(usize, 1), problems(&r.notes(4, "OnTouch")));
+    try r.click("enum:OnTouch.actions[0].target");
+    try r.click("opt:self");
+    r.settle();
+    try expect(problem(&r.notes(4, "OnTouch"), "actions[0]: anim: 'Lamp.energy': the entity has no Lamp"));
+    try r.click("enum:OnTouch.actions[0].target");
+    try r.click("opt:entity");
+    r.settle();
+    {
+        const n = r.notes(4, "OnTouch");
+        try expect(problem(&n, "actions[0]: no entity: pick the one the tween action changes"));
+    }
+    try r.click("entity:OnTouch.actions[0].entity");
+    try expect(r.has("opt:lamp  #2") and !r.has("opt:hero  #5") and !r.has("opt:driver  #3"));
+    try r.click("opt:lamp  #2");
+    try r.click("pick:OnTouch.actions[0].path");
+    try expect(r.has("opt:Lamp.energy") and r.has("opt:Transform2D.pos.x") and !r.has("opt:Sprite2D.z"));
+    r.typeText("Lamp.en");
+    try r.click("opt:Lamp.energy");
+    r.settle();
+    {
+        const a = r.world().get(behaviour.OnTouch, r.entity(4)).?.actions.slice()[0].tween;
+        try expect(a.entity.eql(r.entity(2)));
+        try expectEqualStrings("Lamp.energy", a.path);
+        try expectEqual(anim.Value{ .float = 7 }, a.to);
+    }
+    try r.click("variant:OnTouch.actions[0].to");
+    try expect(r.has("opt:float") and r.has("opt:int") and !r.has("opt:vec2"));
+    r.press(c.ImGuiKey_Escape);
+    try r.typeInto("num:OnTouch.actions[0].to", "2");
+    try r.typeInto("num:OnTouch.actions[0].seconds", "0.5");
+    try r.click("enum:OnTouch.actions[0].ease");
+    try r.click("opt:out_quad");
+    r.settle();
+    try expectLampTween(r);
+
+    try r.click("add:OnTouch.actions");
+    try r.click("variant:OnTouch.actions[1]");
+    try r.click("opt:play_clip");
+    r.settle();
+    try expect(!r.has("pick:OnTouch.actions[1].path"));
+    try r.click("enum:OnTouch.actions[1].target");
+    try r.click("opt:entity");
+    try r.click("entity:OnTouch.actions[1].entity");
+    try expect(r.has("opt:hero  #5") and !r.has("opt:lamp  #2"));
+    try r.click("opt:hero  #5");
+    try r.click("pick:OnTouch.actions[1].clip");
+    try expect(r.has("opt:walk") and r.has("opt:hit"));
+    try r.click("opt:hit");
+    r.settle();
+    {
+        const n = r.notes(4, "OnTouch");
+        try expect(!problem(&n, "actions[1].clip: no clip 'hit'"));
+        try expect(!problem(&n, "actions[0]: no entity: pick the one the tween action changes"));
+    }
+
+    try doc.save();
+    const saved = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.find(u8, saved, ".OnTouch = .{ .actions = .{ .{ .tween = .{ .target = .entity, .entity = 2, .path = \"Lamp.energy\", .to = .{ .float = 2 }, .seconds = 0.5, .ease = .out_quad } }, .{ .play_clip = .{ .target = .entity, .entity = 5, .clip = \"hit\" } } } }") != null);
+    doc.reloadTimed(.{ .bytes = saved });
+    r.settle();
+    try expectLampTween(r);
+    try expect(actionOf(r, 1).play_clip.entity.eql(r.entity(5)));
+    try expectEqualStrings("hit", actionOf(r, 1).play_clip.clip);
+
+    r.select(4);
+    {
+        const n = r.notes(4, "OnTouch");
+        try expectEqual(@as(usize, 1), problems(&n));
+        try expect(problem(&n, "no body and no collider: nothing touches this entity"));
+    }
+    try doc.removeComponent(.{ .ids = &.{2}, .comp = "Lamp" });
+    r.select(4);
+    const n = r.notes(4, "OnTouch");
+    try expect(problem(&n, "actions[0].entity: lamp has no Lamp"));
+    try expectEqual(@as(usize, 2), problems(&n));
+}
+
+fn actionOf(r: *Rig, i: usize) behaviour.Action {
+    return r.world().get(behaviour.OnTouch, r.entity(4)).?.actions.slice()[i];
+}
+
+fn expectLampTween(r: *Rig) !void {
+    const a = actionOf(r, 0).tween;
+    try expect(a.target == .entity and a.entity.eql(r.entity(2)));
+    try expectEqualStrings("Lamp.energy", a.path);
+    try expectEqual(anim.Value{ .float = 2 }, a.to);
+    try expectEqual(@as(f32, 0.5), a.seconds);
+    try expectEqual(anim.Ease.out_quad, a.ease);
 }

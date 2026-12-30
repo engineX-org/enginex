@@ -108,6 +108,16 @@ pub const Request = struct {
         return std.mem.bytesToValue(Entity, s.bytes[0..@sizeOf(Entity)]);
     }
 
+    /// The name of the variant the sibling enum field `name` holds; null without one.
+    pub fn tagOf(req: *const Request, name: []const u8) ?[]const u8 {
+        const s = req.sibling(name) orelse return null;
+        if (s.field.kind != .@"enum") return null;
+        var v: i64 = 0;
+        for (s.bytes[0..@min(s.field.size, 8)], 0..) |byte, i| v |= @as(i64, byte) << @intCast(8 * i);
+        for (s.field.values, s.field.names) |value, variant| if (value == v) return variant;
+        return null;
+    }
+
     pub fn parentAs(req: *const Request, T: type) ?*const T {
         if (req.parent.size != @sizeOf(T) or !std.mem.eql(u8, req.parent.type_name, comptime reflect.shortTypeName(T))) return null;
         return @ptrCast(@alignCast(req.bytes.ptr));

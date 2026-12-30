@@ -59,6 +59,18 @@ tick its duration says.
 `quint`, `sine`, `expo`, `circ`, `back`, `elastic` and `bounce`. Every curve is
 0 at 0 and 1 at 1. The camera blends use the same enum.
 
+`an.set` writes a value into a field at once, with the path and the value
+`tween` takes:
+
+```zig
+{{#include ../../../snippets/tweens_and_timelines.zig:set}}
+```
+
+The tweens made before the call on that field end with `tween_cancelled`, and a
+tween made after it runs from the new value. A target without the component is
+`error.NoComponent`. `an.check` takes the same arguments and gives the same
+errors without writing, for code that wants to know before it starts a tween.
+
 ## A value that is not a component field
 
 A tween reaches a value by `Component.field`. A game keeps the values it

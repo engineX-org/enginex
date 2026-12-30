@@ -33,6 +33,7 @@ pub const Game = struct {
     pub fn install(ctx: *e.app.Ctx) !void {
         e.installDefaults(ctx.world);
         e.physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer), .gravity = m.v2(0, 0) });
+        e.anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
         e.behaviour.install(ctx.world, .{ .registry = ctx.registry });
     }
 

@@ -30,6 +30,12 @@ fn raise(world: *e.ecs.World, door: e.ecs.Entity) !void {
 
 const door_tag = 7;
 
+// ANCHOR: set
+fn drop(world: *e.ecs.World, door: e.ecs.Entity) !void {
+    try world.resource(anim.Anim).?.set(.{ .target = door, .path = "Transform3D.pos.y", .to = .of(0) });
+}
+// ANCHOR_END: set
+
 // ANCHOR: sequence
 fn raiseAndTurn(world: *e.ecs.World, door: e.ecs.Entity, turned: e.math3d.Quat) !u32 {
     const an = world.resource(anim.Anim).?;
@@ -178,4 +184,33 @@ test "tweens: a path that names nothing, or a value of the wrong kind, is an err
     try std.testing.expectEqualStrings("anim: 'Door.speed': Door has no field 'speed' (fields: open, height)", an.message());
     try std.testing.expectError(error.KindMismatch, an.tween(.{ .cmd = &cmd, .target = door, .path = "Door.open", .to = .of(1.0), .seconds = 1 }));
     try std.testing.expectEqualStrings("anim: 'Door.open' is a bool field, but the value is a float", an.message());
+}
+
+test "tweens: set writes the field at once and ends the tween that ran on it, and a tween made after it runs from the new value" {
+    var h = try e.app.Harness(Game).init(gpa, options);
+    defer h.deinit();
+    const w = h.ctx.world;
+    const door = h.ctx.scenes.first().?.find(1).?;
+    try raise(w, door);
+    h.tick(10);
+    try drop(w, door);
+    try std.testing.expectEqual(@as(f32, 0), w.get(Transform3D, door).?.pos.y);
+    var seen: Seen = .{};
+    h.tick(1);
+    var cancelled: u32 = 0;
+    for (w.resource(anim.AnimEvents).?.all()) |ev| cancelled += @intFromBool(ev.kind == .tween_cancelled);
+    try std.testing.expectEqual(@as(u32, 1), cancelled);
+    h.tick(30);
+    try std.testing.expectEqual(@as(f32, 0), w.get(Transform3D, door).?.pos.y);
+    try drop(w, door);
+    try raise(w, door);
+    for (0..30) |_| {
+        h.tick(1);
+        react(w, &seen);
+    }
+    try std.testing.expectEqual(@as(u32, 1), seen.opened);
+    try std.testing.expectEqual(@as(f32, 3), w.get(Transform3D, door).?.pos.y);
+    const an = w.resource(anim.Anim).?;
+    try std.testing.expectError(error.NoComponent, an.set(.{ .target = door, .path = "Fade.alpha", .to = .of(1) }));
+    try std.testing.expectEqualStrings("anim: 'Fade.alpha': the entity has no Fade", an.message());
 }

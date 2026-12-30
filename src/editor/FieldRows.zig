@@ -596,13 +596,19 @@ const SliceEdit = struct {
             if (n >= f.len) return false;
             f.list.?.setLen(bytes, n + 1);
             w.base = f.itemBytes(bytes);
-            if (n > 0) @memcpy(w.base[n * size ..][0..size], w.base[(n - 1) * size ..][0..size]) else @memset(w.base[0..size], 0);
+            if (n > 0) @memcpy(w.base[n * size ..][0..size], w.base[(n - 1) * size ..][0..size]) else {
+                @memset(w.base[0..size], 0);
+                if (f.elem.?.un) |un| un.setTag(w.base[0..size], 0);
+            }
             return true;
         }
         const old = w.base[0 .. w.n * size];
         const copy = ctx.ed.gpa.alignedAlloc(u8, .@"16", old.len + size) catch return false;
         @memcpy(copy[0..old.len], old);
-        if (w.n > 0) @memcpy(copy[old.len..], old[old.len - size ..]) else @memset(copy[old.len..], 0);
+        if (w.n > 0) @memcpy(copy[old.len..], old[old.len - size ..]) else {
+            @memset(copy[old.len..], 0);
+            if (f.elem.?.un) |un| un.setTag(copy[old.len..], 0);
+        }
         if (w.scratch) |s| ctx.ed.gpa.free(s);
         w.scratch = copy;
         w.base = copy;

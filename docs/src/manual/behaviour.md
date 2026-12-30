@@ -18,9 +18,8 @@ The seed goes when an entity with a `Player` component touches it.
 | `.other_has` | The name of a component, as scene files write it. The rule runs only when the other entity has it. Empty: any entity. |
 | `.actions` | Up to four actions, run in order. |
 
-The one action is `.destroy`, which takes `.self`, the entity of the rule, or
-`.other`, the entity that touched it. The entity goes at the end of the phase,
-as with `GameObject.destroy`.
+`.destroy` removes its target, here the seed itself. [Actions](#actions) lists
+every action and the targets it takes.
 
 The physics raises the touch, so three things have to be there:
 
@@ -35,6 +34,59 @@ The physics raises the touch, so three things have to be there:
 A rule on a prefab reaches every instance, and an instance overrides `.actions`
 or `.other_has` as it overrides any field.
 
+## Actions
+
+An action destroys an entity, changes a field or starts an animation. This
+plate opens a door and plays its own `pressed` clip when the player steps on
+it:
+
+```zig
+{{#include ../../snippets/behaviour_door.scene:plate}}
+```
+
+| Action | What it does |
+| --- | --- |
+| `.destroy` | Destroys the target at the end of the phase, as `GameObject.destroy` does. |
+| `.set` | Writes `.to` into the field `.path` now. Tweens that run on the field end with `tween_cancelled`. |
+| `.tween` | Starts a tween of the field `.path` to `.to` over `.seconds`, with `.ease`. |
+| `.play_timeline` | Plays the timeline of the target's `TimelinePlayer` from its start. |
+| `.play_clip` | Plays `.clip` on the target's `SpriteAnimator2D` from its start. An empty `.clip` is the first clip of the sheet. A clip that is playing already goes on. |
+
+Each action names its entity with `.target`:
+
+| `.target` | The entity |
+| --- | --- |
+| `.self` | The entity of the rule. The default. |
+| `.other` | The entity that touched it. |
+| `.entity` | The entity `.entity` holds. A scene file writes its id, as for any entity reference. |
+
+`.path` and `.to` are those of a tween: `Component.field` and a value of the
+field's kind, as [Tweens and timelines](animation/tweens-and-timelines.md)
+describes. `.ease` takes the same names too. A path such as
+`#Door.Transform2D.pos.y` reaches the entity called `Door` from any target, so a
+rule on a prefab, which cannot hold an entity id, still reaches an entity of
+the scene.
+
+A tween action starts an ordinary tween, so the rule of tweens holds: a tween
+that starts takes its field over, and the tween that ran on it ends with
+`tween_cancelled`. When two rules tween one field, the field ends on the value
+of the rule that ran last. A `.set` followed by a `.tween` of the same field in
+one rule runs the tween from the value that was set.
+
+Every action but `.destroy` uses `enginex.anim`, so the game calls
+`anim.install` as well as `behaviour.install`. A timeline the rule starts sits
+on the target with `.playing = false` until then.
+
+An action that cannot run does nothing, and the actions after it still run. The
+game reports it once, in the world's reports and the editor console:
+
+```text
+OnTouch of 'plate': the tween action does nothing: the entity it names is gone
+OnTouch of 'plate': the set action does nothing: anim: 'Door.speed': Door has no field 'speed' (fields: open)
+OnTouch of 'plate': the tween action does nothing: anim: 'Door.open': the entity has no Door
+OnTouch of 'plate': the play_clip action does nothing: the entity has no SpriteAnimator2D
+```
+
 ## Install
 
 ```zig
@@ -42,8 +94,10 @@ or `.other_has` as it overrides any field.
 ```
 
 `behaviour.install` takes the registry the scenes load with, to find the
-component `.other_has` names. A game from `enginex init` calls it. `OnTouch` is
-a built-in component, so the game does not list it in `components`.
+component `.other_has` names. `anim.install` is there for the actions that
+change a field or start an animation. A game from `enginex init` calls both.
+`OnTouch` is a built-in component, so the game does not list it in
+`components`.
 
 ## In code
 
@@ -56,6 +110,13 @@ A game builds the same rule with `world.spawn`:
 `e.scene.nameOf(Player)` is the name scene files use for the type, so a
 renamed type does not leave a stale string behind.
 
+The plate of the door, with the door as an entity handle and `Value.of` for the
+values:
+
+```zig
+{{#include ../../snippets/behaviour.zig:plate}}
+```
+
 `OnTouch` is a script with the hooks `onTriggerEnter` and `onCollisionEnter`.
 A game that needs more than the actions offer writes its own component with
 those hooks, as [2D physics](physics-2d.md) shows. An entity can have both.
@@ -63,8 +124,21 @@ those hooks, as [2D physics](physics-2d.md) shows. An entity can have both.
 ## In the editor
 
 Add component lists `OnTouch` under Behaviour. `other_has` is picked from the
-components of the game, its own first. `actions` is a list: add a row, then
-pick the entity it destroys.
+components of the game, its own first. `actions` is a list: add a row, pick
+the action, then fill its fields.
+
+- `target` is a list of `self`, `other` and `entity`. With `entity` the row
+  shows an `entity` field that lists the entities of the scene the action can
+  change: for `set` and `tween` those with the component `path` names, for
+  `play_timeline` those with a `TimelinePlayer`, for `play_clip` those with a
+  `SpriteAnimator2D`.
+- `path` lists the fields that can be animated. With `self` they are the
+  fields of the components on the entity of the rule, with a picked entity the
+  fields of that entity, and with `other` those of every component of the
+  game. Picking a field of an entity also sets `to` to the value the field
+  has, with the field's kind.
+- `clip` lists the clips of the target's sheet when the target is `self` or a
+  picked entity.
 
 The Inspector notes what stops the rule from running:
 
@@ -72,6 +146,10 @@ The Inspector notes what stops the rule from running:
 - `other_has` names a component the game does not have. The field also
   draws the name in red.
 - The rule has no actions.
+- An action has `target` on `entity` and no entity picked, no path, a path
+  that names no field, a value of the wrong kind, an entity without the
+  component or a clip the sheet lacks.
+- An action needs `anim.install` and the game does not call it.
 - The game does not call `behaviour.install`.
 
 A running game reports a rule whose `other_has` names no component once, and
@@ -82,6 +160,6 @@ that rule never runs.
 - A rule starts on a touch only. There is no rule for the end of a touch, a
   timer, the start of a scene, an input action or an animation event.
 - The condition is one component of the other entity.
-- The only action is `destroy`. A rule cannot send an event to game code,
-  change a field, spawn a prefab, play a sound or change the scene.
+- A rule cannot send an event to game code, spawn a prefab, play a sound or
+  change the scene.
 - Rules hold no game state such as a score.

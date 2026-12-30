@@ -115,7 +115,8 @@ template has `{{name}}`, and the file name of the render graph where it has
   off. [2D physics](../manual/physics-2d.md) describes both components.
 - `e.behaviour.install` makes the rules of the scene run: an `OnTouch`
   component added in the editor destroys an entity on a touch, with no code.
-  [Rules](../manual/behaviour.md) describes it.
+  `e.anim.install` adds the tweens, timelines and sprite clips, which a rule
+  can start too. [Rules](../manual/behaviour.md) describes it.
 - `create` loads the font. `tick` reads the controls and moves every entity
   with a `Mover`. `Act` names the actions, and `src/project.zon` gives each its
   keys, with the window size and the start scene.

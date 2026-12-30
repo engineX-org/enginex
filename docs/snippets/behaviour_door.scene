@@ -1,0 +1,33 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: plate
+        .{
+            .id = 1,
+            .name = "plate",
+            .components = .{
+                .Transform2D = .{},
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
+                .Sprite2D = .{ .texture = "art/plate.png" },
+                .SpriteAnimator2D = .{ .sheet = "anim/plate.anim2d", .clip = "idle" },
+                .OnTouch = .{ .other_has = "Player", .actions = .{
+                    .{ .tween = .{ .target = .entity, .entity = 2, .path = "Transform2D.pos.y", .to = .{ .float = -64 }, .seconds = 0.5, .ease = .out_quad } },
+                    .{ .play_clip = .{ .clip = "pressed" } },
+                } },
+            },
+        },
+        .{ .id = 2, .name = "door", .components = .{ .Transform2D = .{ .pos = .{ 200, 0 } }, .Door = .{} } },
+        // ANCHOR_END: plate
+        .{
+            .id = 3,
+            .name = "player",
+            .components = .{
+                .Transform2D = .{},
+                .Body2D = .{ .kind = .kinematic },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .player },
+                .Player = .{},
+            },
+        },
+    },
+}
