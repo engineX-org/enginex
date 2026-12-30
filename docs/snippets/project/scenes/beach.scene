@@ -1,0 +1,29 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "player",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.7, 0 } },
+                .AudioListener = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "surf",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -12, 0, -30 } },
+                .AudioSource = .{ .asset = "audio/sfx/surf.ogg", .loop = true, .bus = .ambience, .positional = true, .min_distance = 8, .max_distance = 120 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "float",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 4, 0, -9 } },
+                .AudioSource = .{ .asset = "audio/sfx/splash.wav", .play_on_start = false, .positional = true, .max_distance = 25, .rolloff = .linear },
+            },
+        },
+    },
+}

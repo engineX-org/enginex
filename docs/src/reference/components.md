@@ -964,7 +964,7 @@ What an `SteerAgent` wants: go to, run from or wander. The target is `target` wh
 
 ## AudioSource
 
-A sound or a stream that a scene file starts. The size of the file decides which: a file over `stream_threshold_bytes` streams and a smaller one plays as a sound. It has no position: the sound is heard the same everywhere. A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again), to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop ends. The system that applies it runs in the `.update` phase of a world that `Mixer.install` was called on. Changing `volume_db`, `pitch`, `pan` or the parameters of `mixer` while it plays takes effect on the next tick; `asset`, `loop` and `bus` apply when the voice starts. Destroying the entity or removing the component stops the voice.
+A sound or a stream that a scene file starts. The size of the file decides which: a file over `stream_threshold_bytes` streams and a smaller one plays as a sound. A source that is not `positional` is heard the same everywhere. A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again), to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop ends. The system that applies it runs in the `.post_update` phase of a world that `Mixer.install` was called on. Changing `volume_db`, `pitch`, `pan`, the distances or the parameters of `mixer` while it plays takes effect in the same tick; `asset`, `loop` and `bus` apply when the voice starts. Destroying the entity or removing the component stops the voice. A `positional` source on an entity with a `Transform2D` or a `Transform3D` is heard from there, by the `AudioListener`: each tick its level falls with its distance from the listener by `rolloff`, and it pans to the side it is on, through the ramps of `Mixer.setVolumeDb` and `Mixer.setPan`, so a moving source never clicks. The pan is the source's offset along the listener's right divided by its distance, or by `min_distance` when it is nearer, so a source near the listener moves towards the centre. The source's own `pan` adds to it. A stereo source keeps both channels and is balanced as `Mixer.setPan` does. Beyond `max_distance` it is silent and its voice plays on, so a loop keeps its place. A positional source with no transform, or with no listener and no live camera of its kind, plays as one that is not positional.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -975,7 +975,17 @@ A sound or a stream that a scene file starts. The size of the file decides which
 | `loop` | bool | `false` | Play again from the start when the file ends. A looping source keeps `playing` true. |
 | `play_on_start` | bool | `true` | Start playing on the first tick. False waits for the game to set `playing`. |
 | `bus` | Bus (`.music`, `.ambience`, `.sfx`) | `.sfx` |  |
+| `positional` | bool | `false` | Heard from where the entity is, by the `AudioListener`. See above. |
+| `min_distance` | ?f32 | `null` | A positional source this near the listener, or nearer, plays at its full level: metres in 3D, pixels in 2D. Null takes `distances_3d.min` or `distances_2d.min`. |
+| `max_distance` | ?f32 | `null` | A positional source this far from the listener, or farther, is silent: metres in 3D, pixels in 2D. Null takes `distances_3d.max` or `distances_2d.max`. |
+| `rolloff` | Rolloff (`.linear`, `.inverse`) | `.inverse` | How the level falls between `min_distance` and `max_distance`. |
 | `mixer` | Chain | `.{ .effects = .{ .none, .none, .none, .none } }` | The effects the sound goes through before its bus, in order. Their state is the source's own: it is made on the first tick and when an effect is added, and freed with the component. |
+
+## AudioListener
+
+Where positional `AudioSource` components are heard from. An entity with `AudioListener` and a `Transform2D` hears the sources that have a `Transform2D`; one with a `Transform3D` hears those with a `Transform3D`. Without a listener of the kind, the live camera of the main view listens: the 2D camera brain's output 0, or the 3D camera brain. With two or more listeners of a kind the one with the lowest entity index listens, and the world's `report` gets one line about it. A 2D listener hears sideways along world x, whatever its turn; a 3D listener along its right, +x turned by its rotation.
+
+A tag with no fields: write `.{}`.
 
 ## OnTouch
 

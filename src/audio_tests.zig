@@ -1,9 +1,14 @@
 const app = @import("app.zig");
 const audio = @import("audio.zig");
+const camera2d = @import("camera2d/camera2d.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
+const profile = @import("profile.zig");
+const report = @import("report.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
+const tr = @import("transform.zig");
+const camera3d = if (profile.has3d) @import("camera3d.zig") else struct {};
 
 const alloc = std.testing.allocator;
 
@@ -1161,4 +1166,298 @@ test "audio: AudioSource pitch and pan reach a playing voice, and the scene keep
     try std.testing.expect(fast > slow * 18 / 10 and fast < slow * 22 / 10);
     try std.testing.expectEqual(@as(f32, 0), left_after);
     try std.testing.expect(right_after > 0.3 and right_before > 0.3);
+}
+
+const Dim = enum { flat, space };
+const Ear = enum { listener, camera };
+
+fn SpatialGame(comptime dim: Dim, comptime ear: Ear) type {
+    return struct {
+        pub fn install(ctx: *app.Ctx) void {
+            switch (dim) {
+                .flat => if (ear == .camera) camera2d.install(ctx.world, .{}) else tr.install2D(ctx.world),
+                .space => {
+                    tr.install3D(ctx.world);
+                    if (ear == .camera) camera3d.install(ctx.world);
+                },
+            }
+        }
+    };
+}
+
+const empty_scene: [:0]const u8 = ".{ .version = 1, .entities = .{} }";
+
+fn Spatial(comptime dim: Dim, comptime ear: Ear) type {
+    return struct {
+        const S = @This();
+        const G = SpatialGame(dim, ear);
+
+        h: app.Harness(G),
+        ears: ecs.Entity,
+        out: [2205 * 2]f32 = undefined,
+
+        fn init(files: *Files, ears_at: [2]f32) !S {
+            var h = try app.Harness(G).init(alloc, .{
+                .name = "audio-test",
+                .assets = false,
+                .asset_io = files.assets().io,
+                .audio = false,
+                .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = empty_scene } },
+            });
+            errdefer h.deinit();
+            h.ctx.audio.open(.{ .on = true, .device = false });
+            const w = h.ctx.world;
+            const ears = switch (dim) {
+                .flat => if (ear == .camera) w.spawn(.{ place2(ears_at), camera2d.Camera2D{} }) else w.spawn(.{ place2(ears_at), audio.AudioListener{} }),
+                .space => if (ear == .camera) w.spawn(.{ place3(ears_at), camera3d.Camera3D{} }) else w.spawn(.{ place3(ears_at), audio.AudioListener{} }),
+            };
+            return .{ .h = h, .ears = ears };
+        }
+
+        fn deinit(s: *S) void {
+            s.h.deinit();
+        }
+
+        fn place2(at: [2]f32) tr.Transform2D {
+            return .{ .pos = .{ .x = at[0], .y = -at[1] } };
+        }
+
+        fn place3(at: [2]f32) tr.Transform3D {
+            return .{ .pos = .{ .x = at[0], .z = -at[1] } };
+        }
+
+        fn source(s: *S, at: [2]f32, src: audio.AudioSource) ecs.Entity {
+            const w = s.h.ctx.world;
+            return switch (dim) {
+                .flat => w.spawn(.{ place2(at), src }),
+                .space => w.spawn(.{ place3(at), src }),
+            };
+        }
+
+        fn move(s: *S, e: ecs.Entity, at: [2]f32) void {
+            const w = s.h.ctx.world;
+            switch (dim) {
+                .flat => w.get(tr.Transform2D, e).?.pos = place2(at).pos,
+                .space => w.get(tr.Transform3D, e).?.pos = place3(at).pos,
+            }
+        }
+
+        fn turn(s: *S, yaw_deg: f32) void {
+            s.h.ctx.world.get(tr.Transform3D, s.ears).?.rot = .fromEuler(0, std.math.degreesToRadians(yaw_deg), 0);
+        }
+
+        fn settle(s: *S) [2]f32 {
+            s.h.tick(1);
+            mixAll(s.h.ctx.audio, &s.out);
+            return .{ s.out[s.out.len - 2], s.out[s.out.len - 1] };
+        }
+    };
+}
+
+fn expectLevels(want: [2]f32, got: [2]f32) !void {
+    try std.testing.expectApproxEqAbs(want[0], got[0], 2e-3);
+    try std.testing.expectApproxEqAbs(want[1], got[1], 2e-3);
+}
+
+fn levelFallsWithDistance(comptime dim: Dim) !void {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    for ([_]audio.Rolloff{ .linear, .inverse }) |rolloff| {
+        var s = try Spatial(dim, .listener).init(&files, .{ 0, 0 });
+        defer s.deinit();
+        const src = s.source(.{ 0, 0.5 }, .{ .asset = "level.wav", .loop = true, .positional = true, .min_distance = 1, .max_distance = 11, .rolloff = rolloff });
+        for ([_]f32{ 0.5, 1, 2, 3.5, 6, 10, 11, 14 }) |d| {
+            s.move(src, .{ 0, d });
+            const level: f32 = if (d <= 1) 1 else if (d >= 11) 0 else switch (rolloff) {
+                .linear => 1 - (d - 1) / 10,
+                .inverse => (1 / d - 1.0 / 11.0) / (1 - 1.0 / 11.0),
+            };
+            try expectLevels(.{ 0.5 * level, 0.5 * level }, s.settle());
+        }
+    }
+}
+
+test "audio: a positional source in 2D gets quieter with its distance from the listener, by its rolloff, and is silent beyond max_distance" {
+    try levelFallsWithDistance(.flat);
+}
+
+test "audio: a positional source in 3D gets quieter with its distance from the listener, by its rolloff, and is silent beyond max_distance" {
+    try levelFallsWithDistance(.space);
+}
+
+fn panFollowsSide(comptime dim: Dim) !void {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    var s = try Spatial(dim, .listener).init(&files, .{ 10, 0 });
+    defer s.deinit();
+    const src = s.source(.{ 10, 2 }, .{ .asset = "level.wav", .loop = true, .positional = true, .min_distance = 1, .max_distance = 1000, .rolloff = .linear });
+    const level: f32 = 0.5 * (1 - 1.0 / 999.0);
+    const diagonal: f32 = 0.5 * (1 - (2 * std.math.sqrt2 - 1) / 999.0);
+    const Case = struct { at: [2]f32, want: [2]f32 };
+    const cases = [_]Case{
+        .{ .at = .{ 10, 2 }, .want = .{ level, level } },
+        .{ .at = .{ 8, 0 }, .want = .{ level, 0 } },
+        .{ .at = .{ 12, 0 }, .want = .{ 0, level } },
+        .{ .at = .{ 12, 2 }, .want = .{ diagonal * (1 - std.math.sqrt1_2), diagonal } },
+        .{ .at = .{ 10.5, 0 }, .want = .{ 0.25, 0.5 } },
+    };
+    for (cases) |c| {
+        s.move(src, c.at);
+        try expectLevels(c.want, s.settle());
+    }
+    if (dim == .space) {
+        s.move(src, .{ 10, 2 });
+        s.turn(90);
+        try expectLevels(.{ 0, level }, s.settle());
+        s.turn(-90);
+        try expectLevels(.{ level, 0 }, s.settle());
+    }
+}
+
+test "audio: a positional source in 2D pans to the side of the listener it is on" {
+    try panFollowsSide(.flat);
+}
+
+test "audio: a positional source in 3D pans by the listener's right, and turning the listener moves the sound" {
+    try panFollowsSide(.space);
+}
+
+fn cameraListens(comptime dim: Dim) !void {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    var s = try Spatial(dim, .camera).init(&files, .{ 0, 0 });
+    defer s.deinit();
+    _ = s.source(.{ 300, 0 }, .{ .asset = "level.wav", .loop = true, .positional = true, .min_distance = 100, .max_distance = 1100, .rolloff = .linear });
+    const level: f32 = 0.5 * 0.8;
+    try expectLevels(.{ 0, level }, s.settle());
+    s.move(s.ears, .{ 600, 0 });
+    try expectLevels(.{ level, 0 }, s.settle());
+    s.move(s.ears, .{ 300, 0 });
+    try expectLevels(.{ 0.5, 0.5 }, s.settle());
+    s.move(s.ears, .{ 2000, 0 });
+    try expectLevels(.{ 0, 0 }, s.settle());
+}
+
+test "audio: with no AudioListener the live 2D camera listens, and the sound follows it as it moves" {
+    try cameraListens(.flat);
+}
+
+test "audio: with no AudioListener the live 3D camera listens, and the sound follows it as it moves" {
+    if (comptime !profile.has3d) return error.SkipZigTest;
+    try cameraListens(.space);
+}
+
+test "audio: a positional source with no distances set uses the defaults of its kind: heard across a screen in 2D, across a few metres in 3D, silent far off" {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    {
+        var s = try Spatial(.flat, .listener).init(&files, .{ 0, 0 });
+        defer s.deinit();
+        const src = s.source(.{ 0, 320 }, .{ .asset = "level.wav", .loop = true, .positional = true });
+        try expectLevels(.{ 0.5 / 3.0, 0.5 / 3.0 }, s.settle());
+        s.move(src, .{ 0, 640 });
+        try expectLevels(.{ 0.5 / 9.0, 0.5 / 9.0 }, s.settle());
+        s.move(src, .{ 0, 2000 });
+        try expectLevels(.{ 0, 0 }, s.settle());
+    }
+    {
+        var s = try Spatial(.space, .listener).init(&files, .{ 0, 0 });
+        defer s.deinit();
+        const src = s.source(.{ 0, 5 }, .{ .asset = "level.wav", .loop = true, .positional = true });
+        const level: f32 = 0.5 * (0.2 - 0.02) / 0.98;
+        try expectLevels(.{ level, level }, s.settle());
+        s.move(src, .{ 0, 60 });
+        try expectLevels(.{ 0, 0 }, s.settle());
+    }
+}
+
+fn firstListenerWins(comptime dim: Dim) !void {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    var s = try Spatial(dim, .listener).init(&files, .{ 0, 0 });
+    defer s.deinit();
+    const w = s.h.ctx.world;
+    _ = switch (dim) {
+        .flat => w.spawn(.{ tr.Transform2D{ .pos = .{ .x = 1000 } }, audio.AudioListener{} }),
+        .space => w.spawn(.{ tr.Transform3D{ .pos = .{ .x = 1000 } }, audio.AudioListener{} }),
+    };
+    _ = s.source(.{ 300, 0 }, .{ .asset = "level.wav", .loop = true, .positional = true, .min_distance = 100, .max_distance = 1100, .rolloff = .linear });
+    try expectLevels(.{ 0, 0.4 }, s.settle());
+    try expectLevels(.{ 0, 0.4 }, s.settle());
+    const reports = report.of(w);
+    try std.testing.expectEqual(@as(usize, 1), reports.total);
+    try std.testing.expect(std.mem.find(u8, reports.last().?, "AudioListener") != null);
+}
+
+test "audio: with two 2D listeners the one with the lowest entity index listens, and the world reports it once" {
+    try firstListenerWins(.flat);
+}
+
+test "audio: with two 3D listeners the one with the lowest entity index listens, and the world reports it once" {
+    try firstListenerWins(.space);
+}
+
+fn silentLoopKeepsPlace(comptime dim: Dim) !void {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    var s = try Spatial(dim, .listener).init(&files, .{ 0, 0 });
+    defer s.deinit();
+    const src = s.source(.{ 0, 20 }, .{ .asset = "tone.wav", .loop = true, .positional = true, .min_distance = 1, .max_distance = 10 });
+    s.h.tick(1);
+    var far: [3000 * 2]f32 = undefined;
+    mixAll(s.h.ctx.audio, &far);
+    for (far) |x| try std.testing.expectEqual(@as(f32, 0), x);
+    try std.testing.expect(s.h.ctx.world.get(audio.AudioSource, src).?.playing);
+    s.move(src, .{ 0, 0.5 });
+    _ = s.settle();
+    var near: [1000 * 2]f32 = undefined;
+    mixAll(s.h.ctx.audio, &near);
+    for (0..1000) |i| {
+        const frame: f64 = @floatFromInt(3000 + s.out.len / 2 + i);
+        const want: f32 = @floatCast(0.5 * @sin(2 * std.math.pi * 440 * frame / 44100));
+        try std.testing.expectApproxEqAbs(want, near[i * 2], 2e-3);
+        try std.testing.expectApproxEqAbs(want, near[i * 2 + 1], 2e-3);
+    }
+}
+
+test "audio: a looping positional source beyond max_distance is silent and keeps its place, in 2D and 3D" {
+    try silentLoopKeepsPlace(.flat);
+    try silentLoopKeepsPlace(.space);
+}
+
+const listener_scene: [:0]const u8 =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .id = 1, .name = "ears", .components = .{ .Transform2D = .{}, .AudioListener = .{} } },
+    \\    .{ .id = 2, .name = "surf", .components = .{ .Transform2D = .{ .pos = .{ .x = -200 } }, .AudioSource = .{ .asset = "level.wav", .loop = true, .positional = true, .min_distance = 100, .max_distance = 600, .rolloff = .linear } } },
+    \\} }
+;
+
+test "audio: a scene holds an AudioListener and a positional AudioSource, saves them as written, and plays the source from where it is" {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    var h = try app.Harness(SpatialGame(.flat, .listener)).init(alloc, .{
+        .name = "audio-test",
+        .assets = false,
+        .asset_io = files.assets().io,
+        .audio = false,
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = listener_scene } },
+    });
+    defer h.deinit();
+    const text = try h.saveScene(alloc);
+    defer alloc.free(text);
+    for ([_][]const u8{ ".AudioListener = .{}", ".positional = true", ".min_distance = 100", ".max_distance = 600", ".rolloff = .linear" }) |want| {
+        try std.testing.expect(std.mem.find(u8, text, want) != null);
+    }
+    h.ctx.audio.open(.{ .on = true, .device = false });
+    h.tick(1);
+    var out: [2205 * 2]f32 = undefined;
+    mixAll(h.ctx.audio, &out);
+    try expectLevels(.{ 0.5 * 0.8, 0 }, .{ out[out.len - 2], out[out.len - 1] });
 }
