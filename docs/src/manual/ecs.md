@@ -32,7 +32,12 @@ A system is a function whose parameters say what it reads and writes:
   A pointer term is written and a value term is read. `ecs.With(T)` and
   `ecs.Without(T)` filter on a component without reading it.
 - `ecs.Res(T)` reads the resource `T`, and `ecs.ResMut(T)` writes it.
-  `world.insertResource(value)` adds one.
+  `world.insertResource(value)` adds one. `world.borrowResource(T, ptr)`
+  makes a value the world does not own a resource: the world never frees it.
+  The runner borrows the game into its world this way, as
+  [the app loop](app-loop.md#game-state-rules-and-systems) shows.
+- `ecs.EventWriter(T)` sends events of type `T`, and `ecs.EventReader(T)`
+  reads them, as [events](#events) describes.
 - `ecs.Lookup(.{ *Health, Transform2D })` reads and writes those components
   of any entity by handle.
 - A system that takes `*ecs.World` is exclusive and runs alone.
@@ -59,6 +64,35 @@ directly. They record spawns, destroys, adds and removes through
 The world applies the records after each phase, in system order and then in
 chunk order. A run does not depend on thread timing.
 
+## Events
+
+An event is a value that one system sends and others read.
+`world.addEvents(T)` adds the queue of `T`, `ecs.Events(T)`, as a resource. A
+system sends with an `ecs.EventWriter(T)` parameter and reads with an
+`ecs.EventReader(T)`:
+
+```zig
+{{#include ../../snippets/ecs.zig:events}}
+```
+
+- Each `world.update` ends by dropping the events that were already there
+  when the update before it ended. An event lives for the update it is sent in
+  and the next one.
+- A reader keeps its own cursor, so it reads each event once, and every reader
+  reads every event. A reader that runs after the sender reads the event in
+  the same tick. One that runs before the sender reads it in the next tick.
+- Writers of one type run one after another in system order, so the order of
+  the events does not depend on thread timing.
+- An event sent between updates, as from the game's `tick`, is read by every
+  reader in the next update.
+- Code outside the systems keeps an `ecs.Events(T).Cursor` and reads with
+  `world.resource(ecs.Events(T)).?.read(&cursor)`. It reads at least once
+  between two updates, or it misses events.
+- A world made again, by `ctx.reloadScene` or an editor rebuild, starts with
+  no events, and a cursor kept from the old world reads the new world's
+  queue from its oldest event. `ctx.scenes.change` keeps the world and its
+  events.
+
 ## System sets
 
 A set is a named group of systems in one phase, one of `ecs.Set`:
@@ -79,6 +113,8 @@ The engine's modules declare their order in their `install`:
 - The cameras run after `.transform`, `.physics`, `.game` and `.react`, and
   before `.view`.
 - `nav2d` and `nav3d` run before `.steering` and `.game`.
+- `anim` runs after `.game` and before `.skeleton`, so a `.game` system
+  reads the animation events of a tick on the next tick.
 - The audio sources run in `.view`, after `.transform`.
 
 A system that reads this tick's collision or animation events joins `.react`,

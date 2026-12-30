@@ -356,15 +356,15 @@ test "skel2d: a masked layer of the graph moves its bones and leaves the others 
     try std.testing.expectApproxEqAbs(@as(f32, 0.8 + 1.5707964), lower.angle(), 1e-3);
 }
 
-fn hitsThisTick(f: *Fx) u32 {
+fn hitsThisTick(f: *Fx, cursor: *ecs.Events(anim.Event).Cursor) u32 {
     var n: u32 = 0;
-    for (f.world.resource(anim.AnimEvents).?.all()) |ev| {
+    for (f.world.resource(ecs.Events(anim.Event)).?.read(cursor)) |ev| {
         if (ev.kind == .graph_event and std.mem.eql(u8, ev.name, "hit") and ev.entity.toBits() == f.arm(1).toBits()) n += 1;
     }
     return n;
 }
 
-test "skel2d: a clip event of a 2D graph is in AnimEvents on the tick its key is crossed, as for a graph stepped on its own" {
+test "skel2d: a clip event of a 2D graph is an anim event on the tick its key is crossed, as for a graph stepped on its own" {
     const f = try Fx.create(.{ .gpa = alloc, .clip = "", .graph = "r/events.animgraph", .count = 1, .threads = 0 });
     defer f.destroy();
     const an = f.world.resource(anim.Anim).?;
@@ -380,9 +380,10 @@ test "skel2d: a clip event of a 2D graph is in AnimEvents on the tick its key is
     }
     try std.testing.expect(want > 0);
     var seen: u32 = 0;
+    var cursor: ecs.Events(anim.Event).Cursor = .{};
     for (1..120) |i| {
         f.step(1);
-        if (hitsThisTick(f) > 0 and seen == 0) seen = @intCast(i);
+        if (hitsThisTick(f, &cursor) > 0 and seen == 0) seen = @intCast(i);
     }
     try std.testing.expectEqual(want, seen);
 }

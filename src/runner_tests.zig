@@ -1,3 +1,4 @@
+const anim = @import("anim/anim.zig");
 const app = @import("app.zig");
 const camera2d = @import("camera2d/camera2d.zig");
 const ecs = @import("ecs/ecs.zig");
@@ -657,9 +658,10 @@ fn touchEvents(comptime collisions: []const u8) !usize {
     });
     defer h.deinit();
     var n: usize = 0;
+    var cursor: ecs.Events(physics2d.Event).Cursor = .{};
     for (0..3) |_| {
         h.tick(1);
-        for (h.ctx.world.resource(physics2d.CollisionEvents).?.all()) |ev| n += @intFromBool(ev.kind == .trigger_enter);
+        for (h.ctx.world.resource(ecs.Events(physics2d.Event)).?.read(&cursor)) |ev| n += @intFromBool(ev.kind == .trigger_enter);
     }
     return n;
 }
@@ -697,4 +699,137 @@ test "project: a game whose file has collisions and whose physics has another ma
     var fitting = try app.Harness(TouchGame).init(std.testing.allocator, .{ .name = "touch-test", .files = files, .assets = false, .audio = false });
     fitting.deinit();
     try std.testing.expect(!log.endExpectedErr());
+}
+
+const Hit = struct { tick: u32 };
+
+const Ticks = struct {
+    list: [16]u32 = @splat(0),
+    n: usize = 0,
+
+    fn add(t: *Ticks, v: u32) void {
+        t.list[t.n] = v;
+        t.n += 1;
+    }
+
+    fn all(t: *const Ticks) []const u32 {
+        return t.list[0..t.n];
+    }
+};
+
+const EventGame = struct {
+    ticks: u32 = 0,
+    early: Ticks = .{},
+    late: Ticks = .{},
+    outside: Ticks = .{},
+    cursor: ecs.Events(Hit).Cursor = .{},
+    reload_at: u32 = 0,
+    change_at: u32 = 0,
+
+    pub fn install(ctx: *app.Ctx) void {
+        ctx.world.addEvents(Hit);
+        ctx.world.addSystem(.update, readEarly);
+        ctx.world.addSystem(.update, sendHit);
+        ctx.world.addSystem(.update, readLate);
+    }
+
+    pub fn tick(g: *EventGame, ctx: *app.Ctx, _: f32) void {
+        g.ticks += 1;
+        for (ctx.world.resource(ecs.Events(Hit)).?.read(&g.cursor)) |hit| g.outside.add(hit.tick);
+        if (g.ticks == g.reload_at) ctx.reloadScene();
+        if (g.ticks == g.change_at) _ = ctx.scenes.change("scenes/two.scene", .{}) catch |err| std.debug.panic("change: {s}", .{@errorName(err)});
+    }
+
+    fn sendHit(out: ecs.EventWriter(Hit), game: ecs.Res(EventGame)) void {
+        out.send(.{ .tick = game.get().ticks });
+    }
+
+    fn readEarly(in: ecs.EventReader(Hit), game: ecs.ResMut(EventGame)) void {
+        for (in.read()) |hit| game.get().early.add(hit.tick);
+    }
+
+    fn readLate(in: ecs.EventReader(Hit), game: ecs.ResMut(EventGame)) void {
+        for (in.read()) |hit| game.get().late.add(hit.tick);
+    }
+};
+
+fn eventHarness() !app.Harness(EventGame) {
+    var o = change_options;
+    o.name = "event-test";
+    return app.Harness(EventGame).init(std.testing.allocator, o);
+}
+
+test "events: a system after the sender reads an event in its tick, one before it on the next, and code outside the systems before the next update; each reads it once" {
+    var h = try eventHarness();
+    defer h.deinit();
+    h.tick(3);
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3 }, h.game.late.all());
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2 }, h.game.early.all());
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2 }, h.game.outside.all());
+    h.tick(1);
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3, 4 }, h.game.late.all());
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3 }, h.game.early.all());
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3 }, h.game.outside.all());
+}
+
+test "events: ctx.reloadScene makes a world with no events, and the systems of the new world reach the game" {
+    var h = try eventHarness();
+    defer h.deinit();
+    h.game.reload_at = 3;
+    h.tick(5);
+    try std.testing.expect(h.ctx.world.resource(EventGame).? == h.game);
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3, 4, 5 }, h.game.late.all());
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 4 }, h.game.early.all());
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 4 }, h.game.outside.all());
+}
+
+test "events: ctx.scenes.change keeps the world, so an event sent before the change is read after it" {
+    var h = try eventHarness();
+    defer h.deinit();
+    h.game.change_at = 3;
+    h.tick(5);
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3, 4, 5 }, h.game.late.all());
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3, 4 }, h.game.early.all());
+    try std.testing.expectEqualSlices(u32, &.{ 1, 2, 3, 4 }, h.game.outside.all());
+}
+
+const AnimOrderGame = struct {
+    ticks: u32 = 0,
+    game_read: u32 = 0,
+    react_read: u32 = 0,
+
+    pub fn install(ctx: *app.Ctx) void {
+        anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
+        ctx.world.addSystem(.update, readInGame);
+        ctx.world.addSystemIn(.update, .react, "test.readInReact", readInReact);
+    }
+
+    pub fn tick(g: *AnimOrderGame, ctx: *app.Ctx, _: f32) void {
+        g.ticks += 1;
+        if (g.ticks != 1) return;
+        var cmd = ctx.world.commands();
+        _ = ctx.world.resource(anim.Anim).?.after(&cmd, 0.1, .{ .tag = 3 });
+    }
+
+    fn readInGame(in: ecs.EventReader(anim.Event), game: ecs.ResMut(AnimOrderGame)) void {
+        for (in.read()) |ev| if (ev.kind == .call_done) {
+            game.get().game_read = game.get().ticks;
+        };
+    }
+
+    fn readInReact(in: ecs.EventReader(anim.Event), game: ecs.ResMut(AnimOrderGame)) void {
+        for (in.read()) |ev| if (ev.kind == .call_done) {
+            game.get().react_read = game.get().ticks;
+        };
+    }
+};
+
+test "anim: a .game system added after anim.install reads an animation event on the tick after the step sends it" {
+    var o = change_options;
+    o.name = "anim-order-test";
+    var h = try app.Harness(AnimOrderGame).init(std.testing.allocator, o);
+    defer h.deinit();
+    h.tick(10);
+    try std.testing.expect(h.game.react_read > 0);
+    try std.testing.expectEqual(h.game.react_read + 1, h.game.game_read);
 }

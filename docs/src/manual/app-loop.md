@@ -126,6 +126,31 @@ A scene that does not load prints `file:line:column: error: ...` and exits
 with code 1. In the editor the error goes to the console and the scene that
 was open comes back.
 
+## Game state, rules and systems
+
+A game that grows past a few entities splits its code this way:
+
+- The game struct holds the state of the whole run: the score, the round,
+  the settings. It keeps it across `ctx.reloadScene`, which makes the world
+  again.
+- Components hold the state of one entity: where a coin is and what it is
+  worth.
+- Systems hold the rules. A system reaches the game with `e.ecs.Res(Game)`
+  or `e.ecs.ResMut(Game)`: from `create` on, the game is a resource of the
+  world, and the runner adds it again to every world it makes.
+- Events carry what happened from the system that saw it to the systems
+  that act on it, as [ECS](ecs.md#events) describes.
+- `tick` keeps the work that needs `ctx`: input, scene changes, quitting.
+
+```zig
+{{#include ../../snippets/app-loop.zig:layout}}
+```
+
+`run`, `collect` and `count` share data, so they run in the order they were
+added, and `count` reads each `Collected` in the tick it is sent. A game that
+owns its world makes the game a resource itself, with
+`world.borrowResource(Game, g)` on each world it makes.
+
 ## Reports
 
 `enginex.report` records the problems that a loader, a system or the game

@@ -181,6 +181,7 @@ pub const Game = struct {
     device: Device = .none,
     stick: m.Vec2 = .{},
     gestures: u32 = 0,
+    anim_events: ecs.Events(anim.Event).Cursor = .{},
     mouse_locked: bool = false,
     gpa: std.mem.Allocator,
 
@@ -327,7 +328,7 @@ pub const Game = struct {
             g.world.resource(Controls).?.* = ctl;
         }
         g.world.update(dt);
-        for (g.world.resource(anim.AnimEvents).?.all()) |ev| {
+        for (g.world.resource(ecs.Events(anim.Event)).?.read(&g.anim_events)) |ev| {
             if (ev.kind == .graph_event and std.mem.eql(u8, ev.name, "gesture")) g.gestures += 1;
         }
     }

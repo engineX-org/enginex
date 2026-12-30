@@ -55,7 +55,8 @@ test "a body that enters a trigger raises a trigger event, as src/project.zon le
         \\} }
     );
     h.tick(1);
-    const events = h.ctx.world.resource(e.physics2d.CollisionEvents).?.all();
+    var cursor: e.ecs.Events(e.physics2d.Event).Cursor = .{};
+    const events = h.ctx.world.resource(e.ecs.Events(e.physics2d.Event)).?.read(&cursor);
     try std.testing.expectEqual(@as(usize, 1), events.len);
     try std.testing.expectEqual(e.physics2d.EventKind.trigger_enter, events[0].kind);
 }

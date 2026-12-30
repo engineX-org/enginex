@@ -49,6 +49,7 @@ const Run = struct {
     hashes: [total_ticks]u64 = undefined,
     swings: [8]u32 = undefined,
     swing_n: usize = 0,
+    anim_events: ecs.Events(anim.Event).Cursor = .{},
     palette: [render3d.anim.max_joints]Rows = undefined,
     palette_n: usize = 0,
     path_at_jump: [3][16]u8 = undefined,
@@ -71,7 +72,7 @@ const Run = struct {
         var hs: StateHash = .{};
         g2.hashInto(&hs);
         if (r.tick <= total_ticks) r.hashes[r.tick - 1] = hs.final();
-        for (r.sim.world.resource(anim.AnimEvents).?.all()) |ev| {
+        for (r.sim.world.resource(ecs.Events(anim.Event)).?.read(&r.anim_events)) |ev| {
             if (ev.kind == .graph_event and ev.entity.toBits() == r.ent.toBits() and std.mem.eql(u8, ev.name, "swing")) {
                 if (r.swing_n < r.swings.len) r.swings[r.swing_n] = r.tick;
                 r.swing_n += 1;

@@ -23,7 +23,7 @@
 //!     }) }
 //!
 //! The physics raises the touch: the entity needs a body and a collider, and its layer has to touch the
-//! other's. `physics2d.CollisionEvents` and `physics3d.CollisionEvents` say which pairs raise events.
+//! other's. `physics2d.Event` and `physics3d.Event` say which pairs raise events.
 const anim = @import("anim/anim.zig");
 const ecs = @import("ecs/ecs.zig");
 const pick = @import("scene/pick.zig");

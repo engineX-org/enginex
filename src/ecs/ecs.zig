@@ -29,6 +29,11 @@ pub const Without = query_mod.Without;
 
 pub const Commands = @import("commands.zig").Commands;
 
+const events = @import("events.zig");
+pub const Events = events.Events;
+pub const EventWriter = events.EventWriter;
+pub const EventReader = events.EventReader;
+
 const system = @import("system.zig");
 pub const Phase = system.Phase;
 pub const Set = system.Set;

@@ -509,7 +509,7 @@ fn wolfSystem(w: *ecs.World) void {
 
 // ------------------------------------------------------------------------------ crystals
 
-fn crystalSystem(w: *ecs.World) void {
+fn crystalSystem(w: *ecs.World, collisions: ecs.EventReader(p3.Event)) void {
     const st = w.resource(Stats).?;
     st.ticks += 1;
     const time: f32 = @as(f32, @floatFromInt(st.ticks)) / 60.0;
@@ -521,9 +521,8 @@ fn crystalSystem(w: *ecs.World) void {
         }
     }
     // Collect: a hero that entered a crystal's sensor (events of the last tick).
-    const evs = w.resource(p3.CollisionEvents) orelse return;
     var cmd = w.commands();
-    for (evs.all()) |ev| {
+    for (collisions.read()) |ev| {
         if (ev.kind != .trigger_enter) continue;
         if (!w.has(Crystal, ev.a)) continue;
         const h = w.get(Hero, ev.b) orelse continue;

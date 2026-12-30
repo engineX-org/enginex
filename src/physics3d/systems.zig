@@ -491,8 +491,8 @@ pub fn collectEvents(w: *ecs.World) void {
     const z = prof.zone("physics3d.events");
     defer z.end();
     const p = resourceOf(w);
-    const out = w.resource(events.CollisionEvents) orelse @panic("physics3d: CollisionEvents is not installed");
-    const list = &out.list;
+    const queue = w.resource(ecs.Events(events.Event)) orelse @panic("physics3d: the queue of collision events is not installed");
+    const list = &p.tick_events;
     list.clearRetainingCapacity();
 
     // Contact changes arrive from any thread in any order. Sorted, they update the pair table the
@@ -565,6 +565,7 @@ pub fn collectEvents(w: *ecs.World) void {
 
     std.mem.sort(events.Event, list.items, {}, events.Event.lessThan);
 
+    for (list.items) |ev| queue.send(ev);
     for (list.items) |ev| {
         if (!w.isAlive(ev.a) or !w.isAlive(ev.b)) continue;
         script.runEventHooks(w, ev.kind, ev.a, ev.b);

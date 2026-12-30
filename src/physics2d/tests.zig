@@ -477,10 +477,11 @@ test "ecs: physics a character walking through a trigger raises one enter and on
 
     var enters: u32 = 0;
     var exits: u32 = 0;
+    var cursor: ecs.Events(physics2d.Event).Cursor = .{};
     for (0..200) |_| {
         drive(&w, hero, 100);
         w.update(dt);
-        for (w.resource(physics2d.CollisionEvents).?.all()) |ev| {
+        for (w.resource(ecs.Events(physics2d.Event)).?.read(&cursor)) |ev| {
             switch (ev.kind) {
                 .trigger_enter => {
                     enters += 1;

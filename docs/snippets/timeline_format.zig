@@ -35,8 +35,8 @@ const options: e.app.Options = .{
     .audio = false,
 };
 
-fn has(world: *e.ecs.World, kind: anim.EventKind, name: []const u8) bool {
-    for (world.resource(anim.AnimEvents).?.all()) |ev| {
+fn has(world: *e.ecs.World, cursor: *e.ecs.Events(anim.Event).Cursor, kind: anim.EventKind, name: []const u8) bool {
+    for (world.resource(e.ecs.Events(anim.Event)).?.read(cursor)) |ev| {
         if (ev.kind == kind and std.mem.eql(u8, ev.name, name)) return true;
     }
     return false;
@@ -49,10 +49,11 @@ test "timeline format: the door timeline moves the door, a child's lamp and a na
     const door = h.ctx.scenes.first().?.find(1).?;
     const lamp = h.ctx.scenes.first().?.find(3).?;
     const camera = h.ctx.scenes.first().?.find(4).?;
+    var cursor: e.ecs.Events(anim.Event).Cursor = .{};
     var opened = false;
     for (0..60) |_| {
         h.tick(1);
-        opened = opened or has(w, .timeline_event, "opened");
+        opened = opened or has(w, &cursor, .timeline_event, "opened");
     }
     try std.testing.expect(opened);
     try std.testing.expect(w.get(Door, door).?.open);
@@ -62,7 +63,7 @@ test "timeline format: the door timeline moves the door, a child's lamp and a na
     var done = false;
     for (0..60) |_| {
         h.tick(1);
-        done = done or has(w, .timeline_done, "");
+        done = done or has(w, &cursor, .timeline_done, "");
     }
     try std.testing.expect(done);
     try std.testing.expectApproxEqAbs(@as(f32, 0), w.get(Transform3D, door).?.pos.y, 1e-4);

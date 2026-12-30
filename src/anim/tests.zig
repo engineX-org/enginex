@@ -18,6 +18,7 @@ const Quat = m3.Quat;
 const Color = m.Color;
 
 const dt: f32 = 1.0 / 60.0;
+const AnimEvents = ecs.Events(anim.Event);
 
 const Inner = struct { a: f32 = 0 };
 
@@ -264,6 +265,8 @@ const Fx = struct {
     loaded: ?scene.LoadResult = null,
     tick: u32 = 0,
     gpa: std.mem.Allocator,
+    cursor: AnimEvents.Cursor = .{},
+    last: []const anim.Event = &.{},
 
     fn create(o: struct { gpa: std.mem.Allocator, text: ?[:0]const u8, pad: usize = 0 }) !*Fx {
         const f = try o.gpa.create(Fx);
@@ -294,11 +297,12 @@ const Fx = struct {
     }
 
     fn events(f: *Fx) []const anim.Event {
-        return f.world.resource(anim.AnimEvents).?.all();
+        return f.last;
     }
 
     fn step(f: *Fx) void {
         f.world.update(dt);
+        f.last = f.world.resource(AnimEvents).?.read(&f.cursor);
         f.tick += 1;
     }
 
@@ -1331,6 +1335,7 @@ const Counter = struct {
 
 fn stepScaled(f: *Fx, scaled: f32) void {
     f.world.updateScaled(scaled, dt);
+    f.last = f.world.resource(AnimEvents).?.read(&f.cursor);
     f.tick += 1;
 }
 
@@ -1587,9 +1592,10 @@ test "anim: a call and a tween made by a system before the step in the same phas
     w.addSystem(.update, Maker.call);
     anim.install(&w, .{ .registry = &reg, .source = embedded.source() });
     var fired: u32 = 0;
+    var cursor: AnimEvents.Cursor = .{};
     for (1..61) |tick| {
         w.update(dt);
-        for (w.resource(anim.AnimEvents).?.all()) |ev| if (ev.kind == .call_done) {
+        for (w.resource(AnimEvents).?.read(&cursor)) |ev| if (ev.kind == .call_done) {
             fired = @intCast(tick);
         };
     }
@@ -1601,9 +1607,10 @@ test "anim: a call and a tween made by a system before the step in the same phas
     w2.addSystem(.update, Maker.tween);
     anim.install(&w2, .{ .registry = &reg, .source = embedded.source() });
     var done: u32 = 0;
+    var cursor2: AnimEvents.Cursor = .{};
     for (1..61) |tick| {
         w2.update(dt);
-        for (w2.resource(anim.AnimEvents).?.all()) |ev| if (ev.kind == .tween_done) {
+        for (w2.resource(AnimEvents).?.read(&cursor2)) |ev| if (ev.kind == .tween_done) {
             done = @intCast(tick);
         };
     }
@@ -1699,8 +1706,8 @@ test "anim: two Scenes on one world get distinct scopes, so each scene's #Gate b
 
 const SeenEvents = struct { count: usize = 0 };
 
-fn recordSeenEvents(w: *ecs.World) void {
-    w.resource(SeenEvents).?.count = w.resource(anim.AnimEvents).?.all().len;
+fn recordSeenEvents(in: ecs.EventReader(anim.Event), seen: ecs.ResMut(SeenEvents)) void {
+    seen.get().count = in.read().len;
 }
 
 test "anim: a system in the set .react added before anim.install sees the events of the tick they happen in" {
@@ -1713,9 +1720,10 @@ test "anim: a system in the set .react added before anim.install sees the events
     var cmd = w.commands();
     _ = w.resource(anim.Anim).?.after(&cmd, 0.5, .{ .tag = 7 });
     var fired: usize = 0;
+    var cursor: AnimEvents.Cursor = .{};
     for (0..60) |_| {
         w.update(dt);
-        const now = w.resource(anim.AnimEvents).?.all().len;
+        const now = w.resource(AnimEvents).?.read(&cursor).len;
         try std.testing.expectEqual(now, w.resource(SeenEvents).?.count);
         fired += now;
     }

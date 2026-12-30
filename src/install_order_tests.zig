@@ -157,8 +157,8 @@ test "ecs: installDefaults in a 2D build gives a world that propagates transform
 
 const SeenCollisions = struct { count: usize = 0 };
 
-fn recordSeenCollisions(w: *ecs.World) void {
-    w.resource(SeenCollisions).?.count = w.resource(physics2d.CollisionEvents).?.all().len;
+fn recordSeenCollisions(in: ecs.EventReader(physics2d.Event), seen: ecs.ResMut(SeenCollisions)) void {
+    seen.get().count = in.read().len;
 }
 
 fn reactionsMatch(react_set: bool) !bool {
@@ -175,9 +175,10 @@ fn reactionsMatch(react_set: bool) !bool {
     _ = w.spawn(.{ Transform2D{ .pos = .{ .x = 100, .y = 100 } }, Body2D{ .kind = .dynamic }, Collider{ .shape = .{ .circle = 8 }, .layer = .hero } });
     var saw_events = false;
     var all_match = true;
+    var cursor: ecs.Events(physics2d.Event).Cursor = .{};
     for (0..120) |_| {
         w.update(dt);
-        const now = w.resource(physics2d.CollisionEvents).?.all().len;
+        const now = w.resource(ecs.Events(physics2d.Event)).?.read(&cursor).len;
         if (now > 0) saw_events = true;
         if (now != w.resource(SeenCollisions).?.count) all_match = false;
     }

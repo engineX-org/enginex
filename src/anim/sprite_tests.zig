@@ -130,6 +130,8 @@ const Fx = struct {
     loaded: scene.LoadResult,
     tick: u32 = 0,
     gpa: std.mem.Allocator,
+    cursor: ecs.Events(anim.Event).Cursor = .{},
+    last: []const anim.Event = &.{},
 
     fn createClip(clip: []const u8) !*Fx {
         const with = try alloc.print(".clip = \"{s}\"", .{clip});
@@ -178,11 +180,12 @@ const Fx = struct {
     }
 
     fn events(f: *Fx) []const anim.Event {
-        return f.world.resource(anim.AnimEvents).?.all();
+        return f.last;
     }
 
     fn step(f: *Fx) void {
         f.world.update(dt);
+        f.last = f.world.resource(ecs.Events(anim.Event)).?.read(&f.cursor);
         f.tick += 1;
     }
 

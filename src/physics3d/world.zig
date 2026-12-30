@@ -2,6 +2,7 @@
 //! event bookkeeping, plus the queries on it.
 const cfg = @import("../ecs/config.zig");
 const components = @import("components.zig");
+const events = @import("events.zig");
 const fileio = @import("../fileio.zig");
 const jc = @import("joltc");
 const jobs = @import("../ecs/jobs.zig");
@@ -247,6 +248,7 @@ pub const Physics3D = struct {
     dormant: std.ArrayList(PairKey) = .empty,
     /// Contact changes found by Jolt callbacks, one list per thread.
     raw: []std.ArrayList(RawEvent),
+    tick_events: std.ArrayList(events.Event) = .empty,
     /// Bodies that woke or fell asleep in the last step, one list per thread.
     acts: []std.ArrayList(ActEvent),
     obj_filters: []*jc.JPH_ObjectLayerFilter,
@@ -379,6 +381,7 @@ pub const Physics3D = struct {
         p.infos.deinit(gpa);
         p.pairs.deinit(gpa);
         p.dormant.deinit(gpa);
+        p.tick_events.deinit(gpa);
         for (p.raw) |*l| l.deinit(gpa);
         for (p.acts) |*l| l.deinit(gpa);
         gpa.free(p.raw);

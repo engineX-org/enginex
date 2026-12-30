@@ -1,30 +1,18 @@
-//! Collision and trigger events of one tick.
 const cfg = @import("../ecs/config.zig");
+const profile = @import("../profile.zig");
 const script = @import("../ecs/script.zig");
-const std = @import("std");
 
 pub const Entity = cfg.Entity;
 pub const EventKind = script.EventKind;
 
 /// One event between two entities. For `trigger_*` events `a` is the trigger and `b` the entity that
 /// entered or left it; for `collision_*` events the pair is ordered by entity bits.
-pub const Event = struct {
-    kind: EventKind,
-    a: Entity,
-    b: Entity,
-
-    pub fn lessThan(_: void, x: Event, y: Event) bool {
-        if (x.kind != y.kind) return @backingInt(x.kind) < @backingInt(y.kind);
-        if (x.a.toBits() != y.a.toBits()) return x.a.toBits() < y.a.toBits();
-        return x.b.toBits() < y.b.toBits();
-    }
-};
-
-/// Resource with the events of the last tick, in a fixed order: by kind (collision enter, collision
-/// exit, trigger enter, trigger exit), then by entity bits. It is rebuilt every tick in
-/// `.post_update`, after the physics step, so systems in the set `.react`
-/// (`addSystemIn(.post_update, .react, "name", f)`) and everything in `.render_extract` see this tick's events,
-/// whatever order the systems were added in; systems that run earlier see the previous tick's.
+///
+/// `physics2d.install` adds the queue `ecs.Events(Event)` (`ecs/events.zig`). Every tick the physics sends its
+/// events there in `.post_update`, after the step, in a fixed order: by kind (collision enter, collision exit,
+/// trigger enter, trigger exit), then by entity bits. Systems in the set `.react`
+/// (`addSystemIn(.post_update, .react, "name", f)`) and everything in `.render_extract` read this tick's events,
+/// whatever order the systems were added in; systems that run earlier read them on the next tick.
 ///
 /// What produces events:
 ///   - collisions between a dynamic body and anything else (Box2D contact begin and end events),
@@ -35,14 +23,22 @@ pub const Event = struct {
 ///     layers meet.
 /// Not produced: collisions between two kinematic or character bodies, between a static body and a
 /// kinematic one, and any event for a pair of which one entity was destroyed.
-pub const CollisionEvents = struct {
-    list: std.ArrayList(Event) = .empty,
+pub const Event = PairEvent(.@"2d");
 
-    pub fn all(self: *const CollisionEvents) []const Event {
-        return self.list.items;
-    }
+/// The event of the 2D or the 3D physics. Each has its own type, so each has its own queue in a world that has both.
+pub fn PairEvent(dims: profile.Dims) type {
+    return struct {
+        const Self = @This();
+        const physics = dims;
 
-    pub fn deinit(self: *CollisionEvents) void {
-        self.list.deinit(std.heap.c_allocator);
-    }
-};
+        kind: EventKind,
+        a: Entity,
+        b: Entity,
+
+        pub fn lessThan(_: void, x: Self, y: Self) bool {
+            if (x.kind != y.kind) return @backingInt(x.kind) < @backingInt(y.kind);
+            if (x.a.toBits() != y.a.toBits()) return x.a.toBits() < y.a.toBits();
+            return x.b.toBits() < y.b.toBits();
+        }
+    };
+}

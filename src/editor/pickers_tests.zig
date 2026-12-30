@@ -598,7 +598,8 @@ test "editor: a Tween whose value is not the field's kind, whose path names noth
     try doc.play();
     r.world().update(tick);
     var failed: usize = 0;
-    for (r.world().resource(anim.AnimEvents).?.all()) |ev| {
+    var cursor: ecs.Events(anim.Event).Cursor = .{};
+    for (r.world().resource(ecs.Events(anim.Event)).?.read(&cursor)) |ev| {
         if (ev.kind != .tween_failed) continue;
         failed += 1;
         try expectEqualStrings(mismatch[0..mismatch_len], ev.name);

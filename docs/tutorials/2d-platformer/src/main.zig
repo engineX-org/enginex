@@ -81,9 +81,10 @@ pub const Crystal = struct {
 pub const level_scene = "scenes/main.scene";
 pub const end_scene = "scenes/end.scene";
 
-/// True on the tick after the tweens that lift a crystal away have all ended.
-pub fn crystalLifted(world: *e.ecs.World) bool {
-    for (world.resource(e.anim.AnimEvents).?.all()) |ev| {
+/// True on the tick after the tweens that lift a crystal away have all ended. `cursor` is where the game is in
+/// the animation events.
+pub fn crystalLifted(world: *e.ecs.World, cursor: *e.ecs.Events(e.anim.Event).Cursor) bool {
+    for (world.resource(e.ecs.Events(e.anim.Event)).?.read(cursor)) |ev| {
         if (ev.kind == .group_done and world.get(Crystal, ev.target) != null) return true;
     }
     return false;
@@ -97,6 +98,7 @@ pub const Game = struct {
     pub const components = .{ Player, physics2d.Layers(Layer).Collider2D, Crystal };
 
     map: e.input.ActionMap(Act) = .{},
+    anim_events: e.ecs.Events(e.anim.Event).Cursor = .{},
     font: text.FontVar,
     gpa: std.mem.Allocator,
 
@@ -130,7 +132,7 @@ pub const Game = struct {
         if (g.map.justPressed(.quit)) ctx.quit(0);
         run(ctx.world, dt, .{ .x = g.map.axis(.left, .right), .jump = g.map.justPressed(.jump) });
         const ended = ctx.scenes.find(end_scene) != null;
-        const next: ?[]const u8 = if (crystalLifted(ctx.world)) end_scene else if (ended and g.map.justPressed(.again)) level_scene else null;
+        const next: ?[]const u8 = if (crystalLifted(ctx.world, &g.anim_events)) end_scene else if (ended and g.map.justPressed(.again)) level_scene else null;
         const path = next orelse return;
         _ = ctx.scenes.change(path, .{}) catch |err| ctx.report("cannot change to {s}: {t}", .{ path, err });
     }

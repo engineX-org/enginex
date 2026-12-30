@@ -586,8 +586,8 @@ pub fn collectEvents(w: *ecs.World) void {
     const z = prof.zone("physics2d.events");
     defer z.end();
     const p = resourceOf(w);
-    const out = w.resource(events.CollisionEvents) orelse @panic("physics2d: CollisionEvents is not installed");
-    const list = &out.list;
+    const queue = w.resource(ecs.Events(events.Event)) orelse @panic("physics2d: the queue of collision events is not installed");
+    const list = &p.tick_events;
     list.clearRetainingCapacity();
     for (p.thread_events) |*l| {
         list.appendSlice(gpa, l.items) catch @panic("physics2d: out of memory");
@@ -633,6 +633,7 @@ pub fn collectEvents(w: *ecs.World) void {
     // the entities only, so scripts see the same sequence for any worker count.
     std.mem.sort(events.Event, list.items, {}, events.Event.lessThan);
 
+    for (list.items) |ev| queue.send(ev);
     for (list.items) |ev| {
         if (!w.isAlive(ev.a) or !w.isAlive(ev.b)) continue;
         script.runEventHooks(w, ev.kind, ev.a, ev.b);

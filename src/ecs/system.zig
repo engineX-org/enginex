@@ -5,7 +5,8 @@
 //!     fn move(q: ecs.Query(.{ *Position, Velocity }), time: ecs.Res(Time), cmd: *ecs.Commands) void
 //!
 //! Queries and `Lookup`s (random access by entity) declare component access, `Res(T)` /
-//! `ResMut(T)` declare resource access. A system that takes `*World` is exclusive: it gets its
+//! `ResMut(T)` declare resource access, and `EventWriter(T)` / `EventReader(T)` write and read the queue
+//! `Events(T)` (`events.zig`). A system that takes `*World` is exclusive: it gets its
 //! own level and never runs beside another system. Use it for rare whole-world work. Per phase the
 //! scheduler orders systems into levels: a system lands one level after the last earlier system
 //! it conflicts with (a write overlapping the other's read or write of the same component or
@@ -13,6 +14,7 @@
 //! only depend on the registered systems, so they are computed once when the set changes.
 const cfg = @import("config.zig");
 const cmds = @import("commands.zig");
+const events = @import("events.zig");
 const prof = @import("prof.zig");
 const query_mod = @import("query.zig");
 const reg = @import("registry.zig");
@@ -128,6 +130,14 @@ fn isRes(T: type) bool {
     return isContainer(T) and @hasDecl(T, "ecs_res");
 }
 
+fn isEvents(T: type) bool {
+    return isContainer(T) and @hasDecl(T, "ecs_events");
+}
+
+fn hasState(T: type) bool {
+    return isQuery(T) or (isEvents(T) and !T.ecs_events);
+}
+
 const RunFn = *const fn (*World, *anyopaque, *cmds.Commands) void;
 
 pub const System = struct {
@@ -168,30 +178,30 @@ pub fn init(w: *World, comptime f: anytype) System {
     const info = @typeInfo(F).@"fn";
     const n = info.param_types.len;
 
-    const n_queries = comptime blk: {
+    const n_states = comptime blk: {
         var c: usize = 0;
         for (info.param_types) |maybe| {
-            if (isQuery(maybe.?)) c += 1;
+            if (hasState(maybe.?)) c += 1;
         }
         break :blk c;
     };
     // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
     const States = comptime blk: {
-        var tys: [n_queries]type = undefined;
+        var tys: [n_states]type = undefined;
         var k: usize = 0;
         for (info.param_types) |maybe| {
-            if (isQuery(maybe.?)) {
+            if (hasState(maybe.?)) {
                 tys[k] = maybe.?.State;
                 k += 1;
             }
         }
         break :blk @Tuple(&tys);
     };
-    const query_index = comptime blk: {
+    const state_index = comptime blk: {
         var out: [n]usize = @splat(0);
         var k: usize = 0;
         for (info.param_types, 0..) |maybe, i| {
-            if (isQuery(maybe.?)) {
+            if (hasState(maybe.?)) {
                 out[i] = k;
                 k += 1;
             }
@@ -207,7 +217,11 @@ pub fn init(w: *World, comptime f: anytype) System {
                 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
                 const P = maybe.?;
                 if (comptime isQuery(P)) {
-                    args[i] = P{ .world = world, .state = &st[query_index[i]] };
+                    args[i] = P{ .world = world, .state = &st[state_index[i]] };
+                } else if (comptime isEvents(P)) {
+                    const queue = world.resource(events.Events(P.Type)) orelse
+                        @panic("ecs: a system needs the events " ++ @typeName(P.Type) ++ " but World.addEvents never added them");
+                    args[i] = if (P.ecs_events) P{ .queue = queue } else P{ .queue = queue, .cursor = &st[state_index[i]] };
                 } else if (comptime isLookup(P)) {
                     args[i] = P{ .world = world };
                 } else if (comptime isRes(P)) {
@@ -219,7 +233,7 @@ pub fn init(w: *World, comptime f: anytype) System {
                 } else if (P == *World) {
                     args[i] = world;
                 } else {
-                    @compileError("unsupported system parameter " ++ @typeName(P) ++ "; use Query, Lookup, Res, ResMut, *Commands or *World");
+                    @compileError("unsupported system parameter " ++ @typeName(P) ++ "; use Query, Lookup, Res, ResMut, EventWriter, EventReader, *Commands or *World");
                 }
             }
             @call(.always_inline, f, args);
@@ -230,19 +244,21 @@ pub fn init(w: *World, comptime f: anytype) System {
             inline for (info.param_types, 0..) |maybe, i| {
                 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
                 const P = maybe.?;
-                if (comptime isQuery(P)) (P{ .world = world, .state = &st[query_index[i]] }).refresh();
+                if (comptime isQuery(P)) (P{ .world = world, .state = &st[state_index[i]] }).refresh();
             }
         }
 
         fn freeState(state_ptr: *anyopaque, alloc: std.mem.Allocator) void {
             const st: *States = @ptrCast(@alignCast(state_ptr));
-            inline for (0..n_queries) |k| st[k].deinit(alloc);
+            inline for (0..n_states) |k| {
+                if (comptime @hasDecl(@TypeOf(st[k]), "deinit")) st[k].deinit(alloc);
+            }
             alloc.destroy(st);
         }
     };
 
     const st = w.alloc.create(States) catch @panic("ecs: out of memory (system)");
-    inline for (0..n_queries) |k| st[k] = .{};
+    inline for (0..n_states) |k| st[k] = .{};
 
     var s: System = .{
         .id = w.next_system_id,
@@ -273,6 +289,9 @@ pub fn init(w: *World, comptime f: anytype) System {
         } else if (comptime isRes(P)) {
             const id = reg.resources.of(P.Type);
             if (P.ecs_res) s.res_write.set(id) else s.res_read.set(id);
+        } else if (comptime isEvents(P)) {
+            const id = reg.resources.of(events.Events(P.Type));
+            if (P.ecs_events) s.res_write.set(id) else s.res_read.set(id);
         }
     }
     return s;

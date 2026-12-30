@@ -49,10 +49,11 @@ fn once(gpa: std.mem.Allocator, workers: ?u32) !Result {
 
     var r: Result = .{};
     var tick: u32 = 0;
+    var cursor: ecs.Events(anim.Event).Cursor = .{};
     while (tick < 130) {
         sim.tick(dt);
         tick += 1;
-        for (w.resource(anim.AnimEvents).?.all()) |ev| switch (ev.kind) {
+        for (w.resource(ecs.Events(anim.Event)).?.read(&cursor)) |ev| switch (ev.kind) {
             .tween_done => {
                 r.door_done = tick;
                 r.door_y_at_done = bits(w.get(tr.Transform3D, door).?.pos.y);

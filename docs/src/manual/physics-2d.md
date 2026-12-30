@@ -56,9 +56,12 @@ A script component on the entity gets hooks:
 
 The hooks are `onCollisionEnter`, `onCollisionExit`, `onTriggerEnter` and
 `onTriggerExit`, and `go` may be left out. They run on the thread that owns the
-world, in a fixed order, on both entities of a pair. The same events are in the
-`CollisionEvents` resource, sorted by kind and then by entity. Systems in the
-set `.react` see this tick's events. Box2D reports dynamic contacts and trigger
+world, in a fixed order, on both entities of a pair. The same events go to the
+event queue `e.ecs.Events(physics2d.Event)`, sorted by kind and then by
+entity, and a system reads them with `e.ecs.EventReader(physics2d.Event)`, as
+[ECS](ecs.md#events) describes. Systems in the set `.react` read this tick's
+events, and systems that run before the physics read them on the next tick.
+Box2D reports dynamic contacts and trigger
 overlaps. The physics layer raises the contacts of characters with static and
 kinematic bodies itself, because Box2D makes none between kinematic bodies.
 
