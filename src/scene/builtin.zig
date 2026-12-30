@@ -22,6 +22,7 @@ const skel2d = @import("../skel2d.zig");
 const sprite2d = @import("../sprite2d.zig");
 const steering = @import("../steering/steering.zig");
 const tilemap2d = @import("../tilemap2d.zig");
+const timer = @import("../timer.zig");
 const transform = @import("../transform.zig");
 const render3d = if (profile.has3d) @import("../render3d/render3d.zig") else struct {};
 const physics3d = if (profile.has3d) @import("../physics3d/physics3d.zig") else struct {};
@@ -32,7 +33,7 @@ pub const builtin_components = if (profile.has3d) three_d ++ shared else shared;
 
 const shared = transform.components ++ camera2d.components ++ physics2d.components ++ sprite2d.components ++
     tilemap2d.components ++ lights2d.components ++ mesh2d.components ++ particles2d.components ++ skel2d.components ++
-    anim.components ++ nav2d.components ++ steering.components ++ audio.components ++ behaviour.components;
+    anim.components ++ timer.components ++ nav2d.components ++ steering.components ++ audio.components ++ behaviour.components;
 
 const three_d = if (profile.has3d) render3d.components ++ physics3d.components ++ nav3d.components else .{};
 
@@ -59,6 +60,7 @@ const shared_groups = [_]Group{
     .{ .module = "particles2d", .names = namesOf(particles2d.components) },
     .{ .module = "skel2d", .names = namesOf(skel2d.components) },
     .{ .module = "anim", .names = namesOf(anim.components) },
+    .{ .module = "timer", .names = namesOf(timer.components) },
     .{ .module = "nav2d", .names = namesOf(nav2d.components) },
     .{ .module = "steering", .names = namesOf(steering.components) },
     .{ .module = "audio", .names = namesOf(audio.components) },

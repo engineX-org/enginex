@@ -342,7 +342,7 @@ pub fn moveCharacters(w: *ecs.World) void {
     const z = prof.zone("physics3d.characters");
     defer z.end();
     const p = resourceOf(w);
-    const dt = w.dt;
+    const dt = w.time().dt;
     if (dt > 0) {
         const q = w.query(.{ *Transform3D, *Body3D, *CharacterState3D });
         var it = q.chunks();
@@ -377,7 +377,7 @@ fn integrate(q: Quat, w: Vec3, dt: f32) Quat {
 pub fn driveKinematics(w: *ecs.World) void {
     const z = prof.zone("physics3d.kinematics");
     defer z.end();
-    const dt = w.dt;
+    const dt = w.time().dt;
     if (dt <= 0) return;
     const p = resourceOf(w);
     const q = w.query(.{ *Transform3D, *Body3D });
@@ -410,8 +410,8 @@ pub fn driveKinematics(w: *ecs.World) void {
 pub fn stepWorld(w: *ecs.World) void {
     const z = prof.zone("physics3d.step");
     defer z.end();
-    if (w.dt <= 0) return;
-    resourceOf(w).step(w.dt);
+    if (w.time().dt <= 0) return;
+    resourceOf(w).step(w.time().dt);
 }
 
 /// Dynamic bodies that are awake: their new place and velocity go back to the ECS. Sleeping bodies

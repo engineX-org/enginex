@@ -71,7 +71,8 @@ Replace `Game` with this one:
 `components` lists `physics2d.Layers(Layer).Collider2D`, the collider type of
 these layers, so the scene file can name it as `Collider2D`. `install` adds the
 physics world next to
-the transforms, the camera, the sprites and the lights of `e.installDefaults`.
+the transforms, the camera, the sprites, the lights and the timers of
+`e.installDefaults`.
 Space, Up, W or the A button of a gamepad jumps.
 
 In `src/scenes/main.scene`, replace the crate entity with the player:

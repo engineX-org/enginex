@@ -35,7 +35,9 @@ A system is a function whose parameters say what it reads and writes:
   `world.insertResource(value)` adds one. `world.borrowResource(T, ptr)`
   makes a value the world does not own a resource: the world never frees it.
   The runner borrows the game into its world this way, as
-  [the app loop](app-loop.md#game-state-rules-and-systems) shows.
+  [the app loop](app-loop.md#game-state-rules-and-systems) shows. Every
+  world has the resource `ecs.Time`, the time of the tick, as
+  [Time, timers and pause](time.md) describes.
 - `ecs.EventWriter(T)` sends events of type `T`, and `ecs.EventReader(T)`
   reads them, as [events](#events) describes.
 - `ecs.Lookup(.{ *Health, Transform2D })` reads and writes those components
@@ -95,13 +97,13 @@ system sends with an `ecs.EventWriter(T)` parameter and reads with an
 
 ## System sets
 
-A set is a named group of systems in one phase, one of `ecs.Set`:
+A set is a named group of systems in one phase, one of `ecs.Set`: `.time`,
 `.transform`, `.assets`, `.nav`, `.steering`, `.anim`, `.skeleton`, `.game`,
-`.physics`, `.react`, `.camera` and `.view`. Sets order whole groups of
+`.physics`, `.react`, `.camera`, `.view` and `.ui`. Sets order whole groups of
 systems, so the order a game installs its modules in does not matter.
-`world.addSystem(phase, f)` puts a system in `.game`.
-`world.addSystemIn(phase, set, "name", f)` puts it in another set, and
-`world.configureSet` declares the order:
+`world.addSystem(phase, f)` puts a system in `.game`. `world.addSystemIn(phase,
+set, "name", f)` puts it in another set, and `world.configureSet` declares the
+order:
 
 ```zig
 {{#include ../../snippets/ecs.zig:sets}}
@@ -115,6 +117,7 @@ The engine's modules declare their order in their `install`:
 - `nav2d` and `nav3d` run before `.steering` and `.game`.
 - `anim` runs after `.game` and before `.skeleton`, so a `.game` system
   reads the animation events of a tick on the next tick.
+- The timers run in `.time`, before `.game`.
 - The audio sources run in `.view`, after `.transform`.
 
 A system that reads this tick's collision or animation events joins `.react`,

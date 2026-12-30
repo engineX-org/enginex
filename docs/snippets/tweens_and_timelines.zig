@@ -58,21 +58,7 @@ fn fadeOut(world: *e.ecs.World, any_entity: e.ecs.Entity) !void {
 }
 // ANCHOR_END: fade
 
-const Action = enum(u32) { respawn = 1 };
-
-// ANCHOR: after
-fn respawnLater(world: *e.ecs.World) u32 {
-    const an = world.resource(anim.Anim).?;
-    var cmd = world.commands();
-    return an.after(&cmd, 1.2, .{ .tag = @backingInt(Action.respawn) });
-}
-
-fn keepPlaying(world: *e.ecs.World, call: u32) void {
-    world.resource(anim.Anim).?.cancelCall(call);
-}
-// ANCHOR_END: after
-
-const Seen = struct { opened: u32 = 0, groups: u32 = 0, respawns: u32 = 0, keys: u32 = 0 };
+const Seen = struct { opened: u32 = 0, groups: u32 = 0, keys: u32 = 0 };
 
 // ANCHOR: events
 fn react(in: e.ecs.EventReader(anim.Event), out: e.ecs.ResMut(Seen)) void {
@@ -82,9 +68,6 @@ fn react(in: e.ecs.EventReader(anim.Event), out: e.ecs.ResMut(Seen)) void {
             seen.opened += 1;
         },
         .group_done => seen.groups += 1,
-        .call_done => if (ev.tag == @backingInt(Action.respawn)) {
-            seen.respawns += 1;
-        },
         .timeline_event => if (std.mem.eql(u8, ev.name, "opened")) {
             seen.keys += 1;
         },
@@ -138,20 +121,14 @@ test "tweens: a sequence ends with one group_done after the sum of its steps" {
     try std.testing.expectEqual(@as(u32, 1), seen.groups);
 }
 
-test "tweens: a named entity's field is reached from any entity, and a delayed call fires or is cancelled" {
+test "tweens: a named entity's field is reached from any entity" {
     var h = try e.app.Harness(Game).init(gpa, options);
     defer h.deinit();
     const w = h.ctx.world;
     const door = h.ctx.scenes.first().?.find(1).?;
     try fadeOut(w, door);
-    const first = respawnLater(w);
-    const second = respawnLater(w);
-    keepPlaying(w, second);
-    _ = first;
-    const seen = h.ctx.world.resource(Seen).?;
-    h.tick(72);
+    h.tick(30);
     try std.testing.expectEqual(@as(f32, 1), w.get(Fade, h.ctx.scenes.first().?.find(2).?).?.alpha);
-    try std.testing.expectEqual(@as(u32, 1), seen.respawns);
 }
 
 test "tweens: a looping timeline player fires its event keys once a lap" {

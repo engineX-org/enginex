@@ -144,7 +144,7 @@ then `world.update`:
 | Phase | Systems |
 |---|---|
 | `.pre_update` | `transform.savePrev2D` (`PrevTransform2D`, for render interpolation), `transform.propagate2D` |
-| `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead`, then the engine's particles and `anim` (tweens and delayed calls) |
+| `.update` | checkpoints, hazards, pickups, rocks, flicker, light fades, `heroPre`, `enemyThink`, `holdDead`, then the engine's particles and `anim` (tweens); the engine's timers run first, in the set `.time` |
 | `.post_update` | `transform.propagate2D`, the physics systems (and `propagate2D` again), then `heroPost`, `scarfStep`, `enemyPost`, planks, relic bob, the camera system, camera-following motes |
 
 Game systems all take `ResMut(GameRef)`, so they run one after another in
@@ -157,9 +157,9 @@ before the move and read `CharacterState2D` after it. Collision layers: `world`,
 `one_way`, `player`,
 `enemy`, `hazard`; the hero and the enemies collide with `world` and `one_way`
 and not with each other.
-The screen fades, HUD alphas, music volumes and the flash are fields of the `ScreenFx` component on one entity, tweened by path with `anim`. Delayed calls (respawn, bridge collapse, hit-stop end) are `Anim.after` calls whose `call_done` events the game handles after the world update, changing the world
+The screen fades, HUD alphas, music volumes and the flash are fields of the `ScreenFx` component on one entity, tweened by path with `anim`. Delayed actions (respawn, bridge collapse, hit-stop end) are timers made with `timer.Timers.after`, whose `timer.Fired` events the game handles after the world update, changing the world
 directly; systems and the
-story record changes through `ecs.Commands`. While the game is paused (Esc) the world is not updated, so anim stops with it: a fade or a hit-stop end that falls in a pause waits until the game resumes.
+story record changes through `ecs.Commands`. While the game is paused (Esc) the world is not updated, so anim and the timers stop with it: a fade or a hit-stop end that falls in a pause waits until the game resumes.
 
 Draw order does not depend on the ECS. A query visits archetypes in the order they were made, which
 shifts when a component gets its id or an entity changes shape, and draws at equal z keep

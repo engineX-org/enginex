@@ -258,7 +258,7 @@ fn dropOld(h: *Hist) void {
 
 /// The system of the `.post_update` phase: the entities' world places are final there.
 pub fn system(w: *ecs.World) void {
-    Trails.of(w).advance(w, w.dt);
+    Trails.of(w).advance(w, w.time().dt);
 }
 
 pub const Info = struct {

@@ -106,7 +106,8 @@ template has `{{name}}`, and the file name of the render graph where it has
 - `Mover` is a component of the game. `Game.components` lists it, so the scene
   file can name it.
 - `install` calls `e.installDefaults`, which adds the transforms, the 2D
-  camera, the sprites and the 2D lights to the world before the scene loads.
+  camera, the sprites, the 2D lights and the
+  [timers](../manual/time.md#timers) to the world before the scene loads.
 - `install` also installs the 2D physics. `Layer` names the collision layers,
   `Game.components` lists the `Collider2D` made with them, and
   `src/project.zon` says which layers touch. An entity with a `Body2D` and a

@@ -446,7 +446,7 @@ pub const Emitters = struct {
 
 /// The system of the `.update` phase.
 pub fn system(w: *ecs.World) void {
-    Emitters.of(w).advance(w, w.dt);
+    Emitters.of(w).advance(w, w.time().dt);
 }
 
 pub fn install(w: *ecs.World) void {

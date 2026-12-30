@@ -337,7 +337,7 @@ pub fn enemyThink(q: ecs.Query(.{ *Enemy, *Transform2D, *comps.GlobalTransform2D
     const g = gr.get().g;
     // Enemies watch the hero; a scene without one has nothing for them to do.
     if (!g.hasHero()) return;
-    const dt = q.world.dt;
+    const dt = q.world.time().dt;
     var it = q.chunks();
     while (it.next()) |ch| {
         for (ch.slice(Enemy), ch.slice(Transform2D), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*en, *t, *gt, *b, *cs| {

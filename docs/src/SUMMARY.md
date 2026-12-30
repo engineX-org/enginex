@@ -21,6 +21,7 @@
 # Manual: core
 
 - [The app loop](manual/app-loop.md)
+- [Time, timers and pause](manual/time.md)
 - [Project settings](manual/project-settings.md)
 - [ECS](manual/ecs.md)
 - [Transforms](manual/transforms.md)

@@ -117,7 +117,7 @@ fn pickups(q: ecs.Query(.{ comps.Pickup, comps.GlobalTransform2D, e.sprite2d.Spr
 /// the ground.
 fn rocks(q: ecs.Query(.{ *comps.Rock, *Transform2D }), gr: GameRes, cmd: *ecs.Commands) void {
     const g = gr.get().g;
-    const dt = q.world.dt;
+    const dt = q.world.time().dt;
     const hr = g.heroOpt();
     var it = q.chunks();
     while (it.next()) |ch| {
@@ -156,7 +156,7 @@ fn flicker(q: ecs.Query(.{ *e.lights2d.PointLight2D, comps.Flicker }), gr: GameR
 
 /// A tween on a light's energy: starts from the value it has when the fade begins.
 fn lightFade(q: ecs.Query(.{ *e.lights2d.PointLight2D, *comps.LightFade }), cmd: *ecs.Commands) void {
-    const dt = q.world.dt;
+    const dt = q.world.time().dt;
     var it = q.chunks();
     while (it.next()) |ch| {
         for (ch.entities(), ch.slice(e.lights2d.PointLight2D), ch.slice(comps.LightFade)) |le, *l, *f| {
@@ -174,7 +174,7 @@ fn lightFade(q: ecs.Query(.{ *e.lights2d.PointLight2D, *comps.LightFade }), cmd:
 fn planks(q: ecs.Query(.{*comps.Plank}), gr: GameRes) void {
     const g = gr.get().g;
     if (!g.bridge_gone) return;
-    const dt = q.world.dt;
+    const dt = q.world.time().dt;
     g.rope_t += dt;
     var it = q.chunks();
     while (it.next()) |ch| {
@@ -189,7 +189,7 @@ fn planks(q: ecs.Query(.{*comps.Plank}), gr: GameRes) void {
 }
 
 fn bob(q: ecs.Query(.{ *comps.Bob, *e.sprite2d.Sprite2D, Transform2D })) void {
-    const dt = q.world.dt;
+    const dt = q.world.time().dt;
     var it = q.chunks();
     while (it.next()) |ch| {
         for (ch.slice(comps.Bob), ch.slice(e.sprite2d.Sprite2D), ch.slice(Transform2D)) |*b, *sp, t| {

@@ -118,7 +118,7 @@ pub fn moveFrom(yaw: f32, x: f32, fwd: f32) Vec3 {
 fn walkerSystem(w: *ecs.World) void {
     const ctl = w.resource(Controls).?.*;
     const h = w.resource(Handles).?.*;
-    const dt = w.dt;
+    const dt = w.time().dt;
     var it = w.query(.{ *Walker, *tr.Transform3D, *graph.AnimGraph }).chunks();
     while (it.next()) |ch| {
         for (ch.slice(Walker), ch.slice(tr.Transform3D), ch.slice(graph.AnimGraph)) |*wk, *t, *g| {

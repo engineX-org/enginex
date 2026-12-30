@@ -49,7 +49,8 @@ name of the render graph where it has `{{graph}}`:
 It differs from the 2D game in a few places:
 
 - `install` calls `e.installDefaults`, which in a 3D build adds the 3D
-  transforms, the 3D cameras and the 3D renderer.
+  transforms, the 3D cameras, the 3D renderer and the
+  [timers](../manual/time.md#timers).
 - `install` installs the 3D physics, and `Game.components` lists the
   `Collider3D` made with `Layer`. [3D physics](../manual/physics-3d.md)
   describes `Body3D` and `Collider3D`.

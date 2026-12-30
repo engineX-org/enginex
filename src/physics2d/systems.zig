@@ -392,7 +392,7 @@ fn moveOne(e: Entity, t: *Transform2D, b: *Body2D, cs: *CharacterState2D, cmd: *
     if (b.kind != .character or !b.rt.alive) return;
     const w = cmd.world;
     const p = resourceOf(w);
-    const dt = w.dt;
+    const dt = w.time().dt;
     const rt = &b.rt;
     const start = if (w.get(Global, e)) |g| g.pos else t.pos;
     var mv: Mover = .{
@@ -481,7 +481,7 @@ pub fn moveCharacters(w: *ecs.World) void {
 pub fn driveKinematics(w: *ecs.World) void {
     const z = prof.zone("physics2d.kinematics");
     defer z.end();
-    const dt = w.dt;
+    const dt = w.time().dt;
     if (dt <= 0) return;
     const q = w.query(.{ *Transform2D, *Body2D });
     var it = q.chunks();
@@ -521,10 +521,10 @@ pub fn driveKinematics(w: *ecs.World) void {
 pub fn stepWorld(w: *ecs.World) void {
     const z = prof.zone("physics2d.step");
     defer z.end();
-    if (w.dt <= 0) return;
+    if (w.time().dt <= 0) return;
     const p = resourceOf(w);
     if (p.ring) |r| r.pool.hold();
-    b2.b2World_Step(p.id, w.dt, p.substeps);
+    b2.b2World_Step(p.id, w.time().dt, p.substeps);
     if (p.ring) |r| r.pool.release();
 }
 

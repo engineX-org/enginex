@@ -941,7 +941,7 @@ fn stepSystem(w: *ecs.World) void {
     const as = w.resource(Assets) orelse return;
     if (w.resource(anim.Anim) == null) @panic("skel2d: the world has no anim.install; skeleton animation graphs need it");
     resolve(w, as);
-    w.query(.{ *Skeleton2D, ?*graph.AnimGraph }).parEachCtxMin(w.dt, updateOne, 4);
+    w.query(.{ *Skeleton2D, ?*graph.AnimGraph }).parEachCtxMin(w.time().dt, updateOne, 4);
     if (w.resource(ecs.Events(anim.Event))) |events| graph.collectEvents(w, events, pushGraphEvent);
 }
 

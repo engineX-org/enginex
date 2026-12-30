@@ -1318,112 +1318,28 @@ test "anim: the paths animatableFields lists are the paths resolve accepts, with
     try std.testing.expect(total > 60);
 }
 
-const Counter = struct {
-    fired: u32 = 0,
-    last_tag: u32 = 0,
-
-    fn call(ctx: *anyopaque, tag: u32) void {
-        const c: *Counter = @ptrCast(@alignCast(ctx));
-        c.fired += 1;
-        c.last_tag = tag;
-    }
-
-    fn callback(c: *Counter) anim.Callback {
-        return .{ .f = call, .ctx = c };
-    }
-};
-
 fn stepScaled(f: *Fx, scaled: f32) void {
     f.world.updateScaled(scaled, dt);
     f.last = f.world.resource(AnimEvents).?.read(&f.cursor);
     f.tick += 1;
 }
 
-test "anim: a delayed call fires once, on the tick its time ends, with its tag and its callback" {
-    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
-    defer f.destroy();
-    var counter: Counter = .{};
-    var cmd = f.world.commands();
-    _ = f.an().after(&cmd, 0.5, .{ .tag = 7, .callback = counter.callback() });
-
-    var fired_tick: u32 = 0;
-    var events: usize = 0;
-    while (f.tick < 120) {
-        f.step();
-        const n = countOf(f.events(), .call_done);
-        events += n;
-        if (n > 0) {
-            fired_tick = f.tick;
-            try std.testing.expectEqual(@as(u32, 7), f.events()[0].tag);
-        }
-    }
-    try std.testing.expectEqual(@as(u32, 30), fired_tick);
-    try std.testing.expectEqual(@as(usize, 1), events);
-    try std.testing.expectEqual(@as(u32, 1), counter.fired);
-    try std.testing.expectEqual(@as(u32, 7), counter.last_tag);
-    try std.testing.expectEqual(@as(usize, 0), f.world.query(.{anim.DelayedCall}).count());
-}
-
-test "anim: a cancelled delayed call never fires, and cancelling one that has fired changes nothing" {
-    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
-    defer f.destroy();
-    var counter: Counter = .{};
-    var cmd = f.world.commands();
-    const slow = f.an().after(&cmd, 0.5, .{ .tag = 1, .callback = counter.callback() });
-    const quick = f.an().after(&cmd, 0.1, .{ .tag = 2, .callback = counter.callback() });
-    for (0..10) |_| f.step();
-    f.an().cancelCall(slow);
-    f.step();
-    try std.testing.expectEqual(@as(usize, 1), countOf(f.events(), .call_cancelled));
-    var done: usize = 0;
-    for (0..120) |_| {
-        f.step();
-        done += countOf(f.events(), .call_done);
-    }
-    try std.testing.expectEqual(@as(usize, 0), done);
-    try std.testing.expectEqual(@as(u32, 1), counter.fired);
-    try std.testing.expectEqual(@as(u32, 2), counter.last_tag);
-    f.an().cancelCall(quick);
-    f.step();
-    f.step();
-    try std.testing.expectEqual(@as(usize, 0), countOf(f.events(), .call_cancelled));
-}
-
-test "anim: a call cancelled in the tick it was made does not fire" {
-    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
-    defer f.destroy();
-    var counter: Counter = .{};
-    var cmd = f.world.commands();
-    const id = f.an().after(&cmd, 0.05, .{ .callback = counter.callback() });
-    f.an().cancelCall(id);
-    for (0..60) |_| f.step();
-    try std.testing.expectEqual(@as(u32, 0), counter.fired);
-}
-
-test "anim: unscaled tweens and calls keep running under a time scale of 0, scaled ones wait" {
+test "anim: unscaled tweens keep running under a time scale of 0, scaled ones wait" {
     var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
     defer f.destroy();
     const e = f.entity(1);
-    var scaled_count: Counter = .{};
-    var real_count: Counter = .{};
     var cmd = f.world.commands();
     try f.an().tween(.{ .cmd = &cmd, .target = e, .path = "Rig.f", .to = .of(10.0), .seconds = 0.5 });
     try f.an().tween(.{ .cmd = &cmd, .target = e, .path = "Rig.n", .to = .of(100), .seconds = 0.5, .unscaled = true });
-    _ = f.an().after(&cmd, 0.25, .{ .callback = scaled_count.callback() });
-    _ = f.an().after(&cmd, 0.25, .{ .unscaled = true, .callback = real_count.callback() });
 
     f.step();
     for (0..29) |_| stepScaled(f, 0);
     try std.testing.expectApproxEqAbs(@as(f32, 10.0 / 30.0), f.rig(e).f, 1e-5);
     try std.testing.expectEqual(@as(i32, 100), f.rig(e).n);
-    try std.testing.expectEqual(@as(u32, 0), scaled_count.fired);
-    try std.testing.expectEqual(@as(u32, 1), real_count.fired);
     try std.testing.expectEqual(@as(usize, 1), tweenCount(f));
 
     for (0..29) |_| f.step();
     try std.testing.expectEqual(@as(f32, 10), f.rig(e).f);
-    try std.testing.expectEqual(@as(u32, 1), scaled_count.fired);
-    try std.testing.expectEqual(@as(u32, 1), real_count.fired);
 }
 
 test "anim: a value that is not a component field is tweened as a field of a component on a named entity" {
@@ -1448,89 +1364,9 @@ const screen_scene =
     \\
 ;
 
-const call_scene =
-    \\.{
-    \\    .version = 1,
-    \\    .entities = .{
-    \\        .{
-    \\            .id = 1,
-    \\            .components = .{
-    \\                .DelayedCall = .{ .delay = 0.5, .tag = 9, .id = 3, .elapsed = 0.25 },
-    \\            },
-    \\        },
-    \\    },
-    \\}
-    \\
-;
-
-test "anim: a delayed call in a scene round trips with its state and sends its event after a reload" {
-    try expectRoundTripText(call_scene);
-    var f = try Fx.create(.{ .gpa = alloc, .text = call_scene });
-    defer f.destroy();
-    var done_tick: u32 = 0;
-    while (f.tick < 60) {
-        f.step();
-        if (countOf(f.events(), .call_done) > 0) {
-            done_tick = f.tick;
-            try std.testing.expectEqual(@as(u32, 9), f.events()[0].tag);
-        }
-    }
-    try std.testing.expectEqual(@as(u32, 15), done_tick);
-}
-
-const two_calls_scene =
-    \\.{
-    \\    .version = 1,
-    \\    .entities = .{
-    \\        .{
-    \\            .id = 1,
-    \\            .components = .{
-    \\                .DelayedCall = .{ .delay = 0.5, .tag = 1 },
-    \\            },
-    \\        },
-    \\        .{
-    \\            .id = 2,
-    \\            .components = .{
-    \\                .DelayedCall = .{ .delay = 0.5, .tag = 2 },
-    \\            },
-    \\        },
-    \\    },
-    \\}
-    \\
-;
-
-test "anim: delayed calls loaded from a scene get distinct ids, so one can be cancelled and the other fires" {
-    var f = try Fx.create(.{ .gpa = alloc, .text = two_calls_scene });
-    defer f.destroy();
-    f.step();
-    const a = f.world.get(anim.DelayedCall, f.entity(1)).?.id;
-    const b = f.world.get(anim.DelayedCall, f.entity(2)).?.id;
-    try std.testing.expect(a != 0 and b != 0 and a != b);
-    f.an().cancelCall(a);
-    var tags: [2]u32 = .{ 0, 0 };
-    var n: usize = 0;
-    for (0..60) |_| {
-        f.step();
-        for (f.events()) |ev| if (ev.kind == .call_done and n < 2) {
-            tags[n] = ev.tag;
-            n += 1;
-        };
-    }
-    try std.testing.expectEqual(@as(usize, 1), n);
-    try std.testing.expectEqual(@as(u32, 2), tags[0]);
-}
-
 const Maker = struct {
     ran: bool = false,
     target: Entity = Entity.null_entity,
-
-    fn call(w: *ecs.World) void {
-        const maker = w.resource(Maker).?;
-        if (maker.ran) return;
-        maker.ran = true;
-        var cmd = w.commands();
-        _ = w.resource(anim.Anim).?.after(&cmd, 0.5, .{ .tag = 3 });
-    }
 
     fn tween(w: *ecs.World) void {
         const maker = w.resource(Maker).?;
@@ -1540,19 +1376,6 @@ const Maker = struct {
         w.resource(anim.Anim).?.tween(.{ .cmd = &cmd, .target = maker.target, .path = "Rig.f", .to = .of(10.0), .seconds = 0.5 }) catch |err| @panic(@errorName(err));
     }
 };
-
-test "anim: a call made by a system after the step fires on the tick its delay says" {
-    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
-    defer f.destroy();
-    f.world.insertResource(Maker{});
-    f.world.addSystem(.update, Maker.call);
-    var fired: u32 = 0;
-    while (f.tick < 60) {
-        f.step();
-        if (countOf(f.events(), .call_done) > 0) fired = f.tick;
-    }
-    try std.testing.expectEqual(@as(u32, 30), fired);
-}
 
 test "anim: a tween made by a system after the step ends on the tick its duration says, exactly on its target" {
     var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
@@ -1569,38 +1392,8 @@ test "anim: a tween made by a system after the step ends on the tick its duratio
     try std.testing.expectEqual(@as(u32, 0x41200000), bits(f.rig(target).f));
 }
 
-test "anim: a call made by the game between ticks counts from the next tick, after earlier ticks have run" {
-    var f = try Fx.create(.{ .gpa = alloc, .text = rig_only });
-    defer f.destroy();
-    for (0..5) |_| f.step();
-    var cmd = f.world.commands();
-    _ = f.an().after(&cmd, 0.5, .{ .tag = 4 });
-    const made = f.tick;
-    var fired: u32 = 0;
-    while (f.tick < made + 60) {
-        f.step();
-        if (countOf(f.events(), .call_done) > 0) fired = f.tick - made;
-    }
-    try std.testing.expectEqual(@as(u32, 30), fired);
-}
-
-test "anim: a call and a tween made by a system before the step in the same phase also count from that tick" {
+test "anim: a tween made by a system before the step in the same phase also counts from that tick" {
     const reg = registry();
-    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
-    defer w.deinit();
-    w.insertResource(Maker{});
-    w.addSystem(.update, Maker.call);
-    anim.install(&w, .{ .registry = &reg, .source = embedded.source() });
-    var fired: u32 = 0;
-    var cursor: AnimEvents.Cursor = .{};
-    for (1..61) |tick| {
-        w.update(dt);
-        for (w.resource(AnimEvents).?.read(&cursor)) |ev| if (ev.kind == .call_done) {
-            fired = @intCast(tick);
-        };
-    }
-    try std.testing.expectEqual(@as(u32, 30), fired);
-
     var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w2.deinit();
     w2.insertResource(Maker{ .target = w2.spawn(.{Rig{}}) });
@@ -1717,8 +1510,9 @@ test "anim: a system in the set .react added before anim.install sees the events
     w.insertResource(SeenEvents{});
     w.addSystemIn(.update, .react, "test.record", recordSeenEvents);
     anim.install(&w, .{ .registry = &reg, .source = embedded.source() });
+    const rig = w.spawn(.{Rig{}});
     var cmd = w.commands();
-    _ = w.resource(anim.Anim).?.after(&cmd, 0.5, .{ .tag = 7 });
+    try w.resource(anim.Anim).?.tween(.{ .cmd = &cmd, .target = rig, .path = "Rig.f", .to = .of(1.0), .seconds = 0.5 });
     var fired: usize = 0;
     var cursor: AnimEvents.Cursor = .{};
     for (0..60) |_| {

@@ -348,7 +348,7 @@ fn pushStep(e: *Emitter, s: process.Step) void {
 
 /// The system of the `.update` phase.
 pub fn system(w: *ecs.World) void {
-    Emitters.of(w).advance(w, w.dt);
+    Emitters.of(w).advance(w, w.time().dt);
 }
 
 pub const Info = struct {

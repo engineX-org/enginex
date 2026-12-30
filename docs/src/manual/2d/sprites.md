@@ -9,7 +9,8 @@ world every frame, before the game's `render` callback, which keeps the HUD.
 {{#include ../../../snippets/sprites.zig:install}}
 ```
 
-In a 2D build `e.installDefaults(ctx.world)` makes the same three calls. The
+In a 2D build `e.installDefaults(ctx.world)` makes the same three calls and
+also installs the [timers](../time.md#timers). The
 scene file then holds the sprites and the lights:
 
 ```zig

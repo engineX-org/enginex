@@ -625,7 +625,7 @@ const GameRes = ecs.ResMut(game_mod.GameRef);
 /// `.update`: input and gravity to velocity.
 pub fn heroPre(q: ecs.Query(.{ *Hero, *Transform2D, *comps.GlobalTransform2D, *Body2D, *CharacterState2D }), gr: GameRes) void {
     const g = gr.get().g;
-    const dt = q.world.dt;
+    const dt = q.world.time().dt;
     var it = q.chunks();
     while (it.next()) |ch| {
         for (ch.slice(Hero), ch.slice(Transform2D), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*h, *t, *gt, *b, *cs| {
@@ -652,7 +652,7 @@ pub fn holdDead(q: ecs.Query(.{ *Hero, *Body2D })) void {
 /// strikes, animation frame, shadow).
 pub fn heroPost(q: ecs.Query(.{ *Hero, *Transform2D, *comps.GlobalTransform2D, *Body2D, *CharacterState2D }), gr: GameRes) void {
     const g = gr.get().g;
-    const dt = q.world.dt;
+    const dt = q.world.time().dt;
     var it = q.chunks();
     while (it.next()) |ch| {
         for (ch.slice(Hero), ch.slice(Transform2D), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D), ch.slice(CharacterState2D)) |*h, *t, *gt, *b, *cs| {
@@ -663,7 +663,7 @@ pub fn heroPost(q: ecs.Query(.{ *Hero, *Transform2D, *comps.GlobalTransform2D, *
 
 /// `.post_update`, after `heroPost`: the cloth follows where the hero ended up.
 pub fn scarfStep(q: ecs.Query(.{ *Scarf, Hero, comps.GlobalTransform2D, Body2D })) void {
-    const dt = q.world.dt;
+    const dt = q.world.time().dt;
     var it = q.chunks();
     while (it.next()) |ch| {
         for (ch.slice(Scarf), ch.slice(Hero), ch.slice(comps.GlobalTransform2D), ch.slice(Body2D)) |*sc, h, t, b| {

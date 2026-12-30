@@ -205,7 +205,7 @@ pub fn hurtHero(h: *Hero, from: Vec3, at: Vec3) void {
 }
 
 fn heroSystem(w: *ecs.World) void {
-    const dt = w.dt;
+    const dt = w.time().dt;
     const ctl = w.resource(Controls).?.*;
     var it = w.query(.{ *Hero, *tr.Transform3D, *p3.Body3D, *p3.CharacterState3D, *render3d.Animator3D }).chunks();
     while (it.next()) |ch| {
@@ -364,7 +364,7 @@ fn chaseDir(use_nav: bool, na: *const e.nav3d.NavAgent3D, straight: Vec3) Vec3 {
 }
 
 fn wolfSystem(w: *ecs.World) void {
-    const dt = w.dt;
+    const dt = w.time().dt;
     const hero = heroOf(w) orelse return;
     const hp = hero.t.pos;
     const hh = hero.h;

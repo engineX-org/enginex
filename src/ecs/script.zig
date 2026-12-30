@@ -116,7 +116,7 @@ pub const GameObject = struct {
     }
     /// Delta time of the running phase, seconds.
     pub fn dt(go: GameObject) f32 {
-        return go.w.dt;
+        return go.w.time().dt;
     }
 };
 

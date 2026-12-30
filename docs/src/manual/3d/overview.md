@@ -7,8 +7,8 @@ point and spot lights, and a sun with cascaded shadows.
 
 ## A first scene
 
-In a `3d` build, `installDefaults` installs the 3D transforms, the 3D cameras
-and the renderer:
+In a `3d` build, `installDefaults` installs the 3D transforms, the 3D cameras,
+the renderer and the [timers](../time.md#timers):
 
 ```zig
 {{#include ../../../snippets/overview_3d.zig:install}}

@@ -6,7 +6,7 @@ tween is one field moving to a value. A timeline is a `.timeline` file with
 tracks of keys and event keys, played by a component.
 
 Install it once, with the registry and the source the game loads scenes with.
-`Tween`, `DelayedCall`, `TimelinePlayer`, `AnimGraph` and `SpriteAnimator2D` are
+`Tween`, `TimelinePlayer`, `AnimGraph` and `SpriteAnimator2D` are
 built-in components, so scenes can hold them in every game.
 
 ```zig
@@ -94,25 +94,8 @@ be cancelled by field, so tweens have no pointer target. The
 [timeline format](../../reference/timeline-format.md) page explains how a `#`
 name is found.
 
-## Delayed calls
-
-```zig
-{{#include ../../../snippets/tweens_and_timelines.zig:after}}
-```
-
-`an.after(&cmd, seconds, .{ .tag = n })` waits, then sends a `call_done` event
-with the tag. With `.callback` set it also runs the callback. The result is an
-id, and `an.cancelCall(id)` stops the call before it fires, which ends it with
-`call_cancelled`. A call is an entity with a `DelayedCall` component, spawned
-through `Commands`. Its time counts from the tick it was made in, and it fires
-once, on the tick its time ends, as a tween does.
-
-A callback is `.{ .f = fn (ctx: *anyopaque, tag: u32) void, .ctx = ptr }`. It
-runs inside the anim step, so it changes the world through `Commands`. The
-callback is not saved: a call loaded from a scene sends its event only. A call
-loaded from a scene without an `id` gets the next free one when the step first
-sees it, in the order the calls were made. Read it from the `DelayedCall`
-component.
+A call after a time is a timer, as [Time, timers and pause](../time.md)
+describes.
 
 ## Unscaled time
 
@@ -120,13 +103,10 @@ A game that slows or stops time, for a hit-stop or a pause, calls
 `world.updateScaled(scaled_dt, real_dt)`. The runner does this with
 `app.tick_seconds * ctx.run.time_scale` and `app.tick_seconds`, and
 `world.update(dt)` passes `dt` twice. Systems read the second as
-`World.real_dt`. A tween or a delayed call made with `.unscaled = true`
-advances by `real_dt` and keeps running under a time scale of 0, while the
-others wait. `unscaled` is saved with the tween or the call.
-
-A game that pauses by not calling `world.update` stops anim too, the unscaled
-tweens and calls included. They go on when the world updates again. To keep
-unscaled time running in a pause, call `world.updateScaled(0, real_dt)`.
+`e.ecs.Time.real_dt`. A tween made with `.unscaled = true` advances by `real_dt`
+and keeps running under a time scale of 0 and while the world is paused, while
+the others wait. `unscaled` is saved with the tween. A pause that lists the set
+`.anim` stops the unscaled tweens too, as [pausing](../time.md#pause) describes.
 
 ## Timelines
 
@@ -157,14 +137,14 @@ sends what happened to it. A system reads the events with
 {{#include ../../../snippets/tweens_and_timelines.zig:events}}
 ```
 
-The kinds are `tween_done`, `tween_cancelled`, `tween_failed`, `call_done`,
-`call_cancelled`, `group_done`, `timeline_event`, `timeline_done`,
-`timeline_failed`, `sprite_frame_event`, `sprite_clip_done`, `sprite_failed` and
-`graph_event`. The step runs in `.update`. Systems in the set `.react`
-(`world.addSystemIn(.update, .react, "name", f)`), and everything in
-`.post_update` and `.render_extract`, read this tick's events, whatever order
-they were added in. Other `.update` systems read them on the next tick. Code
-outside the systems keeps an `Events(anim.Event).Cursor` and reads with
+The kinds are `tween_done`, `tween_cancelled`, `tween_failed`, `group_done`,
+`timeline_event`, `timeline_done`, `timeline_failed`, `sprite_frame_event`,
+`sprite_clip_done`, `sprite_failed` and `graph_event`. The step runs in
+`.update`. Systems in the set `.react` (`world.addSystemIn(.update, .react,
+"name", f)`), and everything in `.post_update` and `.render_extract`, read this
+tick's events, whatever order they were added in. Other `.update` systems read
+them on the next tick. Code outside the systems keeps an
+`Events(anim.Event).Cursor` and reads with
 `world.resource(e.ecs.Events(anim.Event)).?.read(&cursor)`.
 
 A timeline, an animation graph or a sheet that fails to load also logs its
