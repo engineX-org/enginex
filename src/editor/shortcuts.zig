@@ -30,6 +30,12 @@ pub const Shortcut = enum {
     rotate_tool,
     scale_tool,
     restart,
+    tile_brush,
+    tile_line,
+    tile_rect,
+    tile_fill,
+    tile_erase,
+    tile_pick,
 
     fn spec(s: Shortcut) Spec {
         return switch (s) {
@@ -52,6 +58,12 @@ pub const Shortcut = enum {
             .rotate_tool => .{ .key = c.ImGuiKey_E, .mod = .none, .name = "E" },
             .scale_tool => .{ .key = c.ImGuiKey_R, .mod = .none, .name = "R" },
             .restart => .{ .key = c.ImGuiKey_R, .mod = .primary, .name = "R" },
+            .tile_brush => .{ .key = c.ImGuiKey_B, .mod = .none, .name = "B" },
+            .tile_line => .{ .key = c.ImGuiKey_L, .mod = .none, .name = "L" },
+            .tile_rect => .{ .key = c.ImGuiKey_U, .mod = .none, .name = "U" },
+            .tile_fill => .{ .key = c.ImGuiKey_G, .mod = .none, .name = "G" },
+            .tile_erase => .{ .key = c.ImGuiKey_D, .mod = .none, .name = "D" },
+            .tile_pick => .{ .key = c.ImGuiKey_I, .mod = .none, .name = "I" },
         };
     }
 
@@ -80,16 +92,19 @@ pub const Shortcut = enum {
 
 pub const Modifier = enum {
     erase,
+    outline,
 
     pub fn held(mod: Modifier) bool {
         return switch (mod) {
             .erase => ig.io().*.KeyShift,
+            .outline => ig.io().*.KeyAlt,
         };
     }
 
     pub fn name(mod: Modifier) []const u8 {
         return switch (mod) {
             .erase => "Shift",
+            .outline => if (builtin.os.tag == .macos) "Option" else "Alt",
         };
     }
 };

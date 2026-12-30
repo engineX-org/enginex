@@ -78,6 +78,14 @@ The world keeps the cells of each entity, not the component. A copy of a
 instance, starts with the cells of the map it was copied from as they are then,
 and changes on its own from there.
 
+## Painting in the editor
+
+The [editor](../editor.md#painting-a-tile-map) paints the cells of a selected
+map in its Scene view, with a brush, a line, a rectangle, a fill, an eraser and
+a tile picker. Its Tile Palette panel shows the tile set cut into tiles, with
+the `value`, `name`, `collision` and `walkable` of the hovered one. Each stroke
+is one undo step, and Save writes the cells into the scene file.
+
 ## World points and tiles
 
 `cellAt(point)` is the cell under a world point, which may be outside the map,
