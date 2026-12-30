@@ -575,6 +575,8 @@ pub const Handle = struct {
 pub const PlayOptions = struct {
     volume_db: f32 = 0,
     pitch: f32 = 1,
+    /// -1 is all left, 0 centre, 1 all right. See `Mixer.setPan`.
+    pan: f32 = 0,
     loop: bool = false,
     bus: Bus = .sfx,
     /// At most `max_effects`; more panics.
@@ -584,6 +586,8 @@ pub const PlayOptions = struct {
 /// What `stream` takes. A stream that does not loop ends at the end of the file. `effects` work as in `play`.
 pub const StreamOptions = struct {
     volume_db: f32 = 0,
+    pitch: f32 = 1,
+    pan: f32 = 0,
     loop: bool = true,
     bus: Bus = .music,
     /// At most `max_effects`; more panics.
@@ -598,11 +602,63 @@ const Fade = struct {
     stop: bool = false,
 };
 
+const Ramp = struct {
+    cur: f32,
+    target: f32,
+    step: f32 = 0,
+
+    fn init(v: f32) Ramp {
+        return .{ .cur = v, .target = v };
+    }
+
+    const Target = struct { to: f32, frames: u32 };
+
+    fn retarget(r: *Ramp, o: Target) void {
+        if (o.to == r.target) return;
+        r.target = o.to;
+        r.step = (o.to - r.cur) / @as(f32, @floatFromInt(@max(o.frames, 1)));
+    }
+
+    fn next(r: *Ramp) f32 {
+        if (r.cur == r.target) return r.cur;
+        r.cur += r.step;
+        if ((r.step > 0 and r.cur >= r.target) or (r.step < 0 and r.cur <= r.target)) r.cur = r.target;
+        return r.cur;
+    }
+};
+
+/// How long a change of pitch, pan or volume takes to arrive, in milliseconds.
+pub const control_ramp_ms = 20;
+
+const Controls = struct {
+    pitch: Ramp,
+    gain: Ramp,
+    pan: Ramp,
+
+    const Frame = struct { pitch: f32, left: f32, right: f32, gain: f32 };
+
+    fn init(o: struct { pitch: f32, volume_db: f32, pan: f32 }) Controls {
+        return .{ .pitch = .init(clampPitch(o.pitch)), .gain = .init(m.dbToLinear(o.volume_db)), .pan = .init(clampPan(o.pan)) };
+    }
+
+    fn clampPitch(p: f32) f32 {
+        return std.math.clamp(p, 0.01, 16);
+    }
+
+    fn clampPan(p: f32) f32 {
+        return std.math.clamp(p, -1, 1);
+    }
+
+    fn next(c: *Controls) Frame {
+        const pan = c.pan.next();
+        return .{ .pitch = c.pitch.next(), .gain = c.gain.next(), .left = @min(1, 1 - pan), .right = @min(1, 1 + pan) };
+    }
+};
+
 const Voice = struct {
     snd: ?*const Sound = null,
     pos: f64 = 0,
-    pitch: f64 = 1,
-    gain: f32 = 1,
+    controls: Controls = .init(.{ .pitch = 1, .volume_db = 0, .pan = 0 }),
     volume_db: f32 = 0,
     loop: bool = false,
     bus: Bus = .sfx,
@@ -632,6 +688,7 @@ const StreamVoice = struct {
     active: bool = false,
     loop: bool = true,
     bus: Bus = .music,
+    controls: Controls = .init(.{ .pitch = 1, .volume_db = -80, .pan = 0 }),
     volume_db: f32 = -80,
     generation: u32 = 0,
     fade: Fade = .{},
@@ -871,7 +928,7 @@ pub const Mixer = struct {
         for (&mx.voices, 0..) |*vc, i| {
             if (vc.snd == null) {
                 ended.take(&vc.chain, &vc.owns_chain);
-                vc.* = .{ .snd = a.snd, .pitch = a.o.pitch, .gain = m.dbToLinear(a.o.volume_db), .volume_db = a.o.volume_db, .loop = a.o.loop, .bus = a.o.bus, .generation = vc.generation +% 1, .chain = a.chain, .owns_chain = a.owns_chain };
+                vc.* = .{ .snd = a.snd, .controls = .init(.{ .pitch = a.o.pitch, .volume_db = a.o.volume_db, .pan = a.o.pan }), .volume_db = a.o.volume_db, .loop = a.o.loop, .bus = a.o.bus, .generation = vc.generation +% 1, .chain = a.chain, .owns_chain = a.owns_chain };
                 if (vc.generation == 0) vc.generation = 1;
                 return .{ .slot = @intCast(i), .generation = vc.generation };
             }
@@ -912,6 +969,7 @@ pub const Mixer = struct {
             sv.loop = a.o.loop;
             sv.bus = a.o.bus;
             sv.volume_db = a.o.volume_db;
+            sv.controls = .init(.{ .pitch = a.o.pitch, .volume_db = a.o.volume_db, .pan = a.o.pan });
             sv.fade = .{};
             sv.chain = a.chain;
             sv.owns_chain = a.owns_chain;
@@ -949,19 +1007,47 @@ pub const Mixer = struct {
         return mx.voiceAt(h) != null or mx.streamAt(h) != null;
     }
 
-    /// Sets the voice's own volume at once and ends a fade that was running.
+    /// Sets the voice's own volume, ends a fade that was running, and moves to the new level over
+    /// `control_ramp_ms`, so the change has no click.
     pub fn setVolumeDb(mx: *Mixer, h: Handle, db: f32) void {
         mx.acquire();
         defer mx.release();
+        const frames = mx.rampFrames();
         if (mx.voiceAt(h)) |vc| {
             vc.volume_db = db;
-            vc.gain = m.dbToLinear(db);
+            vc.controls.gain.retarget(.{ .to = m.dbToLinear(db), .frames = frames });
             vc.fade = .{};
         }
         if (mx.streamAt(h)) |sv| {
             sv.volume_db = db;
+            sv.controls.gain.retarget(.{ .to = m.dbToLinear(db), .frames = frames });
             sv.fade = .{};
         }
+    }
+
+    /// Sets the speed of the voice's sound while it plays: 1 is the file's own, 2 is an octave up and twice as
+    /// fast. It is kept between 0.01 and 16, and reaches the new value over `control_ramp_ms`.
+    pub fn setPitch(mx: *Mixer, h: Handle, pitch: f32) void {
+        mx.acquire();
+        defer mx.release();
+        const o: Ramp.Target = .{ .to = Controls.clampPitch(pitch), .frames = mx.rampFrames() };
+        if (mx.voiceAt(h)) |vc| vc.controls.pitch.retarget(o);
+        if (mx.streamAt(h)) |sv| sv.controls.pitch.retarget(o);
+    }
+
+    /// Sets the balance of the voice while it plays: -1 is all left, 0 is centre and 1 is all right. The side the
+    /// sound moves away from falls to silence, and the other keeps its level, so a centred sound is unchanged. A
+    /// mono sound goes to one side, a stereo one is balanced. It reaches the new value over `control_ramp_ms`.
+    pub fn setPan(mx: *Mixer, h: Handle, pan: f32) void {
+        mx.acquire();
+        defer mx.release();
+        const o: Ramp.Target = .{ .to = Controls.clampPan(pan), .frames = mx.rampFrames() };
+        if (mx.voiceAt(h)) |vc| vc.controls.pan.retarget(o);
+        if (mx.streamAt(h)) |sv| sv.controls.pan.retarget(o);
+    }
+
+    fn rampFrames(mx: *const Mixer) u32 {
+        return mx.sample_rate * control_ramp_ms / 1000;
     }
 
     /// Moves the voice's volume to `db` over `seconds` of `advance`.
@@ -1007,9 +1093,9 @@ pub const Mixer = struct {
         defer mx.release();
         for (&mx.voices) |*vc| {
             if (vc.snd) |s| {
-                if (stepFade(&vc.fade, &vc.volume_db, dt)) vc.snd = null else vc.gain = m.dbToLinear(vc.volume_db);
+                if (stepFade(&vc.fade, &vc.volume_db, dt)) vc.snd = null else vc.controls.gain.retarget(.{ .to = m.dbToLinear(vc.volume_db), .frames = mx.rampFrames() });
                 if (!mx.enabled and vc.snd != null) {
-                    vc.pos += vc.pitch * @as(f64, @floatFromInt(s.sample_rate)) * dt;
+                    vc.pos += vc.controls.pitch.target * @as(f64, @floatFromInt(s.sample_rate)) * dt;
                     if (vc.loop and s.frames > 1) {
                         vc.pos = @mod(vc.pos, @as(f64, @floatFromInt(s.frames)));
                     } else if (@as(usize, @intFromFloat(vc.pos)) + 1 >= s.frames) vc.snd = null;
@@ -1018,7 +1104,7 @@ pub const Mixer = struct {
             if (vc.snd == null) ended.take(&vc.chain, &vc.owns_chain);
         }
         for (&mx.streams) |*sv| {
-            if (sv.active and stepFade(&sv.fade, &sv.volume_db, dt)) sv.active = false;
+            if (sv.active and stepFade(&sv.fade, &sv.volume_db, dt)) sv.active = false else sv.controls.gain.retarget(.{ .to = m.dbToLinear(sv.volume_db), .frames = mx.rampFrames() });
             if (!sv.active) {
                 sv.closeDecoder();
                 ended.take(&sv.chain, &sv.owns_chain);
@@ -1050,8 +1136,7 @@ pub const Mixer = struct {
                 const bus = &mx.bus_blocks[@backingInt(vc.bus)];
                 const effects: ?*ChainState = if (vc.chain) |cs| (if (cs.idle()) null else cs) else null;
                 const pcm = s.pcm;
-                const gain = vc.gain;
-                const step = vc.pitch * @as(f64, @floatFromInt(s.sample_rate)) / @as(f64, @floatFromInt(mx.sample_rate));
+                const step = @as(f64, @floatFromInt(s.sample_rate)) / @as(f64, @floatFromInt(mx.sample_rate));
                 const wraps = vc.loop and s.frames > 1;
                 const ch: usize = s.channels;
                 var pos = vc.pos;
@@ -1073,12 +1158,15 @@ pub const Mixer = struct {
                         const t: f32 = @floatCast(pos - @as(f64, @floatFromInt(ip)));
                         const a0 = @as(f32, @floatFromInt(pcm[ip * ch])) / 32768.0;
                         const a1 = @as(f32, @floatFromInt(pcm[next * ch])) / 32768.0;
-                        const left = (a0 + (a1 - a0) * t) * gain;
-                        const right = if (ch == 1) left else blk: {
+                        const c = vc.controls.next();
+                        const mid = (a0 + (a1 - a0) * t) * c.gain;
+                        const right_in = if (ch == 1) mid else blk: {
                             const b0 = @as(f32, @floatFromInt(pcm[ip * 2 + 1])) / 32768.0;
                             const b1 = @as(f32, @floatFromInt(pcm[next * 2 + 1])) / 32768.0;
-                            break :blk (b0 + (b1 - b0) * t) * gain;
+                            break :blk (b0 + (b1 - b0) * t) * c.gain;
                         };
+                        const left = mid * c.left;
+                        const right = right_in * c.right;
                         if (into_bus) {
                             dst[k * 2] += left;
                             dst[k * 2 + 1] += right;
@@ -1086,7 +1174,7 @@ pub const Mixer = struct {
                             dst[k * 2] = left;
                             dst[k * 2 + 1] = right;
                         }
-                        pos += step;
+                        pos += step * c.pitch;
                     }
                 };
                 vc.pos = pos;
@@ -1102,7 +1190,6 @@ pub const Mixer = struct {
                 if (!sv.active or !sv.decoding) continue;
                 const bus = &mx.bus_blocks[@backingInt(sv.bus)];
                 const effects: ?*ChainState = if (sv.chain) |cs| (if (cs.idle()) null else cs) else null;
-                const g = m.dbToLinear(sv.volume_db);
                 const ch: usize = sv.dec.channels;
                 const step = @as(f64, @floatFromInt(sv.dec.sample_rate)) / @as(f64, @floatFromInt(mx.sample_rate));
                 var done: usize = 0;
@@ -1135,8 +1222,9 @@ pub const Mixer = struct {
                             break;
                         }
                         const t: f32 = @floatCast(sv.src_pos - @as(f64, @floatFromInt(ip)));
-                        const sl = (sv.src[ip * 2] + (sv.src[ip * 2 + 2] - sv.src[ip * 2]) * t) * g;
-                        const sr = (sv.src[ip * 2 + 1] + (sv.src[ip * 2 + 3] - sv.src[ip * 2 + 1]) * t) * g;
+                        const c = sv.controls.next();
+                        const sl = (sv.src[ip * 2] + (sv.src[ip * 2 + 2] - sv.src[ip * 2]) * t) * c.gain * c.left;
+                        const sr = (sv.src[ip * 2 + 1] + (sv.src[ip * 2 + 3] - sv.src[ip * 2 + 1]) * t) * c.gain * c.right;
                         if (into_bus) {
                             dst[done * 2] += sl;
                             dst[done * 2 + 1] += sr;
@@ -1145,7 +1233,7 @@ pub const Mixer = struct {
                             dst[done * 2 + 1] = sr;
                         }
                         done += 1;
-                        sv.src_pos += step;
+                        sv.src_pos += step * c.pitch;
                     }
                 };
                 const cs = effects orelse continue;
@@ -1240,7 +1328,7 @@ const Output = struct { mixer: *Mixer };
 /// A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again),
 /// to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop
 /// ends. The system that applies it runs in the `.update` phase of a world that `Mixer.install` was called on.
-/// Changing `volume_db` or the parameters of `mixer` while it plays takes effect on the next tick; `asset`, `loop` and `bus` apply when the voice
+/// Changing `volume_db`, `pitch`, `pan` or the parameters of `mixer` while it plays takes effect on the next tick; `asset`, `loop` and `bus` apply when the voice
 /// starts. Destroying the entity or removing the component stops the voice.
 pub const AudioSource = struct {
     pub const scene_group = "Audio";
@@ -1249,6 +1337,11 @@ pub const AudioSource = struct {
     /// Volume in dB. 0 plays the file at its own level and negative values are quieter. The Inspector
     /// allows -80 to 12.
     volume_db: f32 = 0,
+    /// Speed of the sound: 1 plays the file as it is, 2 is an octave up and twice as fast. The Inspector allows
+    /// 0.01 to 16.
+    pitch: f32 = 1,
+    /// Balance: -1 is all left, 0 centre, 1 all right. See `Mixer.setPan`.
+    pan: f32 = 0,
     /// Play again from the start when the file ends. A looping source keeps `playing` true.
     loop: bool = false,
     /// Start playing on the first tick. False waits for the game to set `playing`.
@@ -1262,11 +1355,13 @@ pub const AudioSource = struct {
     started: bool = false,
     voice: Handle = .none,
     applied_db: f32 = 0,
+    applied_pitch: f32 = 1,
+    applied_pan: f32 = 0,
     output: ?*Mixer = null,
     chain: ?*ChainState = null,
     owned: [max_effects]?OwnedParams = @splat(null),
 
-    pub const scene_skip = .{ "playing", "started", "voice", "applied_db", "output", "chain", "owned" };
+    pub const scene_skip = .{ "playing", "started", "voice", "applied_db", "applied_pitch", "applied_pan", "output", "chain", "owned" };
 
     const OwnedParams = struct { kind: *const EffectType, mem: []u8 };
 
@@ -1294,6 +1389,8 @@ pub const AudioSource = struct {
     pub const scene_hints = .{
         .asset = .{ .asset = .sound, .ext = .{ ".wav", ".mp3", ".ogg" } },
         .volume_db = .{ .min = -80, .max = 12, .step = 0.5 },
+        .pitch = .{ .min = 0.01, .max = 16, .step = 0.01 },
+        .pan = .{ .min = -1, .max = 1, .step = 0.05 },
     };
 
     pub fn deinit(self: *AudioSource) void {
@@ -1311,12 +1408,14 @@ pub const AudioSource = struct {
     fn startVoice(self: *AudioSource, mx: *Mixer, files: *const fileio.AssetFiles) ?Handle {
         if (self.asset.len == 0) return null;
         self.applied_db = self.volume_db;
+        self.applied_pitch = self.pitch;
+        self.applied_pan = self.pan;
         if ((files.size(self.asset) orelse 0) > stream_threshold_bytes) {
             const data = mx.cachedStream(files, self.asset) orelse return null;
-            return mx.streamWith(.{ .data = data, .o = .{ .volume_db = self.volume_db, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
+            return mx.streamWith(.{ .data = data, .o = .{ .volume_db = self.volume_db, .pitch = self.pitch, .pan = self.pan, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
         }
         const snd = mx.cachedSound(files, self.asset) orelse return null;
-        return mx.playWith(.{ .snd = snd, .o = .{ .volume_db = self.volume_db, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
+        return mx.playWith(.{ .snd = snd, .o = .{ .volume_db = self.volume_db, .pitch = self.pitch, .pan = self.pan, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
     }
 
     fn tick(self: *AudioSource, mx: *Mixer, files: *const fileio.AssetFiles) void {
@@ -1341,9 +1440,19 @@ pub const AudioSource = struct {
         } else if (!self.playing and !self.voice.isNone()) {
             mx.stop(self.voice);
             self.voice = .none;
-        } else if (!self.voice.isNone() and self.volume_db != self.applied_db) {
-            self.applied_db = self.volume_db;
-            mx.setVolumeDb(self.voice, self.volume_db);
+        } else if (!self.voice.isNone()) {
+            if (self.volume_db != self.applied_db) {
+                self.applied_db = self.volume_db;
+                mx.setVolumeDb(self.voice, self.volume_db);
+            }
+            if (self.pitch != self.applied_pitch) {
+                self.applied_pitch = self.pitch;
+                mx.setPitch(self.voice, self.pitch);
+            }
+            if (self.pan != self.applied_pan) {
+                self.applied_pan = self.pan;
+                mx.setPan(self.voice, self.pan);
+            }
         }
     }
 };
