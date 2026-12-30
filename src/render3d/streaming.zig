@@ -695,6 +695,17 @@ const FakeIo = struct {
 
 const names = [_][]const u8{ "m0.glb", "m1.glb", "m2.glb", "m3.glb", "m4.glb", "m5.glb", "m6.glb", "m7.glb", "m8.glb", "m9.glb" };
 
+fn walkTo(w: *ecs.World, st: *Streamer, x: f32) !void {
+    st.setFocus(Vec3.v(x, 0, 0));
+    var tries: u32 = 0;
+    while (tries < 100_000) : (tries += 1) {
+        w.update(1.0 / 60.0);
+        if (st.stats.in_flight == 0 and tries > 1) break;
+        _ = usleep(1000);
+    }
+    try testing.expect(st.stats.in_flight == 0);
+}
+
 fn expectNear(w: *ecs.World, ents: []const ecs.Entity, x: f32, radius_in: f32, radius_out: f32) !void {
     for (ents, 0..) |en, i| {
         const mr = w.get(Mesh3D, en).?;
@@ -726,19 +737,16 @@ test "streaming: models load in the background, unload behind the camera and sta
         en.* = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(@as(f32, @floatFromInt(i)) * 100, 0, 0) }, Mesh3D{ .mesh = names[i] } });
     }
 
-    st.settings = .{ .enabled = true, .memory_budget_mb = 0.12, .load_radius = 150, .unload_radius = 200 };
+    st.settings = .{ .enabled = true, .load_radius = 150, .unload_radius = 200 };
+    // What a model holds depends on the platform's allocator, so the budget is counted in models: room for the
+    // four that are within the load radius at once, and not for a fifth.
+    try walkTo(&w, st, -100);
+    try testing.expectEqual(@as(u32, 1), stats.loaded);
+    st.settings.memory_budget_mb = 4.5 * @as(f32, @floatFromInt(stats.resident_bytes)) / (1024 * 1024);
     var x: f32 = 0;
     var most: u32 = 0;
     while (x <= 900) : (x += 25) {
-        st.setFocus(Vec3.v(x, 0, 0));
-        var tries: u32 = 0;
-        // The camera waits for the loads it asked for, as a slow walk would.
-        while (tries < 100_000) : (tries += 1) {
-            w.update(1.0 / 60.0);
-            if (stats.in_flight == 0 and tries > 1) break;
-            _ = usleep(1000);
-        }
-        try testing.expect(stats.in_flight == 0);
+        try walkTo(&w, st, x);
         try testing.expect(stats.resident_bytes + stats.staged_bytes <= st.budgetBytes());
         most = @max(most, stats.loaded);
         // Everything within the load radius is there, nothing beyond the unload radius is held.

@@ -4,6 +4,7 @@ const AnimEditor = @import("AnimEditor.zig");
 const debug = @import("../debug.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
+const focus = @import("focus.zig");
 const gfx = @import("../gfx.zig");
 const graph = @import("../anim/graph.zig");
 const ig = @import("ig.zig");
@@ -485,7 +486,10 @@ fn unreadOpen(ck: *Check, e: *Editor) void {
     ck.usid = sid;
     d.select(sid);
     e.hierarchy.scroll_to = sid;
-    if (!e.is3d) e.viewport.focusEntity(.{ .ed = e, .sid = sid + 1, .fit = false });
+    if (!e.is3d) {
+        e.viewport.focusEntity(.{ .ed = e, .sid = sid + 1, .fit = false });
+        focus.finish(&e.viewport.cam, &e.viewport.cam_move);
+    }
     ck.uwait = ck.frames;
     ck.phase = .unread_shot;
 }

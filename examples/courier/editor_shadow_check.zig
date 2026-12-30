@@ -20,7 +20,8 @@ const game_png = dir ++ "game_alone.png";
 const unshadowed_png = dir ++ "both_unshadowed.png";
 
 const moved_lamp_id = 42;
-const min_shadow_pixels = 2000;
+/// Pixels of a view the shadows change, at least, per square point of the editor's window.
+const min_shadow_pixels_per_point2 = 500;
 const tall_window: e.math.Size = .{ .w = 5, .h = 6 };
 
 const Shot = struct {
@@ -38,6 +39,7 @@ pub const Check = struct {
     unshadowed: Shot = .{},
     casters: [64]e.ecs.Entity = undefined,
     n_casters: usize = 0,
+    min_shadow_pixels: usize = 0,
 
     pub fn hook(self: *Check) e.editor.ScriptHook {
         return .{ .ctx = self, .step = step };
@@ -58,6 +60,8 @@ pub const Check = struct {
         const self: *Check = @ptrCast(@alignCast(ctx.?));
         switch (frame) {
             20 => {
+                const k = s.ed.dpi();
+                self.min_shadow_pixels = @intFromFloat(min_shadow_pixels_per_point2 * k * k);
                 s.hideGraphPanel();
                 s.splitViews();
                 s.setGameSize(.{ .aspect = tall_window });
@@ -155,7 +159,7 @@ pub const Check = struct {
         const alone = self.differing(rect, both_png, alone_png) orelse return;
         const shadows = self.differing(rect, both_png, unshadowed_png) orelse return;
         log.debug("courier: editor shadow check: the " ++ what ++ " view: {d} pixels differ between drawn beside the other view and drawn alone, the shadows change {d} pixels\n", .{ alone, shadows });
-        if (shadows < min_shadow_pixels) self.fail("the shadows change only {d} pixels of the " ++ what ++ " view, want at least {d}", .{ shadows, min_shadow_pixels });
+        if (shadows < self.min_shadow_pixels) self.fail("the shadows change only {d} pixels of the " ++ what ++ " view, want at least {d}", .{ shadows, self.min_shadow_pixels });
         if (alone != 0) self.fail("the " ++ what ++ " view drawn beside the other view differs from the same view drawn alone in {d} pixels", .{alone});
     }
 

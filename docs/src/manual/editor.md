@@ -415,8 +415,10 @@ placeholders and opens in no tab: the Console has its error.
 ## The Game view
 
 The Game view shows the game as a window of one size shows it. It fits the
-canvas to that window with the `.view` of the game's `project.zon`, the way the game does,
-so the view has the same framing and the same bars. The picture is then scaled
+canvas to that window with the game's view, the way the game does, so the view
+has the same framing and the same bars. The game's view is the `.view` of its
+`project.zon`, or the `Gfx.view_policy` its code sets. An edit of the view in
+Project Settings replaces the one the code set. The picture is then scaled
 to the panel and centred in it.
 
 The selector above the picture names the window:

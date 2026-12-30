@@ -46,9 +46,12 @@ pub fn window(ui: *const Ui) m.Size {
     return .{ .w = ui.value.window.width, .h = ui.value.window.height };
 }
 
-/// Reads `project.zon` again when a file was written since the last call, and gives the renderer its view.
+/// Reads `project.zon` again when a file was written since the last call. When the file's view is not the one
+/// read before, gives it to the renderer. The first read gives it nothing: the runner made the renderer with the
+/// file's view, and the game's `create` may have set `Gfx.view_policy` since, as it may in its own window.
 pub fn sync(ui: *Ui, ed: *Editor) void {
     if (ui.seen_writes == ed.doc.files_written) return;
+    const first = ui.seen_writes == null;
     ui.seen_writes = ed.doc.files_written;
     var path_buf: [1024]u8 = undefined;
     const path = ed.doc.sourcePath(&path_buf, project.file_name) catch return;
@@ -65,11 +68,11 @@ pub fn sync(ui: *Ui, ed: *Editor) void {
         @memcpy(ui.broken[0..ui.broken_len], msg[0..ui.broken_len]);
         return;
     };
+    if (!first and !std.meta.eql(read.view, ui.value.view)) ed.gx.view_policy = read.view;
     if (ui.arena) |*a| a.deinit();
     ui.arena = fresh;
     ui.value = read;
     ui.broken_len = 0;
-    ed.gx.view_policy = read.view;
 }
 
 /// Writes `next` to `project.zon` as one undo step and reads it back.

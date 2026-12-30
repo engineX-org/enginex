@@ -38,7 +38,7 @@ const Rig = struct {
     ed: *Editor,
     ctx: *c.ImGuiContext,
 
-    fn open() !*Rig {
+    fn open(o: struct { game_view: ?gfx.ViewPolicy = null }) !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
         r.scratch = try test_scratch.Scratch.init();
@@ -53,6 +53,7 @@ const Rig = struct {
             .audio = false,
         });
         errdefer r.h.deinit();
+        if (o.game_view) |v| r.h.ctx.gfx.view_policy = v;
         var eo = runner_editor.options(@TypeOf(r.h.r.*), Game, r.h.r);
         eo.source_dir = r.scratch.path();
         r.ed = try Editor.create(.{ .gpa = alloc, .config = eo, .gfx = r.h.ctx.gfx, .assets = r.h.ctx.assets });
@@ -155,7 +156,7 @@ const edited_project =
 ;
 
 test "editor: project: the Project Settings panel edits the window, the view, the start scene and the actions, saves each edit to project.zon and undoes it" {
-    const r = try Rig.open();
+    const r = try Rig.open(.{});
     defer r.close();
     const ui = &r.ed.project_settings;
     try std.testing.expectEqual(m.Size{ .w = 1600, .h = 900 }, ui.window());
@@ -197,8 +198,20 @@ test "editor: project: the Project Settings panel edits the window, the view, th
     try std.testing.expect(!r.ed.doc.canUndo());
 }
 
+test "editor: project: the view a game's code sets is kept when the editor starts and a file is written, and an edit of the view in the panel replaces it" {
+    const keep: gfx.ViewPolicy = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep };
+    const r = try Rig.open(.{ .game_view = keep });
+    defer r.close();
+    try std.testing.expectEqual(keep, r.h.ctx.gfx.view_policy);
+    try r.click("start_scene");
+    try r.click("file:scenes/two.scene");
+    try std.testing.expectEqual(keep, r.h.ctx.gfx.view_policy);
+    try r.typeIn("base_w", "640");
+    try std.testing.expectEqual(gfx.ViewPolicy{ .base = .{ .w = 640, .h = 720 } }, r.h.ctx.gfx.view_policy);
+}
+
 test "editor: project: a game started on the file the panel saved loads its start scene and jumps on its key, with the same game type" {
-    const r = try Rig.open();
+    const r = try Rig.open(.{});
     defer r.close();
     try r.click("start_scene");
     try r.click("file:scenes/two.scene");
@@ -219,7 +232,7 @@ test "editor: project: a game started on the file the panel saved loads its star
 }
 
 test "editor: project: a project.zon that does not parse is named in the panel's state and no edit overwrites it" {
-    const r = try Rig.open();
+    const r = try Rig.open(.{});
     defer r.close();
     try r.scratch.write("project.zon", ".{ .version = 1, .windo = .{} }\n");
     r.ed.doc.noteWritten();
@@ -233,7 +246,7 @@ test "editor: project: a project.zon that does not parse is named in the panel's
 }
 
 test "editor: project: renaming or moving the start scene in the Assets panel rewrites start_scene in project.zon in the same undo step" {
-    const r = try Rig.open();
+    const r = try Rig.open(.{});
     defer r.close();
     const ui = &r.ed.project_settings;
     try r.ed.doc.moveAsset(.{ .root = .source, .from = "scenes/one.scene", .to = "scenes/first.scene" });
@@ -256,7 +269,7 @@ test "editor: project: renaming or moving the start scene in the Assets panel re
 }
 
 test "editor: project: an edit in the Project Settings panel keeps the collisions of project.zon" {
-    const r = try Rig.open();
+    const r = try Rig.open(.{});
     defer r.close();
     try r.scratch.write("project.zon", ".{ .version = 1, .collisions = .{ .player = .{ .world, .pickup }, .enemy = .{.world} } }\n");
     r.ed.project_settings.reset();
