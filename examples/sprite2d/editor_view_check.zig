@@ -18,6 +18,8 @@ const m = e.math;
 
 const shot = "zig-out/sprite2d_editor/editor_view.png";
 const game_window: m.Size = .{ .w = 1600, .h = 900 };
+/// The button stays down until a tick of the game sees it: a window that is not lockstep draws many frames per tick.
+const press_frames_max = 600;
 
 const Seen = struct {
     canvas_lo: m.Vec2,
@@ -62,6 +64,7 @@ pub const Check = struct {
     want: ?Seen = null,
     rect: [4]f32 = @splat(0),
     click_at: [2]f32 = @splat(0),
+    released: ?u32 = null,
 
     pub fn hook(self: *Check) e.editor.ScriptHook {
         return .{ .ctx = self, .step = step };
@@ -103,14 +106,19 @@ pub const Check = struct {
                 self.compare();
                 s.report("play", s.doc().play());
             },
-            80, 92 => s.mouse(.{ .at = self.click_at, .left = false }),
+            80 => s.mouse(.{ .at = self.click_at, .left = false }),
             86 => s.mouse(.{ .at = self.click_at, .left = true }),
-            100 => {
-                self.expectClick(policy.fit(self.window));
-                if (self.ok) log.debug("sprite2d: editor view {s}: all checks passed\n", .{@tagName(self.case)});
-                s.quit(if (self.ok) 0 else 1);
+            else => if (frame > 86) {
+                if (self.released == null and (self.last_held_point != null or frame >= 86 + press_frames_max)) {
+                    s.mouse(.{ .at = self.click_at, .left = false });
+                    self.released = frame;
+                }
+                if (self.released) |at| if (frame == at + 6) {
+                    self.expectClick(policy.fit(self.window));
+                    if (self.ok) log.debug("sprite2d: editor view {s}: all checks passed\n", .{@tagName(self.case)});
+                    s.quit(if (self.ok) 0 else 1);
+                };
             },
-            else => {},
         }
     }
 

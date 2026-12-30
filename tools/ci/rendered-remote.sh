@@ -46,7 +46,7 @@ status=$?
 
 if [ "$status" -ne 0 ]; then
     echo "::group::Collect shots and logs"
-    su - ci -c 'cd ~ && find src/zig-out -name "*.png" 2>/dev/null | head -400 | tar -czf results.tgz results -T -'
+    su - ci -c 'cd ~ && { find src/zig-out -mindepth 2 -name "*.png" -not -path "src/zig-out/docs/*"; find src -path src/zig-pkg -prune -o -path "*/.enginex/editor-check/*.png" -print; find src/zig-out -maxdepth 1 -name "*.png" | head -400; } 2>/dev/null | tar -czf results.tgz results -T -'
     echo "::RESULTS-BEGIN::"
     base64 -w0 /home/ci/results.tgz
     echo
