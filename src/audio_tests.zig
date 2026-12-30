@@ -987,3 +987,178 @@ test "audio: a custom effect with a delay longer than a block keeps its voice un
     mx.mix(&out, 2);
     try std.testing.expect(!mx.isPlaying(undeclared));
 }
+
+fn column(out: []const f32, side: usize, into: []f32) void {
+    for (into, 0..) |*x, i| x.* = out[i * 2 + side];
+}
+
+fn voiceTestFiles(files: *Files) !void {
+    try files.put("tone.wav", try makeWav(.{ .rate = 44100, .frames = 44100 }));
+    try files.put("level.wav", try makeWav(.{ .rate = 44100, .frames = 44100, .dc = 0.5 }));
+}
+
+test "audio: a voice changes pitch while it plays: a sound and a stream double their frequency from one call" {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    const asset_files = files.assets();
+    const snd = try audio.Sound.load(&asset_files, "tone.wav");
+    defer freeSound(snd);
+    const data = try audio.StreamData.load(&asset_files, "tone.wav");
+    defer data.destroy();
+    for (0..2) |kind| {
+        const mx = try audio.Mixer.create(.{ .gpa = alloc });
+        defer mx.destroy();
+        mx.open(.{ .on = true, .device = false });
+        const h = if (kind == 0) mx.play(snd, .{ .loop = true }).? else mx.stream(data, .{ .bus = .sfx }).?;
+        var out: [22050 * 2]f32 = undefined;
+        var left: [22050]f32 = undefined;
+        mixAll(mx, &out);
+        column(&out, 0, &left);
+        try std.testing.expectApproxEqAbs(@as(f64, 440), @as(f64, @floatFromInt(crossings(&left))), 6);
+        mx.setPitch(h, 2);
+        var ramp: [4410 * 2]f32 = undefined;
+        mixAll(mx, &ramp);
+        mixAll(mx, &out);
+        column(&out, 0, &left);
+        try std.testing.expectApproxEqAbs(@as(f64, 880), @as(f64, @floatFromInt(crossings(&left))), 8);
+        mx.setPitch(h, 0.5);
+        mixAll(mx, &ramp);
+        mixAll(mx, &out);
+        column(&out, 0, &left);
+        try std.testing.expectApproxEqAbs(@as(f64, 220), @as(f64, @floatFromInt(crossings(&left))), 6);
+    }
+}
+
+test "audio: a voice changes pan and volume while it plays, each channel reaches its level, and nothing steps" {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    const asset_files = files.assets();
+    const snd = try audio.Sound.load(&asset_files, "level.wav");
+    defer freeSound(snd);
+    const data = try audio.StreamData.load(&asset_files, "level.wav");
+    defer data.destroy();
+    const Case = struct { pan: f32, db: f32, left: f32, right: f32 };
+    const cases = [_]Case{
+        .{ .pan = 0, .db = 0, .left = 0.5, .right = 0.5 },
+        .{ .pan = 1, .db = 0, .left = 0, .right = 0.5 },
+        .{ .pan = -1, .db = 0, .left = 0.5, .right = 0 },
+        .{ .pan = 0.5, .db = 0, .left = 0.25, .right = 0.5 },
+        .{ .pan = 0, .db = -20, .left = 0.05, .right = 0.05 },
+        .{ .pan = -0.5, .db = -6.0206, .left = 0.25, .right = 0.125 },
+    };
+    for (0..2) |kind| {
+        const mx = try audio.Mixer.create(.{ .gpa = alloc });
+        defer mx.destroy();
+        mx.open(.{ .on = true, .device = false });
+        const h = if (kind == 0) mx.play(snd, .{ .loop = true }).? else mx.stream(data, .{ .bus = .sfx }).?;
+        var out: [2205 * 2]f32 = undefined;
+        mixAll(mx, &out);
+        var prev: [2]f32 = .{ out[out.len - 2], out[out.len - 1] };
+        for (cases) |want| {
+            mx.setPan(h, want.pan);
+            mx.setVolumeDb(h, want.db);
+            mixAll(mx, &out);
+            for (0..2205) |i| {
+                for (0..2) |side| {
+                    try std.testing.expect(@abs(out[i * 2 + side] - prev[side]) < 0.002);
+                    prev[side] = out[i * 2 + side];
+                }
+            }
+            try std.testing.expectApproxEqAbs(want.left, out[out.len - 2], 1e-3);
+            try std.testing.expectApproxEqAbs(want.right, out[out.len - 1], 1e-3);
+        }
+    }
+}
+
+test "audio: a handle whose voice ended changes nothing, even when another voice took the slot" {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    const asset_files = files.assets();
+    const snd = try audio.Sound.load(&asset_files, "level.wav");
+    defer freeSound(snd);
+    const data = try audio.StreamData.load(&asset_files, "level.wav");
+    defer data.destroy();
+    const mx = try audio.Mixer.create(.{ .gpa = alloc });
+    defer mx.destroy();
+    mx.open(.{ .on = true, .device = false });
+    const old_sound = mx.play(snd, .{}).?;
+    const old_stream = mx.stream(data, .{ .bus = .sfx }).?;
+    mx.stop(old_sound);
+    mx.stop(old_stream);
+    const sound = mx.play(snd, .{ .loop = true }).?;
+    const stream = mx.stream(data, .{ .bus = .ambience }).?;
+    try std.testing.expectEqual(old_sound.slot, sound.slot);
+    try std.testing.expectEqual(old_stream.slot, stream.slot);
+    for ([_]audio.Handle{ old_sound, old_stream, audio.Handle.none }) |stale| {
+        mx.setPitch(stale, 8);
+        mx.setPan(stale, 1);
+        mx.setVolumeDb(stale, -60);
+    }
+    var out: [4410 * 2]f32 = undefined;
+    mixAll(mx, &out);
+    try std.testing.expectEqual(@as(usize, 2), mx.activeVoices());
+    for (0..4410) |i| {
+        try std.testing.expectApproxEqAbs(@as(f32, 1.0), out[i * 2], 1e-3);
+        try std.testing.expectApproxEqAbs(@as(f32, 1.0), out[i * 2 + 1], 1e-3);
+    }
+}
+
+const pitched_scene: [:0]const u8 =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .id = 1, .name = "hum", .components = .{ .AudioSource = .{ .asset = "sfx/tone.wav", .pitch = 1.5, .pan = -0.5, .loop = true } } },
+    \\} }
+;
+
+test "audio: AudioSource pitch and pan reach a playing voice, and the scene keeps them" {
+    var h = try app.Harness(Game).init(alloc, .{
+        .name = "audio-test",
+        .assets = false,
+        .asset_io = tone_io,
+        .audio = false,
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = pitched_scene } },
+    });
+    defer h.deinit();
+    const src = h.ctx.world.get(audio.AudioSource, find(&h, "hum")).?;
+    try std.testing.expectEqual(@as(f32, 1.5), src.pitch);
+    try std.testing.expectEqual(@as(f32, -0.5), src.pan);
+    const text = try h.saveScene(alloc);
+    defer alloc.free(text);
+    try std.testing.expect(std.mem.find(u8, text, ".pitch = 1.5") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".pan = -0.5") != null);
+
+    src.pitch = 1;
+    src.pan = 0;
+    h.ctx.audio.open(.{ .on = true, .device = false });
+    h.tick(1);
+    var out: [4096 * 2]f32 = undefined;
+    var left: [4096]f32 = undefined;
+    h.ctx.audio.mix(out[0 .. 2048 * 2], 2);
+    h.ctx.audio.mix(out[2048 * 2 ..], 2);
+    column(&out, 0, &left);
+    const slow = crossings(&left);
+    var right_before: f32 = 0;
+    for (0..4096) |i| right_before = @max(right_before, @abs(out[i * 2 + 1]));
+
+    src.pitch = 2;
+    src.pan = 1;
+    h.tick(1);
+    h.ctx.audio.mix(out[0 .. 2048 * 2], 2);
+    h.ctx.audio.mix(out[2048 * 2 ..], 2);
+    h.ctx.audio.mix(out[0 .. 2048 * 2], 2);
+    h.ctx.audio.mix(out[2048 * 2 ..], 2);
+    column(&out, 1, &left);
+    const fast = crossings(&left);
+    var left_after: f32 = 0;
+    var right_after: f32 = 0;
+    for (0..4096) |i| {
+        left_after = @max(left_after, @abs(out[i * 2]));
+        right_after = @max(right_after, @abs(out[i * 2 + 1]));
+    }
+    try std.testing.expect(slow > 20);
+    try std.testing.expect(fast > slow * 18 / 10 and fast < slow * 22 / 10);
+    try std.testing.expectEqual(@as(f32, 0), left_after);
+    try std.testing.expect(right_after > 0.3 and right_before > 0.3);
+}

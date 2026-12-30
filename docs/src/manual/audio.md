@@ -21,13 +21,36 @@ gets it as `ctx.audio`. Its asset files are `ctx.assets.files`.
 - A stream opens a WAV or an MP3 once and reads it a chunk at a time through
   the asset store's `readAt`, so it never holds the file. It closes the file
   when the voice ends. An OGG holds its compressed file while it plays.
-- `play` takes `volume_db`, `pitch`, `loop`, `bus` and `effects`, and plays on
-  `sfx` by default. `stream` takes `volume_db`, `loop`, `bus` and `effects`,
-  and loops on `music` by default.
+- `play` takes `volume_db`, `pitch`, `pan`, `loop`, `bus` and `effects`, and
+  plays on `sfx` by default. `stream` takes `volume_db`, `pitch`, `pan`, `loop`,
+  `bus` and `effects`, and loops on `music` by default.
 - `play` and `stream` return a `Handle`, or null when every voice is busy. The
   mixer has 12 voices for sounds and 8 for streams.
-- `stop`, `isPlaying`, `setVolumeDb`, `fadeTo` and `fadeOut` take the handle.
-  `fadeOut` fades to silence over the given seconds, then ends the voice.
+- `stop`, `isPlaying`, `setVolumeDb`, `setPitch`, `setPan`, `fadeTo` and
+  `fadeOut` take the handle. `fadeOut` fades to silence over the given seconds,
+  then ends the voice.
+
+## Changing a voice while it plays
+
+`setPitch`, `setPan` and `setVolumeDb` change a voice that is already playing,
+a sound or a stream, so a game never restarts a sound to change it. A fishing
+reel keeps one looping click and follows the line:
+
+```zig
+{{#include ../../snippets/audio.zig:controls}}
+```
+
+- Pitch is a speed factor: 1 is the file's own, 2 is an octave up and twice as
+  fast, 0.5 an octave down. It is kept between 0.01 and 16.
+- Pan runs from -1, all left, through 0, centre, to 1, all right. The side the
+  sound moves away from falls to silence and the other keeps its level, so a
+  centred sound is unchanged, a mono sound goes to one side and a stereo sound
+  is balanced.
+- Each change reaches its value over `audio.control_ramp_ms`, 20 milliseconds,
+  in a straight line, so it makes no click. A fade from `fadeTo` and `fadeOut`
+  moves through the same ramp.
+- A handle whose voice ended, or `Handle.none`, does nothing, and neither does
+  a handle whose slot another sound has taken.
 
 A game keeps the handle and passes it to everything else. Two systems that
 both stream get two voices. A handle whose voice ended does nothing, even when
@@ -102,8 +125,9 @@ is its chain: four slots, each an `Effect`, run before the bus.
 The [components reference](../reference/components.md#audiosource) lists its
 fields with their types and defaults.
 
-`asset`, `loop` and `bus` apply when the voice starts. `volume_db` and the
-parameters of the chain apply on the next tick while the sound plays.
+`asset`, `loop` and `bus` apply when the voice starts. `volume_db`, `pitch`,
+`pan` and the parameters of the chain apply on the next tick while the sound
+plays, through the same ramp as the handle's setters.
 
 The source keeps its own state for its effects: the system makes it on the
 first tick and frees it with the component. Playing the source again uses the
