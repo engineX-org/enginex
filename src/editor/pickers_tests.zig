@@ -121,7 +121,7 @@ const Game = struct {
         sprite2d.install(&g.world);
         camera2d.install(&g.world, .{});
         nav2d.install(&g.world, .{});
-        behaviour.install(&g.world, .{ .registry = &g.reg });
+        behaviour.install(&g.world, .{ .prefabs = &g.prefabs });
         const z = try scene.dupeZ(alloc, text);
         defer alloc.free(z);
         var diag: scene.Diag = .{};
@@ -1906,4 +1906,86 @@ fn expectLampTween(r: *Rig) !void {
     try expectEqual(anim.Value{ .float = 2 }, a.to);
     try expectEqual(@as(f32, 0.5), a.seconds);
     try expectEqual(anim.Ease.out_quad, a.ease);
+}
+
+test "editor: spawn, play_sound and change_scene actions added to an OnTouch in the Inspector pick their prefab, sound and scene from the files of the project, are saved and reload" {
+    const r = try Rig.open();
+    defer r.close();
+    var root: [256]u8 = undefined;
+    r.game.run_assets.files.setRoot(try r.scratch.pathOf(&root, "assets"));
+    try r.scratch.write("assets/sfx/step.wav", "RIFF");
+    try r.scratch.write("prefabs/box.scene", box_prefab);
+    try r.scratch.write("scenes/other.scene", other_scene);
+    r.ed.assets.scan(r.ed);
+    const doc = &r.ed.doc;
+    try doc.addComponent(.{ .ids = &.{4}, .comp = "OnTouch" });
+    r.select(4);
+    try r.click("list:OnTouch.actions");
+
+    try r.click("add:OnTouch.actions");
+    try r.click("variant:OnTouch.actions[0]");
+    try expect(r.has("opt:spawn") and r.has("opt:play_sound") and r.has("opt:change_scene"));
+    try r.click("opt:spawn");
+    r.settle();
+    try expect(problem(&r.notes(4, "OnTouch"), "actions[0]: no prefab: pick the file the spawn action makes"));
+    try expect(r.has("enum:OnTouch.actions[0].target"));
+    try r.click("asset:OnTouch.actions[0].prefab");
+    try expect(r.has("file:prefabs/box.scene") and r.has("file:scenes/other.scene") and !r.has("file:sfx/step.wav"));
+    try r.click("file:prefabs/box.scene");
+    r.settle();
+    try expect(!problem(&r.notes(4, "OnTouch"), "actions[0]"));
+
+    try r.click("add:OnTouch.actions");
+    try r.click("variant:OnTouch.actions[1]");
+    try r.click("opt:play_sound");
+    r.settle();
+    try expect(problem(&r.notes(4, "OnTouch"), "actions[1]: no sound: pick the file the play_sound action plays"));
+    try r.click("asset:OnTouch.actions[1].sound");
+    try expect(r.has("file:sfx/step.wav") and !r.has("file:prefabs/box.scene"));
+    try r.click("file:sfx/step.wav");
+    r.settle();
+    try expect(!r.has("missing:OnTouch.actions[1].sound"));
+
+    try r.click("add:OnTouch.actions");
+    try r.click("variant:OnTouch.actions[2]");
+    try r.click("opt:change_scene");
+    r.settle();
+    try expect(problem(&r.notes(4, "OnTouch"), "actions[2]: no scene: pick the file the change_scene action changes to"));
+    try expect(!r.has("enum:OnTouch.actions[2].target") and !r.has("entity:OnTouch.actions[2].entity"));
+    try r.click("asset:OnTouch.actions[2].scene");
+    try r.click("file:scenes/other.scene");
+    r.settle();
+    try expectWorldActions(r);
+    {
+        const n = r.notes(4, "OnTouch");
+        try expectEqual(@as(usize, 1), problems(&n));
+        try expect(problem(&n, "no body and no collider: nothing touches this entity"));
+    }
+
+    try doc.save();
+    const saved = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    for ([_][]const u8{ ".prefab = \"prefabs/box.scene\"", ".sound = \"sfx/step.wav\"", ".{ .change_scene = .{ .scene = \"scenes/other.scene\" } }" }) |want| {
+        try expect(std.mem.find(u8, saved, want) != null);
+    }
+    doc.reloadTimed(.{ .bytes = saved });
+    r.settle();
+    try expectWorldActions(r);
+
+    r.select(4);
+    try expect(r.has("asset:OnTouch.actions[2].scene") and !r.has("missing:OnTouch.actions[2].scene"));
+    try expect(!r.has("enum:OnTouch.actions[1].rolloff"));
+    const live = r.world().get(behaviour.OnTouch, r.entity(4)).?;
+    live.actions.buf[1].play_sound.positional = true;
+    live.actions.buf[2].change_scene.scene = "scenes/gone.scene";
+    r.settle();
+    try expect(r.has("enum:OnTouch.actions[1].rolloff"));
+    try expect(r.has("missing:OnTouch.actions[2].scene"));
+}
+
+fn expectWorldActions(r: *Rig) !void {
+    try expectEqualStrings("prefabs/box.scene", actionOf(r, 0).spawn.prefab);
+    try expectEqual(behaviour.Target.self, actionOf(r, 0).spawn.target);
+    try expectEqualStrings("sfx/step.wav", actionOf(r, 1).play_sound.sound);
+    try expectEqualStrings("scenes/other.scene", actionOf(r, 2).change_scene.scene);
 }

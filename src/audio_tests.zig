@@ -3,6 +3,7 @@ const audio = @import("audio.zig");
 const camera2d = @import("camera2d/camera2d.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
+const log = @import("log.zig");
 const profile = @import("profile.zig");
 const report = @import("report.zig");
 const scene = @import("scene/scene.zig");
@@ -1322,6 +1323,38 @@ test "audio: a positional source in 2D pans to the side of the listener it is on
 
 test "audio: a positional source in 3D pans by the listener's right, and turning the listener moves the sound" {
     try panFollowsSide(.space);
+}
+
+test "audio: Mixer.playOnce plays a file with no AudioSource: heard from where an entity is when it starts, playing on when the entity is destroyed, and it says why it plays nothing" {
+    var files: Files = .{};
+    defer files.deinit();
+    try voiceTestFiles(&files);
+    const S = Spatial(.flat, .listener);
+    var s = try S.init(&files, .{ 10, 0 });
+    defer s.deinit();
+    const w = s.h.ctx.world;
+    const mx = s.h.ctx.audio;
+    const bell = w.spawn(.{S.place2(.{ 10.5, 0 })});
+    s.h.tick(1);
+
+    const placed = try audio.Mixer.playOnce(w, .{ .asset = "level.wav", .at = bell, .min_distance = 1, .max_distance = 1000, .rolloff = .linear });
+    w.destroy(bell);
+    try expectLevels(.{ 0.25, 0.5 }, s.settle());
+    try std.testing.expect(mx.isPlaying(placed));
+    mx.stop(placed);
+
+    const plain = try audio.Mixer.playOnce(w, .{ .asset = "level.wav", .pan = -1 });
+    try expectLevels(.{ 0.5, 0 }, s.settle());
+    mx.stop(plain);
+    s.h.tick(1);
+    try std.testing.expectEqual(@as(usize, 0), mx.activeVoices());
+
+    log.expectErr(.{ .contains = "audio: cannot load the sound missing.wav" });
+    try std.testing.expectError(error.NotLoaded, audio.Mixer.playOnce(w, .{ .asset = "missing.wav" }));
+    try std.testing.expect(log.endExpectedErr());
+    var bare = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer bare.deinit();
+    try std.testing.expectError(error.NotInstalled, audio.Mixer.playOnce(&bare, .{ .asset = "level.wav" }));
 }
 
 fn cameraListens(comptime dim: Dim) !void {

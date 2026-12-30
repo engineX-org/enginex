@@ -115,6 +115,13 @@ test "scenes: change, load beside and unload" {
     try std.testing.expect(scenes.find("scenes/level.scene") != null);
 }
 
+// ANCHOR: in_scene
+fn spawnEnemy(ctx: *e.app.Ctx, at: e.math.Vec2) e.ecs.Entity {
+    const level = ctx.scenes.first().?;
+    return ctx.world.spawn(.{ Transform2D{ .pos = at }, Enemy{}, scene.InScene{ .scope = level.scope } });
+}
+// ANCHOR_END: in_scene
+
 // ANCHOR: runner
 const Levels = struct {
     pub const components = .{Enemy};
@@ -142,4 +149,18 @@ test "scenes: a runner game changes its scene through ctx.scenes, and a reload k
     h.tick(1);
     try std.testing.expectEqual(@as(usize, 1), h.ctx.scenes.count());
     try std.testing.expectEqualStrings("scenes/level.scene", h.ctx.scenes.pathAt(0));
+}
+
+test "scenes: an entity code spawned into the scene goes when the level changes, and one spawned outside it stays" {
+    var h = try e.app.Harness(Levels).init(gpa, options);
+    defer h.deinit();
+    const w = h.ctx.world;
+    const in_level = spawnEnemy(h.ctx, e.math.v2(10, 0));
+    const outside = w.spawn(.{Transform2D{}});
+    h.tick(2);
+    try std.testing.expect(w.isAlive(in_level) and w.isAlive(outside));
+    h.game.door_reached = true;
+    h.tick(1);
+    try std.testing.expect(h.ctx.scenes.find("scenes/level.scene") != null);
+    try std.testing.expect(!w.isAlive(in_level) and w.isAlive(outside));
 }

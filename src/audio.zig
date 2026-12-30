@@ -1318,6 +1318,41 @@ pub const Mixer = struct {
         return found;
     }
 
+    fn startFile(mx: *Mixer, o: struct { files: *const fileio.AssetFiles, asset: []const u8, play: PlayOptions, chain: ?*ChainState }) OnceError!Handle {
+        if ((o.files.size(o.asset) orelse 0) > stream_threshold_bytes) {
+            const data = mx.cachedStream(o.files, o.asset) orelse return error.NotLoaded;
+            return mx.streamWith(.{ .data = data, .o = .{ .volume_db = o.play.volume_db, .pitch = o.play.pitch, .pan = o.play.pan, .loop = o.play.loop, .bus = o.play.bus }, .chain = o.chain, .owns_chain = false }) orelse error.NoVoice;
+        }
+        const snd = mx.cachedSound(o.files, o.asset) orelse return error.NotLoaded;
+        return mx.playWith(.{ .snd = snd, .o = o.play, .chain = o.chain, .owns_chain = false }) orelse error.NoVoice;
+    }
+
+    /// Why `playOnce` played nothing. `NotInstalled`: the world has no mixer (`install`) or no assets. `NotLoaded`:
+    /// the file is missing or the mixer cannot read it. `NoVoice`: every voice is busy.
+    pub const OnceError = error{ NotInstalled, NotLoaded, NoVoice };
+
+    /// Plays the sound file `asset` once through the mixer of `w`, with no `AudioSource` to hold it: the sound
+    /// plays to its end whatever happens to the entities of the world. A file over `stream_threshold_bytes`
+    /// streams. With `at`, the sound is heard from where that entity is, by the listener and the distances a
+    /// positional `AudioSource` uses; its level and pan are worked out when it starts and stay as they are.
+    pub fn playOnce(w: *ecs.World, o: struct {
+        asset: []const u8,
+        at: ?ecs.Entity = null,
+        volume_db: f32 = 0,
+        pitch: f32 = 1,
+        pan: f32 = 0,
+        bus: Bus = .sfx,
+        min_distance: ?f32 = null,
+        max_distance: ?f32 = null,
+        rolloff: Rolloff = .inverse,
+    }) OnceError!Handle {
+        const out = w.resource(Output) orelse return error.NotInstalled;
+        const files = &(Assets.of(w) orelse return error.NotInstalled).files;
+        const src: AudioSource = .{ .asset = o.asset, .volume_db = o.volume_db, .pitch = o.pitch, .pan = o.pan, .bus = o.bus, .positional = o.at != null, .min_distance = o.min_distance, .max_distance = o.max_distance, .rolloff = o.rolloff };
+        const heard: Heard = if (o.at) |e| Ears.find(w, out).hear(.{ .w = w, .e = e, .src = &src }) else .{ .volume_db = o.volume_db, .pan = o.pan };
+        return out.mixer.startFile(.{ .files = files, .asset = o.asset, .play = .{ .volume_db = heard.volume_db, .pitch = o.pitch, .pan = heard.pan, .bus = o.bus }, .chain = null });
+    }
+
     /// Adds the system that plays `AudioSource` components through this mixer. It runs in `.post_update`, in the set
     /// `.view`, after the transforms and the cameras, so a positional source is heard from where things are at the
     /// end of the tick. The game runner does it for the world it makes (`project.zon` names a start scene); a game that
@@ -1532,12 +1567,7 @@ pub const AudioSource = struct {
         self.applied_db = o.heard.volume_db;
         self.applied_pitch = self.pitch;
         self.applied_pan = o.heard.pan;
-        if ((o.files.size(self.asset) orelse 0) > stream_threshold_bytes) {
-            const data = o.mx.cachedStream(o.files, self.asset) orelse return null;
-            return o.mx.streamWith(.{ .data = data, .o = .{ .volume_db = o.heard.volume_db, .pitch = self.pitch, .pan = o.heard.pan, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
-        }
-        const snd = o.mx.cachedSound(o.files, self.asset) orelse return null;
-        return o.mx.playWith(.{ .snd = snd, .o = .{ .volume_db = o.heard.volume_db, .pitch = self.pitch, .pan = o.heard.pan, .loop = self.loop, .bus = self.bus }, .chain = self.chain, .owns_chain = false });
+        return o.mx.startFile(.{ .files = o.files, .asset = self.asset, .play = .{ .volume_db = o.heard.volume_db, .pitch = self.pitch, .pan = o.heard.pan, .loop = self.loop, .bus = self.bus }, .chain = self.chain }) catch null;
     }
 
     const Tick = struct { mx: *Mixer, files: *const fileio.AssetFiles, heard: Heard };

@@ -111,6 +111,31 @@ effect plays on after its sound ends, until its output has been silent for
 longer than the effects can stay quiet, and `isPlaying` stays true until then.
 A reverb's time is its longest delay and a custom effect's is its `tailFrames`. `stop` ends the voice and its tail at once.
 
+## A sound by its file name
+
+`audio.Mixer.playOnce` plays a file once through the mixer of a world, with no
+`Sound` to load and no `AudioSource` to hold it:
+
+```zig
+{{#include ../../snippets/audio.zig:play_once}}
+```
+
+A file over `stream_threshold_bytes` streams. With `.at`, the listener hears
+the sound from where that entity is, as [Positional sound](#positional-sound)
+describes, with `.min_distance`, `.max_distance` and `.rolloff` to set the
+distances. The level and the pan are worked out when the sound starts and stay
+as they are, so the sound plays on when the entity is destroyed. The call
+returns the `Handle` of the voice, or an error:
+
+| Error | Why |
+| --- | --- |
+| `NotInstalled` | The world has no mixer or no assets. The runner installs both in the world it makes. |
+| `NotLoaded` | The file is missing or the mixer cannot read it. |
+| `NoVoice` | Every voice is busy. |
+
+The `.play_sound` action of a [rule](behaviour.md#actions) plays its sound
+this way.
+
 ## Audio in a scene
 
 An `AudioSource` component plays a sound or a stream from a scene file. The

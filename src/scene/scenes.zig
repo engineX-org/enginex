@@ -21,6 +21,9 @@
 //! A game whose scene the runner owns gets it as `ctx.scenes`; src/runner.zig says how its rebuilds
 //! reload it.
 //!
+//! An entity that code spawns joins a scene with `scene.InScene{ .scope = result.scope }`: `unload` and
+//! `change` then destroy it with that scene. Without it the entity stays in the world.
+//!
 //! Call these between ticks, not from a system: they spawn and destroy entities directly. Entity
 //! handles from an unloaded scene are dead; find entities again in the `LoadResult` the call returns
 //! (`result.find(id)`), which stays valid until the scene is unloaded.

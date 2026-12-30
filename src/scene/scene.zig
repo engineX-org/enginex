@@ -30,6 +30,7 @@ const builtin = @import("builtin.zig");
 pub const builtin_components = builtin.builtin_components;
 pub const gameComponents = builtin.gameComponents;
 pub const SceneId = components.SceneId;
+pub const InScene = components.InScene;
 pub const Name = components.Name;
 pub const PrefabLink = components.PrefabLink;
 pub const PrefabChild = components.PrefabChild;
