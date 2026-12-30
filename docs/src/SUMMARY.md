@@ -35,6 +35,7 @@
 
 - [Scenes](manual/scenes.md)
 - [Prefabs](manual/prefabs.md)
+- [Rules](manual/behaviour.md)
 - [Data files](manual/data-files.md)
 - [The editor](manual/editor.md)
 - [The 3D editor](manual/editor-3d.md)

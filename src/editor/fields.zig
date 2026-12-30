@@ -163,6 +163,7 @@ const NoteWalk = struct {
             .layer => s.out.problem("{s}: the render graph has no layer '{s}'", .{ at, o.value }),
             .render_pass => |r| if (r.effect.len > 0) s.out.problem("{s}: the render graph has no '{s}' pass called '{s}'", .{ at, r.effect, o.value }) else s.out.problem("{s}: the render graph has no pass '{s}'", .{ at, o.value }),
             .output => s.out.problem("{s}: the camera brain has no output {s}", .{ at, o.value }),
+            .component => s.out.problem("{s}: the game has no component '{s}'", .{ at, o.value }),
             .entity_with => {},
         }
     }

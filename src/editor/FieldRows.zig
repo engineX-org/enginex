@@ -286,7 +286,9 @@ fn drawLeafRow(ctx: *FieldRows, f: *const Field, bytes: []u8, label: [:0]const u
     _ = c.igTableSetColumnIndex(1);
     const asset: ?scene.AssetKind = if (f.kind == .string) f.hint.asset else null;
     c.igSetNextItemWidth(if (asset != null) -34 else -std.math.floatMin(f32));
-    const missing = if (asset) |kind| ctx.missingFile(f, scene.pick.sliceBytes(bytes), kind) else false;
+    const no_component = f.kind == .string and f.hint.pick != null and f.hint.pick.? == .component and
+        scene.pick.sliceBytes(bytes).len > 0 and ctx.ed.doc.reg.find(scene.pick.sliceBytes(bytes)) == null;
+    const missing = no_component or if (asset) |kind| ctx.missingFile(f, scene.pick.sliceBytes(bytes), kind) else false;
     if (missing) c.igPushStyleColorImVec4(c.ImGuiCol_Text, missing_col);
     if (ctx.widget(f, bytes)) ctx.changed = true;
     if (missing) c.igPopStyleColor();
@@ -295,8 +297,12 @@ fn drawLeafRow(ctx: *FieldRows, f: *const Field, bytes: []u8, label: [:0]const u
         ctx.ed.inspector.marks.mark("missing:{s}", .{ctx.at()});
         if (c.igIsItemHovered(0)) {
             var tb: [1400]u8 = undefined;
-            const dir = if (asset.? == .scene) ctx.ed.opts.source_dir else ctx.ed.run_assets.files.root();
-            c.igSetTooltip(ig.labelf(&tb, "No file {s} in {s}", .{ scene.pick.sliceBytes(bytes), dir }).ptr);
+            if (no_component) {
+                c.igSetTooltip(ig.labelf(&tb, "The game has no component {s}", .{scene.pick.sliceBytes(bytes)}).ptr);
+            } else {
+                const dir = if (asset.? == .scene) ctx.ed.opts.source_dir else ctx.ed.run_assets.files.root();
+                c.igSetTooltip(ig.labelf(&tb, "No file {s} in {s}", .{ scene.pick.sliceBytes(bytes), dir }).ptr);
+            }
         }
     }
     if (asset) |kind| {
@@ -712,10 +718,14 @@ fn enumWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
     var pb: [64]u8 = undefined;
     const preview = if (idx < f.names.len) ig.labelf(&pb, "{s}", .{f.names[idx]}) else ig.labelf(&pb, "{d}", .{v});
     var changed = false;
-    if (c.igBeginCombo(ui.lbl("##v"), preview.ptr, 0)) {
+    const open = c.igBeginCombo(ui.lbl("##v"), preview.ptr, 0);
+    ui.marks.mark("enum:{s}", .{ctx.at()});
+    if (open) {
         for (f.names, 0..) |n, i| {
             var nb: [64]u8 = undefined;
-            if (c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0))) {
+            const hit = c.igSelectableEx(ig.labelf(&nb, "{s}", .{n}).ptr, i == idx, 0, ig.v2(0, 0));
+            ui.marks.mark("opt:{s}", .{n});
+            if (hit) {
                 fields.writeInt(f, bytes, f.values[i]);
                 changed = true;
             }
