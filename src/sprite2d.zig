@@ -19,6 +19,8 @@
 //! lights pass of a graph that has one with `soft = true` and a `normals` layer (`lights2d.drawQuad`),
 //! else it is a plain textured quad. A world without these components draws nothing.
 //!
+//! Every `TileMap2D` (`tilemap2d`) is drawn in the same order, by `z` and then scene order, as if it were a sprite.
+//!
 //! A `Parallax2D` on a sprite makes it scroll at a factor of the camera's motion. It reads the views that `gfx`
 //! holds, which the camera system sets in its render hook (the hook of `camera2d` runs first, whatever the install order).
 const Assets = @import("Assets.zig");
@@ -29,6 +31,7 @@ const m = @import("math.zig");
 const reflect = @import("scene/reflect.zig");
 const scene_components = @import("scene/components.zig");
 const std = @import("std");
+const tilemap2d = @import("tilemap2d.zig");
 const transform = @import("transform.zig");
 
 const Vec2 = m.Vec2;
@@ -271,7 +274,14 @@ pub fn DrawList(P: type) type {
     };
 }
 
-const Item = struct { key: u64, t: transform.Transform2D, sp: *const Sprite2D, plx: ?Parallax2D };
+const Item = struct {
+    key: u64,
+    t: transform.Transform2D,
+    what: union(enum) {
+        sprite: struct { sp: *const Sprite2D, plx: ?Parallax2D },
+        map: ecs.Entity,
+    },
+};
 
 const Ordered = struct {
     gpa: std.mem.Allocator,
@@ -307,33 +317,51 @@ fn drawHook(w: *ecs.World, alpha: f32) void {
         for (ch.entities(), ch.slice(G), ch.slice(Sprite2D), 0..) |ent, g, *sp, i| {
             const t = if (prevs.len > 0) G.interpolate(prevs[i], g, alpha) else g.local();
             const key = orderKey(w, ent, if (ids.len > 0) ids[i].id else null);
-            ordered.append(w.alloc, .{ .key = key, .t = t, .sp = sp, .plx = if (parallax.len > 0) parallax[i] else null }) catch @panic("oom");
+            ordered.append(w.alloc, .{ .key = key, .t = t, .what = .{ .sprite = .{ .sp = sp, .plx = if (parallax.len > 0) parallax[i] else null } } }) catch @panic("oom");
+        }
+    }
+    if (w.resource(tilemap2d.Grids)) |grids| grids.sweep(w);
+    var maps = w.query(.{ G, ?P, tilemap2d.TileMap2D, ?scene_components.SceneId }).chunks();
+    while (maps.next()) |ch| {
+        const prevs = ch.slice(P);
+        const ids = ch.slice(scene_components.SceneId);
+        for (ch.entities(), ch.slice(G), 0..) |ent, g, i| {
+            const t = if (prevs.len > 0) G.interpolate(prevs[i], g, alpha) else g.local();
+            const key = orderKey(w, ent, if (ids.len > 0) ids[i].id else null);
+            ordered.append(w.alloc, .{ .key = key, .t = t, .what = .{ .map = ent } }) catch @panic("oom");
         }
     }
     std.mem.sort(Item, ordered.items, {}, lessItem);
     for (ordered.items) |item| {
-        if (item.plx) |px| {
-            drawParallax(gx, loaded, item, px);
+        const what = switch (item.what) {
+            .map => |ent| {
+                const map = tilemap2d.Map.of(w, ent) orelse continue;
+                map.draw(.{ .gx = gx, .assets = loaded, .at = item.t });
+                continue;
+            },
+            .sprite => |s| s,
+        };
+        if (what.plx) |px| {
+            drawParallax(gx, loaded, item.t, what.sp.*, px);
             continue;
         }
-        const sp = item.sp.*;
+        const sp = what.sp.*;
         const normals: ?*gfx.Canvas = if (sp.lit and gx.lights2d.soft_used) gx.tryLayer(sp.normal_layer, 0) else null;
         const speculars: ?*gfx.Canvas = if (sp.lit and gx.lights2d.soft_used) gx.tryLayer(sp.specular_layer, 0) else null;
         drawIn(.{ .assets = loaded, .cv = gx.layer(sp.layer), .normals = normals, .speculars = speculars, .t = item.t, .sp = sp });
     }
 }
 
-fn drawParallax(gx: *gfx.Gfx, loaded: *Assets, item: Item, px: Parallax2D) void {
-    const sp = item.sp.*;
+fn drawParallax(gx: *gfx.Gfx, loaded: *Assets, at: transform.Transform2D, sp: Sprite2D, px: Parallax2D) void {
     if (!sp.visible or sp.texture.len == 0) return;
     const outputs: u8 = if (gx.layerIsPerOutput(sp.layer)) gx.outputCount() else 1;
     const quad = quadOf(sp, loaded.texture(sp.texture)).rect;
-    const size = quad.size.mul(.{ .x = @abs(item.t.scale.x), .y = @abs(item.t.scale.y) });
+    const size = quad.size.mul(.{ .x = @abs(at.scale.x), .y = @abs(at.scale.y) });
     const reach = size.scale(0.5).length();
     for (0..outputs) |o| {
         const out: u8 = @intCast(o);
         const view = gx.outputView(out);
-        const base = px.base(.{ .gx = gx, .t = item.t, .quad = quad, .output = out });
+        const base = px.base(.{ .gx = gx, .t = at, .quad = quad, .output = out });
         const half = m.v2(gx.frame.canvas.x, gx.frame.canvas.y).scale(0.5 / @max(view.zoom, 1e-6));
         const tiles_x = tiles(base.x, view.center.x, px.repeat.x, half.x + reach);
         const tiles_y = tiles(base.y, view.center.y, px.repeat.y, half.y + reach);
@@ -344,7 +372,7 @@ fn drawParallax(gx: *gfx.Gfx, loaded: *Assets, item: Item, px: Parallax2D) void 
         while (ix < tiles_x.count) : (ix += 1) {
             var iy: u32 = 0;
             while (iy < tiles_y.count) : (iy += 1) {
-                var t = item.t;
+                var t = at;
                 t.pos = m.v2(base.x + (tiles_x.first + @as(f32, @floatFromInt(ix))) * px.repeat.x, base.y + (tiles_y.first + @as(f32, @floatFromInt(iy))) * px.repeat.y);
                 drawIn(.{ .assets = loaded, .cv = cv, .normals = normals, .speculars = speculars, .t = t, .sp = sp });
             }

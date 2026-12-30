@@ -1,0 +1,957 @@
+//! A grid of tiles from a tile set, drawn by the engine and solid where its tiles say so. Exported as
+//! `enginex.tilemap2d`.
+//!
+//! A tile set is a ZON file in the asset folder (`.tileset`): the atlas image, the size of a tile, and what
+//! each tile means to the game.
+//!
+//!     .{
+//!         .version = 1,
+//!         .atlas = "tiles/ground.png",
+//!         .tile_size = .{ 16, 16 },
+//!         .tiles = .{
+//!             .{ .index = 0, .name = "grass" },
+//!             .{ .index = 1, .name = "wall", .collision = .full, .walkable = false },
+//!             .{ .index = 2, .value = 5, .collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } } },
+//!         },
+//!     }
+//!
+//! A `TileMap2D` on an entity with a `Transform2D` holds the cells. `sprite2d.install` draws every map
+//! with the sprites, in their order, and `physics2d.install` gives the solid tiles colliders. A scene file
+//! holds the cells as one short string, so a level of thousands of cells is a few lines:
+//!
+//!     .{ .Transform2D = .{}, .TileMap2D = .{ .tile_set = "tiles/ground.tileset", .columns = 40, .rows = 22, .cells = ".*80 1*40 ..." } },
+//!
+//! A game reads and changes the cells through `Map`:
+//!
+//!     const map = tilemap2d.Map.of(world, e).?;
+//!     map.set(3, 4, 1);
+//!     map.fillRect(.{ .x = 0, .y = 10, .w = 40, .h = 1, .tile = 1 });
+//!     if (map.tile(map.cellAt(hero_pos))) |t| if (std.mem.eql(u8, t.name, "spikes")) hurt();
+const Assets = @import("Assets.zig");
+const ecs = @import("ecs/ecs.zig");
+const fileio = @import("fileio.zig");
+const gfx = @import("gfx.zig");
+const lights2d = @import("lights2d.zig");
+const log = @import("log.zig");
+const m = @import("math.zig");
+const reflect = @import("scene/reflect.zig");
+const scene = @import("scene/scene.zig");
+const scene_parse = @import("scene/parse.zig");
+const std = @import("std");
+const transform = @import("transform.zig");
+
+const Vec2 = m.Vec2;
+const Color = m.Color;
+const Rect = m.Rect;
+const v2 = m.v2;
+const gpa = fileio.alloc;
+
+/// The value of a cell that holds no tile.
+pub const empty: u16 = std.math.maxInt(u16);
+
+/// A cell of a map: column `x` from the left, row `y` from the top. A cell outside the map is valid to
+/// ask about and holds `empty`.
+pub const Cell = struct { x: i32, y: i32 };
+
+/// What of a tile blocks bodies.
+pub const Collision = union(enum) {
+    none,
+    /// The whole tile. Neighbouring full tiles merge into one collider.
+    full,
+    /// A rectangle in tile units, inside `.{ 0, 0, 1, 1 }`: `.{ 0, 0.5, 1, 0.5 }` is the lower half.
+    rect: Rect,
+};
+
+/// What a tile of a tile set means to the game. A tile the file does not list has these defaults.
+pub const Tile = struct {
+    /// The tile in the atlas: 0 is the top left, counted along the rows.
+    index: u32,
+    value: i32 = 0,
+    name: []const u8 = "",
+    collision: Collision = .none,
+    /// An agent may walk on the tile (`Map.walkable`).
+    walkable: bool = true,
+};
+
+/// The fields of a `.tileset` file.
+pub const TileSetFile = struct {
+    /// The image of the tiles, below the asset root.
+    atlas: []const u8 = "",
+    /// A normal map the size of `atlas`, laid out the same, for lit maps. Empty is flat.
+    normal_atlas: []const u8 = "",
+    /// Width and height of a tile in texels, which is its size in world units at scale 1.
+    tile_size: [2]u32 = .{ 16, 16 },
+    /// Texels around the tiles at the edge of the atlas.
+    margin: u32 = 0,
+    /// Texels between two tiles of the atlas.
+    spacing: u32 = 0,
+    tiles: []const Tile = &.{},
+};
+
+pub const Error = error{ InvalidTileSet, FileNotFound, OutOfMemory };
+
+pub const TileSet = struct {
+    path: []const u8,
+    file: TileSetFile,
+    /// The size of the atlas in texels.
+    atlas_size: Vec2,
+    /// Tiles in a row of the atlas.
+    columns: u32,
+    /// Tiles in the atlas, the indices 0 to `count - 1`.
+    count: u32,
+    /// One entry for each index.
+    tiles: []const Tile,
+
+    /// What tile `index` means, or null for `empty` and an index outside the atlas.
+    pub fn tile(ts: *const TileSet, index: u16) ?*const Tile {
+        return if (index < ts.count) &ts.tiles[index] else null;
+    }
+
+    /// Where tile `index` is in the atlas, in texels from its top left.
+    pub fn rect(ts: *const TileSet, index: u16) Rect {
+        const f = ts.file;
+        const step = v2(@floatFromInt(f.tile_size[0] + f.spacing), @floatFromInt(f.tile_size[1] + f.spacing));
+        const col: f32 = @floatFromInt(index % ts.columns);
+        const row: f32 = @floatFromInt(index / ts.columns);
+        return .{ .pos = v2(@as(f32, @floatFromInt(f.margin)) + col * step.x, @as(f32, @floatFromInt(f.margin)) + row * step.y), .size = ts.tileSize() };
+    }
+
+    pub fn tileSize(ts: *const TileSet) Vec2 {
+        return v2(@floatFromInt(ts.file.tile_size[0]), @floatFromInt(ts.file.tile_size[1]));
+    }
+
+    /// Reads the text of a `.tileset` file called `name`; `assets` gives the size of its atlas. Strings and
+    /// tables go to `arena`. A file that is wrong is an error with the file, line and column in `diag`.
+    pub fn parse(o: struct { arena: std.mem.Allocator, name: []const u8, bytes: [:0]const u8, assets: *Assets, diag: *scene.Diag }) Error!TileSet {
+        var parsed = scene_parse.parse(gpa, o.name, o.bytes, o.diag) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.InvalidTileSet,
+        };
+        defer parsed.deinit(gpa);
+        var no_removes: std.ArrayList(std.zig.Zoir.Node.Index) = .empty;
+        var ctx: reflect.ReadCtx = .{ .arena = o.arena, .doc = parsed.doc(o.name), .diag = o.diag, .gpa = gpa, .unknown_removes = &no_removes };
+        const root = scene_parse.Pairs.of(&ctx, .root, "the file") catch return error.InvalidTileSet;
+        scene_parse.checkVersion(&ctx, root) catch return error.InvalidTileSet;
+        var file: TileSetFile = .{};
+        var tiles_node: ?std.zig.Zoir.Node.Index = null;
+        var size_node: std.zig.Zoir.Node.Index = .root;
+        for (root.names, 0..) |_, i| {
+            const key = root.name(&ctx, i);
+            const val = root.val(i);
+            if (std.mem.eql(u8, key, "version")) continue;
+            if (std.mem.eql(u8, key, "tiles")) tiles_node = val;
+            if (std.mem.eql(u8, key, "tile_size")) size_node = val;
+            var matched = false;
+            inline for (@typeInfo(TileSetFile).@"struct".field_names) |fname| {
+                if (std.mem.eql(u8, fname, key)) {
+                    matched = true;
+                    reflect.readValue(@FieldType(TileSetFile, fname), .{ .ctx = &ctx, .node = val, .out = &@field(file, fname), .into = .existing }) catch |err| return switch (err) {
+                        error.OutOfMemory => error.OutOfMemory,
+                        error.InvalidScene => error.InvalidTileSet,
+                    };
+                }
+            }
+            if (!matched) return fail(&ctx, ctx.doc.nameLoc(val), "unknown field .{s} (a tile set has: .atlas, .normal_atlas, .tile_size, .margin, .spacing, .tiles)", .{key});
+        }
+        if (file.atlas.len == 0) return fail(&ctx, ctx.doc.loc(.root), "missing .atlas, the image of the tiles", .{});
+        if (file.tile_size[0] == 0 or file.tile_size[1] == 0) return fail(&ctx, ctx.doc.loc(size_node), "a tile is at least 1 x 1 texels", .{});
+        if (o.assets.textures.get(file.atlas) == null and !o.assets.files.has(file.atlas)) return fail(&ctx, ctx.doc.loc(.root), "the atlas {s} is not in the asset folder", .{file.atlas});
+        const atlas = o.assets.texture(file.atlas).size();
+        const fit = struct {
+            fn count(extent: f32, margin: u32, tile_px: u32, spacing: u32) u32 {
+                const usable = @as(i64, @intFromFloat(extent)) - 2 * @as(i64, margin) + spacing;
+                return if (usable <= 0) 0 else @intCast(@divFloor(usable, @as(i64, tile_px) + spacing));
+            }
+        };
+        const columns = fit.count(atlas.x, file.margin, file.tile_size[0], file.spacing);
+        const rows = fit.count(atlas.y, file.margin, file.tile_size[1], file.spacing);
+        if (columns == 0 or rows == 0) return fail(&ctx, ctx.doc.loc(size_node), "the atlas {s} is {d} x {d} texels and holds no tile of {d} x {d}", .{ file.atlas, atlas.x, atlas.y, file.tile_size[0], file.tile_size[1] });
+        const count = @min(columns * rows, empty);
+        const table = try o.arena.alloc(Tile, count);
+        for (table, 0..) |*t, i| t.* = .{ .index = @intCast(i) };
+        const seen = try gpa.alloc(bool, count);
+        defer gpa.free(seen);
+        @memset(seen, false);
+        const items: std.zig.Zoir.Node.Index.Range = if (tiles_node) |tn| switch (tn.get(ctx.doc.zoir)) {
+            .array_literal => |r| r,
+            else => .{ .start = tn, .len = 0 },
+        } else .{ .start = .root, .len = 0 };
+        for (file.tiles, 0..) |t, i| {
+            const at = if (i < items.len) items.at(@intCast(i)) else std.zig.Zoir.Node.Index.root;
+            if (t.index >= count) return fail(&ctx, ctx.doc.loc(at), "tile {d} is outside the atlas, which holds {d} tiles (0 to {d})", .{ t.index, count, count - 1 });
+            if (seen[t.index]) return fail(&ctx, ctx.doc.loc(at), "tile {d} is listed twice", .{t.index});
+            switch (t.collision) {
+                .rect => |r| {
+                    const inside = r.pos.x >= 0 and r.pos.y >= 0 and r.size.x > 0 and r.size.y > 0 and r.pos.x + r.size.x <= 1 and r.pos.y + r.size.y <= 1;
+                    if (!inside) return fail(&ctx, ctx.doc.loc(at), "the collision rect of tile {d} is in tile units and must have an area inside .{{ 0, 0, 1, 1 }}", .{t.index});
+                },
+                .none, .full => {},
+            }
+            seen[t.index] = true;
+            table[t.index] = t;
+        }
+        return .{ .path = try o.arena.dupe(u8, o.name), .file = file, .atlas_size = atlas, .columns = columns, .count = @intCast(count), .tiles = table };
+    }
+
+    fn fail(ctx: *reflect.ReadCtx, loc: std.zig.Ast.Location, comptime fmt: []const u8, args: anytype) error{InvalidTileSet} {
+        return switch (ctx.fail(loc, fmt, args)) {
+            error.InvalidScene => error.InvalidTileSet,
+        };
+    }
+};
+
+/// The tile sets of a world, loaded from the asset folder on first use and kept until `forget`.
+pub const TileSets = struct {
+    arena: std.heap.ArenaAllocator,
+    sets: std.StringHashMapUnmanaged(*const TileSet) = .empty,
+    failed: std.StringHashMapUnmanaged([]const u8) = .empty,
+    read: std.StringHashMapUnmanaged(u64) = .empty,
+    generation: u32 = 0,
+    assets: ?*Assets,
+
+    pub fn of(w: *ecs.World) *TileSets {
+        if (w.resource(TileSets)) |s| return s;
+        w.insertResource(TileSets{ .arena = .init(gpa), .assets = Assets.of(w) });
+        return w.resource(TileSets).?;
+    }
+
+    pub fn deinit(s: *TileSets) void {
+        s.sets.deinit(gpa);
+        s.failed.deinit(gpa);
+        s.read.deinit(gpa);
+        s.arena.deinit();
+    }
+
+    /// The tile set of the file `path` below the asset root, or null when it is missing or wrong; the
+    /// first failure logs the file, line and column, and `failure` gives it again.
+    pub fn get(s: *TileSets, path: []const u8) ?*const TileSet {
+        if (s.sets.get(path)) |ts| return ts;
+        if (s.failed.contains(path) or path.len == 0) return null;
+        var diag: scene.Diag = .{};
+        const a = s.arena.allocator();
+        const key = a.dupe(u8, path) catch @panic("oom");
+        const loaded = s.load(key, &diag) catch |err| {
+            if (err == error.FileNotFound) diag.print("{s}: error: file not found", .{path});
+            s.failed.put(gpa, key, a.dupe(u8, diag.message()) catch @panic("oom")) catch @panic("oom");
+            log.err("tilemap2d: {s}\n", .{diag.message()});
+            return null;
+        };
+        s.sets.put(gpa, key, loaded) catch @panic("oom");
+        return loaded;
+    }
+
+    fn load(s: *TileSets, path: []const u8, diag: *scene.Diag) Error!*const TileSet {
+        const as = s.assets orelse return error.FileNotFound;
+        const raw = as.files.read(path);
+        s.read.put(gpa, path, if (raw) |r| std.hash.Wyhash.hash(0, r) else 0) catch @panic("oom");
+        const got = raw orelse return error.FileNotFound;
+        defer fileio.alloc.free(got);
+        const bytes = try gpa.dupeSentinel(u8, got, 0);
+        defer gpa.free(bytes);
+        const a = s.arena.allocator();
+        const ts = try a.create(TileSet);
+        ts.* = try TileSet.parse(.{ .arena = a, .name = path, .bytes = bytes, .assets = as, .diag = diag });
+        return ts;
+    }
+
+    /// The message of the failure of `path`, or null when it loaded or was not asked for.
+    pub fn failure(s: *const TileSets, path: []const u8) ?[]const u8 {
+        return s.failed.get(path);
+    }
+
+    /// Drops the tile sets of the file `path`, of the files below the folder `path` and of the tile sets whose
+    /// atlas is `path` or below it, with their failures, so the next `get` reads the files again: the maps
+    /// draw the new tiles and build their colliders again. Call it when a file was changed, moved or removed.
+    /// A `TileSet` taken before stays valid until the world goes.
+    pub fn forget(s: *TileSets, path: []const u8) void {
+        var drop: std.ArrayList([]const u8) = .empty;
+        defer drop.deinit(gpa);
+        var it = s.read.keyIterator();
+        while (it.next()) |k| {
+            const set = s.sets.get(k.*);
+            const atlas = if (set) |ts| fileio.isOrBelow(ts.file.atlas, path) or (ts.file.normal_atlas.len > 0 and fileio.isOrBelow(ts.file.normal_atlas, path)) else false;
+            if (fileio.isOrBelow(k.*, path) or atlas) drop.append(gpa, k.*) catch @panic("oom");
+        }
+        for (drop.items) |k| {
+            _ = s.sets.remove(k);
+            _ = s.failed.remove(k);
+            _ = s.read.remove(k);
+        }
+        if (drop.items.len > 0) s.generation +%= 1;
+    }
+
+    /// Reads every tile set file read so far, and drops those whose bytes changed (`forget`), loaded or failed. Returns whether one did.
+    pub fn reloadChanged(s: *TileSets) bool {
+        const as = s.assets orelse return false;
+        var changed: std.ArrayList([]const u8) = .empty;
+        defer changed.deinit(gpa);
+        var it = s.read.iterator();
+        while (it.next()) |kv| {
+            const raw = as.files.read(kv.key_ptr.*);
+            defer if (raw) |r| fileio.alloc.free(r);
+            const now: u64 = if (raw) |r| std.hash.Wyhash.hash(0, r) else 0;
+            if (now != kv.value_ptr.*) changed.append(gpa, kv.key_ptr.*) catch @panic("oom");
+        }
+        for (changed.items) |k| s.forget(k);
+        return changed.items.len > 0;
+    }
+};
+
+pub const Filter = enum { nearest, linear };
+
+/// A grid of `columns` x `rows` cells, each `empty` or the index of a tile of `tile_set`. Needs
+/// `Transform2D`: the top left corner of cell (0, 0) sits at the entity's position, a cell is the tile
+/// size of the set wide and high at scale 1, and the grid turns and scales with the entity.
+///
+/// `Map` reads and changes the cells; a change shows in the next frame and the colliders follow at the
+/// next tick. The world keeps the cells of each entity, not the component, so a copy of the component
+/// on another entity (`world.spawn`, a paste, a duplicate, a prefab instance) has cells of its own: those
+/// of the map it was copied from as they are now, or those of `cells`. Once the cells are read, the text
+/// `cells` names belongs to them, and a save of the scene replaces it: a value copied out of the world
+/// stays valid until the map it came from is saved and `Map.of`, a frame or a tick follows.
+pub const TileMap2D = struct {
+    pub const scene_group = "Rendering";
+    pub const scene_dims = .@"2d";
+    pub const scene_hints = .{
+        .tile_set = .{ .asset = .data, .ext = ".tileset" },
+        .cells = .{ .hidden = true },
+        .layer = .{ .pick = .layer },
+        .normal_layer = .{ .pick = .layer, .group = "Lighting" },
+        .specular_layer = .{ .group = "Lighting" },
+        .light_layers = .{ .bits = lights2d.light_bits, .group = "Lighting" },
+        .lit = .{ .group = "Lighting" },
+    };
+
+    /// The `.tileset` file below the asset root.
+    tile_set: []const u8 = "",
+    /// Cells in a row. Changing it, or `rows`, keeps each cell inside both sizes, as `Map.resize` does.
+    columns: u32 = 0,
+    /// Rows of cells.
+    rows: u32 = 0,
+    /// The cells, row by row from the top left, as a scene file holds them: tokens split by spaces, each a
+    /// tile index or `.` for an empty cell, with `*n` after it for n cells in a row of the same (`.*12 3*4 . 7`).
+    /// Cells the text leaves out are empty. Change cells through `Map`; this text follows them when the
+    /// scene is saved.
+    cells: []const u8 = "",
+    /// Multiplies the colour of the texels.
+    modulate: Color = .white,
+    /// Draw order within the layer, as for a `Sprite2D`: higher is in front, equal `z` in scene order.
+    z: i32 = 0,
+    /// The render graph layer the map draws into.
+    layer: []const u8 = "world",
+    /// The layer whose canvas draws the normal map, for a graph with soft lights.
+    normal_layer: []const u8 = "normals",
+    /// The layer whose canvas draws the specular map, for a graph whose lights pass has a `specular` target.
+    /// A map has no highlight; it covers the highlights of what is behind it.
+    specular_layer: []const u8 = "speculars",
+    /// Lights whose `light_mask` shares a bit with this touch the map; 0 is every light.
+    light_layers: u8 = 0,
+    /// Lights touch the map. Off, it is drawn as its atlas shows.
+    lit: bool = true,
+    /// `nearest` reads whole texels, for sharp pixel art. `linear` blends neighbouring texels and stays half a
+    /// texel inside each tile, so its neighbours in the atlas do not bleed in.
+    filter: Filter = .nearest,
+    /// Off, the map is not drawn; its colliders stay.
+    visible: bool = true,
+    /// The collision layer of the colliders of the solid tiles: a tag of the enum the game gives
+    /// `physics2d.install`. A name the enum lacks logs a warning and makes no colliders.
+    collision_layer: []const u8 = "world",
+
+    /// Writes `cells` from the cells of `e` when they changed. `scene.save` calls it before it writes the
+    /// component.
+    pub fn sceneSync(t: *TileMap2D, w: *ecs.World, e: ecs.Entity) void {
+        const grids = w.resource(Grids) orelse return;
+        const g = grids.find(e) orelse return;
+        grids.ready(g, t);
+        if (!g.stale) return;
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        encode(g.cells, &out.writer) catch @panic("oom");
+        const text = out.toOwnedSlice() catch @panic("oom");
+        grids.retire(g.text);
+        g.text = text;
+        t.cells = text;
+        g.stale = false;
+    }
+
+    pub fn sceneNotes(t: *const TileMap2D, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
+        _ = e;
+        if (t.tile_set.len == 0) return out.problem("no tile set: name a .tileset file", .{});
+        const sets = TileSets.of(w);
+        const ts = sets.get(t.tile_set) orelse return out.problem("{s}", .{sets.failure(t.tile_set) orelse "the tile set does not load"});
+        out.info("{d} x {d} cells of {d} x {d}, {d} tiles in the set", .{ t.columns, t.rows, ts.file.tile_size[0], ts.file.tile_size[1], ts.count });
+    }
+};
+
+comptime {
+    reflect.validate(TileMap2D, "TileMap2D");
+    reflect.validate(TileSetFile, "TileSetFile");
+}
+
+/// The components a scene file can hold; `scene.builtin_components` registers them for every game.
+pub const components = .{TileMap2D};
+
+pub const Grids = struct {
+    grids: std.AutoHashMapUnmanaged(u64, *Grid) = .empty,
+    retired: std.ArrayList([]u8) = .empty,
+
+    pub const Grid = struct {
+        entity: ecs.Entity,
+        cells: []u16 = &.{},
+        columns: u32 = 0,
+        rows: u32 = 0,
+        text: []u8 = &.{},
+        version: u32 = 0,
+        stale: bool = false,
+
+        fn changed(g: *Grid) void {
+            g.stale = true;
+            g.version +%= 1;
+        }
+    };
+
+    pub fn of(w: *ecs.World) *Grids {
+        if (w.resource(Grids)) |s| return s;
+        w.insertResource(Grids{});
+        return w.resource(Grids).?;
+    }
+
+    pub fn deinit(s: *Grids) void {
+        var it = s.grids.valueIterator();
+        while (it.next()) |g| {
+            gpa.free(g.*.cells);
+            gpa.free(g.*.text);
+            gpa.destroy(g.*);
+        }
+        s.grids.deinit(gpa);
+        for (s.retired.items) |t| gpa.free(t);
+        s.retired.deinit(gpa);
+    }
+
+    fn retire(s: *Grids, text: []u8) void {
+        if (text.len == 0) return;
+        s.retired.append(gpa, text) catch @panic("oom");
+    }
+
+    fn collect(s: *Grids, w: *ecs.World) void {
+        if (s.retired.items.len == 0) return;
+        var i: usize = 0;
+        next: while (i < s.retired.items.len) {
+            const t = s.retired.items[i];
+            var it = w.query(.{TileMap2D}).chunks();
+            while (it.next()) |ch| {
+                for (ch.slice(TileMap2D)) |map| {
+                    if (map.cells.ptr == t.ptr) {
+                        i += 1;
+                        continue :next;
+                    }
+                }
+            }
+            gpa.free(t);
+            _ = s.retired.swapRemove(i);
+        }
+    }
+
+    pub fn texts(s: *const Grids) usize {
+        return s.grids.count() + s.retired.items.len;
+    }
+
+    pub fn find(s: *Grids, e: ecs.Entity) ?*Grid {
+        return s.grids.get(e.toBits());
+    }
+
+    pub fn grid(s: *Grids, w: *ecs.World, e: ecs.Entity, map: *TileMap2D) *Grid {
+        s.collect(w);
+        if (s.find(e)) |g| {
+            s.ready(g, map);
+            return g;
+        }
+        const g = gpa.create(Grid) catch @panic("oom");
+        g.* = .{ .entity = e };
+        s.grids.put(gpa, e.toBits(), g) catch @panic("oom");
+        s.load(g, map);
+        return g;
+    }
+
+    fn ready(s: *Grids, g: *Grid, map: *TileMap2D) void {
+        if (map.cells.ptr != g.text.ptr or map.cells.len != g.text.len) {
+            if (s.copiedFrom(g, map.cells) == null and std.mem.eql(u8, map.cells, g.text)) {
+                map.cells = g.text;
+            } else {
+                s.load(g, map);
+                return;
+            }
+        }
+        if (map.columns != g.columns or map.rows != g.rows) regrid(g, map, map.columns, map.rows);
+    }
+
+    fn copiedFrom(s: *Grids, g: *const Grid, cells: []const u8) ?*Grid {
+        var it = s.grids.valueIterator();
+        while (it.next()) |other| {
+            if (other.* != g and other.*.text.ptr == cells.ptr and other.*.text.len == cells.len) return other.*;
+        }
+        return null;
+    }
+
+    fn load(s: *Grids, g: *Grid, map: *TileMap2D) void {
+        const n = @as(usize, map.columns) * map.rows;
+        const cells = gpa.alloc(u16, n) catch @panic("oom");
+        const from = s.copiedFrom(g, map.cells);
+        if (from) |src| {
+            @memset(cells, empty);
+            for (0..@min(map.rows, src.rows)) |y| {
+                for (0..@min(map.columns, src.columns)) |x| cells[y * map.columns + x] = src.cells[y * src.columns + x];
+            }
+        } else {
+            var diag: scene.Diag = .{};
+            decode(map.cells, cells, &diag) catch {
+                log.err("tilemap2d: the cells of a {d} x {d} map of {s}: {s}\n", .{ map.columns, map.rows, map.tile_set, diag.message() });
+            };
+        }
+        const text = gpa.dupe(u8, map.cells) catch @panic("oom");
+        gpa.free(g.cells);
+        s.retire(g.text);
+        g.cells = cells;
+        g.text = text;
+        g.columns = map.columns;
+        g.rows = map.rows;
+        map.cells = text;
+        g.version +%= 1;
+        g.stale = if (from) |src| src.stale else false;
+    }
+
+    fn regrid(g: *Grid, map: *TileMap2D, columns: u32, rows: u32) void {
+        const cells = gpa.alloc(u16, @as(usize, columns) * rows) catch @panic("oom");
+        @memset(cells, empty);
+        for (0..@min(rows, g.rows)) |y| {
+            for (0..@min(columns, g.columns)) |x| cells[y * columns + x] = g.cells[y * g.columns + x];
+        }
+        gpa.free(g.cells);
+        g.cells = cells;
+        g.columns = columns;
+        g.rows = rows;
+        map.columns = columns;
+        map.rows = rows;
+        g.changed();
+    }
+
+    pub fn sweep(s: *Grids, w: *ecs.World) void {
+        var gone: std.ArrayList(u64) = .empty;
+        defer gone.deinit(gpa);
+        var it = s.grids.iterator();
+        while (it.next()) |kv| {
+            const e = kv.value_ptr.*.entity;
+            if (!w.isAlive(e) or !w.has(TileMap2D, e)) gone.append(gpa, kv.key_ptr.*) catch @panic("oom");
+        }
+        for (gone.items) |k| {
+            const g = s.grids.fetchRemove(k).?.value;
+            gpa.free(g.cells);
+            s.retire(g.text);
+            gpa.destroy(g);
+        }
+        s.collect(w);
+    }
+};
+
+/// A tile map with its cells, tile set and world transform: what a game reads and changes. Valid until the
+/// next structural change of the world (a spawn, a destroy, an add or a remove).
+pub const Map = struct {
+    map: *TileMap2D,
+    grid: *Grids.Grid,
+    tile_set: *const TileSet,
+    at: transform.GlobalTransform2D,
+
+    /// The map on `e`, or null when `e` has no `TileMap2D` or its tile set does not load.
+    pub fn of(w: *ecs.World, e: ecs.Entity) ?Map {
+        const map = w.get(TileMap2D, e) orelse return null;
+        const tiles = TileSets.of(w).get(map.tile_set) orelse return null;
+        const at: transform.GlobalTransform2D = if (w.get(transform.GlobalTransform2D, e)) |g| g.* else if (w.get(transform.Transform2D, e)) |t| .of(t.*) else .{};
+        return .{ .map = map, .grid = Grids.of(w).grid(w, e, map), .tile_set = tiles, .at = at };
+    }
+
+    pub fn contains(mp: Map, c: Cell) bool {
+        return c.x >= 0 and c.y >= 0 and c.x < mp.grid.columns and c.y < mp.grid.rows;
+    }
+
+    fn index(mp: Map, x: i32, y: i32) usize {
+        return @as(usize, @intCast(y)) * mp.grid.columns + @as(usize, @intCast(x));
+    }
+
+    /// The tile of cell (x, y), or `empty` for an empty cell and a cell outside the map.
+    pub fn get(mp: Map, x: i32, y: i32) u16 {
+        if (!mp.contains(.{ .x = x, .y = y })) return empty;
+        return mp.grid.cells[mp.index(x, y)];
+    }
+
+    /// Puts the tile `value` (or `empty`) in cell (x, y). A cell outside the map is left alone.
+    pub fn set(mp: Map, x: i32, y: i32, value: u16) void {
+        if (!mp.contains(.{ .x = x, .y = y })) return;
+        const at = &mp.grid.cells[mp.index(x, y)];
+        if (at.* == value) return;
+        at.* = value;
+        mp.grid.changed();
+    }
+
+    /// Puts `tile` in the `w` x `h` cells whose top left is (x, y), the part inside the map.
+    pub fn fillRect(mp: Map, o: struct { x: i32, y: i32, w: u32, h: u32, tile: u16 }) void {
+        const cols: i64 = mp.grid.columns;
+        const rows: i64 = mp.grid.rows;
+        const x0: usize = @intCast(std.math.clamp(@as(i64, o.x), 0, cols));
+        const y0: usize = @intCast(std.math.clamp(@as(i64, o.y), 0, rows));
+        const x1: usize = @intCast(std.math.clamp(@as(i64, o.x) + o.w, 0, cols));
+        const y1: usize = @intCast(std.math.clamp(@as(i64, o.y) + o.h, 0, rows));
+        if (x0 >= x1 or y0 >= y1) return;
+        for (y0..y1) |y| @memset(mp.grid.cells[y * mp.grid.columns + x0 .. y * mp.grid.columns + x1], o.tile);
+        mp.grid.changed();
+    }
+
+    /// Puts the tile `value` in cell (x, y) and in every cell joined to it by an edge through cells that held
+    /// the same tile, as a paint bucket does. Returns how many cells changed.
+    pub fn floodFill(mp: Map, x: i32, y: i32, value: u16) usize {
+        const from = mp.get(x, y);
+        if (!mp.contains(.{ .x = x, .y = y }) or from == value) return 0;
+        var todo: std.ArrayList(Cell) = .empty;
+        defer todo.deinit(gpa);
+        todo.append(gpa, .{ .x = x, .y = y }) catch @panic("oom");
+        var n: usize = 0;
+        while (todo.pop()) |c| {
+            if (!mp.contains(c)) continue;
+            const at = &mp.grid.cells[mp.index(c.x, c.y)];
+            if (at.* != from) continue;
+            at.* = value;
+            n += 1;
+            for ([_]Cell{ .{ .x = c.x + 1, .y = c.y }, .{ .x = c.x - 1, .y = c.y }, .{ .x = c.x, .y = c.y + 1 }, .{ .x = c.x, .y = c.y - 1 } }) |nb| {
+                todo.append(gpa, nb) catch @panic("oom");
+            }
+        }
+        mp.grid.changed();
+        return n;
+    }
+
+    /// Makes the map `columns` x `rows` cells. A cell keeps its tile while it is inside both sizes; new
+    /// cells are empty.
+    pub fn resize(mp: Map, columns: u32, rows: u32) void {
+        Grids.regrid(mp.grid, mp.map, columns, rows);
+    }
+
+    /// The cell under the world point `p`. It may be outside the map.
+    pub fn cellAt(mp: Map, p: Vec2) Cell {
+        const d = p.sub(mp.at.pos);
+        const cs = m.det.cos(-mp.at.rot);
+        const sn = m.det.sin(-mp.at.rot);
+        const r = v2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
+        const size = mp.tile_set.tileSize().mul(mp.at.scale);
+        return .{ .x = @intFromFloat(@floor(r.x / size.x)), .y = @intFromFloat(@floor(r.y / size.y)) };
+    }
+
+    /// The world point at the middle of cell `c`.
+    pub fn worldOf(mp: Map, c: Cell) Vec2 {
+        return mp.toWorld(v2(@as(f32, @floatFromInt(c.x)) + 0.5, @as(f32, @floatFromInt(c.y)) + 0.5));
+    }
+
+    /// The world point of `p`, a point in cells from the top left corner of the map.
+    pub fn toWorld(mp: Map, p: Vec2) Vec2 {
+        const local = p.mul(mp.tile_set.tileSize().mul(mp.at.scale));
+        const cs = m.det.cos(mp.at.rot);
+        const sn = m.det.sin(mp.at.rot);
+        return mp.at.pos.add(v2(local.x * cs - local.y * sn, local.x * sn + local.y * cs));
+    }
+
+    /// What the tile of cell `c` means, or null for an empty cell and a cell outside the map.
+    pub fn tile(mp: Map, c: Cell) ?*const Tile {
+        return mp.tile_set.tile(mp.get(c.x, c.y));
+    }
+
+    /// An agent may walk on cell `c`: it holds a tile whose `walkable` is set.
+    pub fn walkable(mp: Map, c: Cell) bool {
+        const t = mp.tile(c) orelse return false;
+        return t.walkable;
+    }
+
+    pub const Blocking = enum {
+        /// The colliders of the solid tiles: full tiles, merged, and each collision rect.
+        bodies,
+        /// What an agent may not cross: the tiles that are full or not walkable, merged, and each collision rect
+        /// of a walkable tile. Empty cells are left out.
+        agents,
+    };
+
+    /// The rectangles, in cells, that block `what`: whole tiles merged into as few rectangles as a greedy pass
+    /// over the rows finds (a run along a row, grown down while the rows below have it), and each collision
+    /// rect of a tile that is not merged alone.
+    pub fn blocks(mp: Map, what: Blocking, out: *std.ArrayList(Rect)) void {
+        out.clearRetainingCapacity();
+        const g = mp.grid;
+        const cols: usize = g.columns;
+        const used = gpa.alloc(bool, g.cells.len) catch @panic("oom");
+        defer gpa.free(used);
+        @memset(used, false);
+        const rule = struct {
+            fn whole(tiles: *const TileSet, cell: u16, w: Blocking) bool {
+                const t = tiles.tile(cell) orelse return false;
+                return t.collision == .full or (w == .agents and !t.walkable);
+            }
+        };
+        for (0..g.rows) |y| {
+            for (0..cols) |x| {
+                const cell = g.cells[y * cols + x];
+                const t = mp.tile_set.tile(cell) orelse continue;
+                if (!rule.whole(mp.tile_set, cell, what)) {
+                    switch (t.collision) {
+                        .rect => |r| out.append(gpa, .{ .pos = r.pos.add(v2(@floatFromInt(x), @floatFromInt(y))), .size = r.size }) catch @panic("oom"),
+                        .none, .full => {},
+                    }
+                    continue;
+                }
+                if (used[y * cols + x]) continue;
+                var w: usize = 1;
+                while (x + w < cols and !used[y * cols + x + w] and rule.whole(mp.tile_set, g.cells[y * cols + x + w], what)) w += 1;
+                var h: usize = 1;
+                grow: while (y + h < g.rows) : (h += 1) {
+                    for (x..x + w) |xx| {
+                        const i = (y + h) * cols + xx;
+                        if (used[i] or !rule.whole(mp.tile_set, g.cells[i], what)) break :grow;
+                    }
+                }
+                for (y..y + h) |yy| @memset(used[yy * cols + x .. yy * cols + x + w], true);
+                out.append(gpa, .{ .pos = v2(@floatFromInt(x), @floatFromInt(y)), .size = v2(@floatFromInt(w), @floatFromInt(h)) }) catch @panic("oom");
+            }
+        }
+    }
+
+    /// Records the cells of the map that the views of `gx` can see into the canvas of its layer, one quad
+    /// per cell in one batch, lit or plain as a `Sprite2D` is. `at` is where to draw it, its transform
+    /// between two ticks.
+    pub fn draw(mp: Map, o: struct { gx: *gfx.Gfx, assets: *Assets, at: transform.Transform2D }) void {
+        const t = mp.map;
+        const g = mp.grid;
+        const ts = mp.tile_set;
+        if (!t.visible or g.columns == 0 or g.rows == 0) return;
+        const tex = o.assets.texture(ts.file.atlas);
+        const ntex: ?*const gfx.Texture = if (ts.file.normal_atlas.len > 0) o.assets.texture(ts.file.normal_atlas) else null;
+        const xf = gfx.Xform.make(o.at.pos, o.at.rot, o.at.scale);
+        const per_output = o.gx.layerIsPerOutput(t.layer);
+        const outputs: u8 = if (per_output) o.gx.outputCount() else 1;
+        for (0..outputs) |oi| {
+            const out: u8 = @intCast(oi);
+            var span = mp.seen(.{ .gx = o.gx, .xf = xf, .output = if (per_output) out else null });
+            if (span.x0 >= span.x1 or span.y0 >= span.y1) continue;
+            const cv = o.gx.layerFor(t.layer, out);
+            const soft = t.lit and o.gx.lights2d.soft_used;
+            const normals: ?*gfx.Canvas = if (soft) o.gx.tryLayer(t.normal_layer, out) else null;
+            const speculars: ?*gfx.Canvas = if (soft) o.gx.tryLayer(t.specular_layer, out) else null;
+            const was = .{ cv.xf, cv.z, cv.lit };
+            cv.xf = was[0].mul(xf);
+            cv.z = t.z;
+            defer {
+                cv.xf = was[0];
+                cv.z = was[1];
+                cv.lit = was[2];
+            }
+            const size = ts.tileSize();
+            const inset: f32 = if (t.filter == .linear) 0.5 else 0;
+            while (span.y0 < span.y1) : (span.y0 += 1) {
+                var x = span.x0;
+                while (x < span.x1) : (x += 1) {
+                    const cell = g.cells[span.y0 * g.columns + x];
+                    if (cell >= ts.count) continue;
+                    const r = ts.rect(cell);
+                    const q: lights2d.Quad = .{
+                        .rect = .{ .pos = v2(@as(f32, @floatFromInt(x)) * size.x, @as(f32, @floatFromInt(span.y0)) * size.y), .size = size },
+                        .uv0 = v2((r.pos.x + inset) / tex.w, (r.pos.y + inset) / tex.h),
+                        .uv1 = v2((r.pos.x + r.size.x - inset) / tex.w, (r.pos.y + r.size.y - inset) / tex.h),
+                        .tint = t.modulate,
+                        .light_layers = t.light_layers,
+                        .wrap = if (t.filter == .nearest) .clamp_nearest else .clamp,
+                    };
+                    if (t.lit) {
+                        lights2d.drawQuad(cv, normals, speculars, .{ .diffuse = tex, .normal = ntex }, q);
+                    } else {
+                        cv.lit = false;
+                        const e = q.rect.end();
+                        cv.quadWrap(.{ .tex = tex, .repeat = q.wrap, .p = .{ q.rect.pos, v2(e.x, q.rect.pos.y), e, v2(q.rect.pos.x, e.y) }, .uv = .{ q.uv0, v2(q.uv1.x, q.uv0.y), q.uv1, v2(q.uv0.x, q.uv1.y) }, .col = @splat(q.tint) });
+                    }
+                }
+            }
+        }
+    }
+
+    const Span = struct { x0: usize, y0: usize, x1: usize, y1: usize };
+
+    fn seen(mp: Map, o: struct { gx: *gfx.Gfx, xf: gfx.Xform, output: ?u8 }) Span {
+        const tile_px = mp.tile_set.tileSize();
+        const det = o.xf.ax * o.xf.by - o.xf.bx * o.xf.ay;
+        if (det == 0) return .{ .x0 = 0, .y0 = 0, .x1 = 0, .y1 = 0 };
+        var lo = v2(std.math.inf(f32), std.math.inf(f32));
+        var hi = v2(-std.math.inf(f32), -std.math.inf(f32));
+        const canvas = v2(o.gx.frame.canvas.x, o.gx.frame.canvas.y);
+        var views: [gfx.max_views + 8]Rect = undefined;
+        var n: usize = 0;
+        const first: u8 = o.output orelse 0;
+        const last: u8 = if (o.output) |out| out + 1 else o.gx.outputCount();
+        for (first..last) |oi| {
+            const view = o.gx.outputView(@intCast(oi));
+            const half = canvas.scale(0.5 / @max(view.zoom, 1e-6));
+            if (n < views.len) views[n] = .{ .pos = view.center.sub(half), .size = half.scale(2) };
+            n += 1;
+        }
+        for (0..gfx.max_views) |slot| {
+            const req = o.gx.viewRequest(@intCast(slot));
+            if (req.zoom_px <= 0 or !req.draw or req.w <= 0 or req.h <= 0) continue;
+            const half = v2(@floatFromInt(req.w), @floatFromInt(req.h)).scale(0.5 / req.zoom_px);
+            if (n < views.len) views[n] = .{ .pos = req.center.sub(half), .size = half.scale(2) };
+            n += 1;
+        }
+        for (views[0..@min(n, views.len)]) |vr| {
+            const e = vr.end();
+            for ([_]Vec2{ vr.pos, v2(e.x, vr.pos.y), e, v2(vr.pos.x, e.y) }) |p| {
+                const d = p.sub(v2(o.xf.ox, o.xf.oy));
+                const local = v2((o.xf.by * d.x - o.xf.bx * d.y) / det / tile_px.x, (-o.xf.ay * d.x + o.xf.ax * d.y) / det / tile_px.y);
+                lo = v2(@min(lo.x, local.x), @min(lo.y, local.y));
+                hi = v2(@max(hi.x, local.x), @max(hi.y, local.y));
+            }
+        }
+        const clampTo = struct {
+            fn f(v: f32, n_cells: u32) usize {
+                return @intFromFloat(std.math.clamp(v, 0, @as(f32, @floatFromInt(n_cells))));
+            }
+        };
+        return .{
+            .x0 = clampTo.f(@floor(lo.x) - 1, mp.grid.columns),
+            .y0 = clampTo.f(@floor(lo.y) - 1, mp.grid.rows),
+            .x1 = clampTo.f(@ceil(hi.x) + 1, mp.grid.columns),
+            .y1 = clampTo.f(@ceil(hi.y) + 1, mp.grid.rows),
+        };
+    }
+};
+
+/// Reads the text of `TileMap2D.cells` into `out`, row by row; cells the text leaves out are empty.
+pub fn decode(text: []const u8, out: []u16, diag: *scene.Diag) error{InvalidCells}!void {
+    @memset(out, empty);
+    var at: usize = 0;
+    var it = std.mem.tokenizeScalar(u8, text, ' ');
+    while (it.next()) |tok| {
+        const star = std.mem.findScalar(u8, tok, '*');
+        const head = tok[0 .. star orelse tok.len];
+        const tile: u16 = if (std.mem.eql(u8, head, ".")) empty else std.fmt.parseInt(u16, head, 10) catch {
+            diag.print("\"{s}\" is not a tile index or `.`", .{tok});
+            return error.InvalidCells;
+        };
+        if (tile == empty and !std.mem.eql(u8, head, ".")) {
+            diag.print("tile {d} is past the last index, {d}", .{ tile, empty - 1 });
+            return error.InvalidCells;
+        }
+        const n: usize = if (star) |s| std.fmt.parseInt(usize, tok[s + 1 ..], 10) catch {
+            diag.print("\"{s}\" needs a count after `*`", .{tok});
+            return error.InvalidCells;
+        } else 1;
+        if (n > out.len - at) {
+            diag.print("the text holds more than the {d} cells of the map", .{out.len});
+            return error.InvalidCells;
+        }
+        @memset(out[at .. at + n], tile);
+        at += n;
+    }
+}
+
+/// Writes `cells` as `TileMap2D.cells` holds them: runs of one tile as `tile*n`, empty cells as `.`, and
+/// the empty cells at the end left out.
+pub fn encode(cells: []const u16, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    var end = cells.len;
+    while (end > 0 and cells[end - 1] == empty) end -= 1;
+    var i: usize = 0;
+    while (i < end) {
+        var n: usize = 1;
+        while (i + n < end and cells[i + n] == cells[i]) n += 1;
+        if (i > 0) try w.writeByte(' ');
+        if (cells[i] == empty) try w.writeByte('.') else try w.print("{d}", .{cells[i]});
+        if (n > 1) try w.print("*{d}", .{n});
+        i += n;
+    }
+}
+
+test "tilemap2d: (a codec, too many texts to reach through a scene) cells read back as they were written" {
+    const Case = struct { text: []const u8, cells: []const u16, canonical: ?[]const u8 = null };
+    const e = empty;
+    const cases = [_]Case{
+        .{ .text = "", .cells = &.{ e, e, e, e } },
+        .{ .text = "0*4", .cells = &.{ 0, 0, 0, 0 } },
+        .{ .text = ". 3*2", .cells = &.{ e, 3, 3, e } },
+        .{ .text = "1 2 3 4", .cells = &.{ 1, 2, 3, 4 } },
+        .{ .text = "  .*2   7 ", .cells = &.{ e, e, 7, e }, .canonical = ".*2 7" },
+        .{ .text = "65534 .", .cells = &.{ 65534, e, e, e }, .canonical = "65534" },
+    };
+    for (cases) |c| {
+        var grid: [4]u16 = undefined;
+        var diag: scene.Diag = .{};
+        try decode(c.text, &grid, &diag);
+        try std.testing.expectEqualSlices(u16, c.cells, &grid);
+        var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+        defer out.deinit();
+        try encode(&grid, &out.writer);
+        try std.testing.expectEqualStrings(c.canonical orelse c.text, out.written());
+    }
+    const bad = [_]struct { text: []const u8, message: []const u8 }{
+        .{ .text = "x", .message = "\"x\" is not a tile index or `.`" },
+        .{ .text = "1*", .message = "\"1*\" needs a count after `*`" },
+        .{ .text = "1*5", .message = "more than the 4 cells" },
+        .{ .text = "65535", .message = "past the last index" },
+        .{ .text = "-1", .message = "\"-1\" is not a tile index" },
+    };
+    for (bad) |b| {
+        var grid: [4]u16 = undefined;
+        var diag: scene.Diag = .{};
+        try std.testing.expectError(error.InvalidCells, decode(b.text, &grid, &diag));
+        try std.testing.expect(std.mem.find(u8, diag.message(), b.message) != null);
+    }
+}
+
+test "tilemap2d: (a file format, too many inputs to reach through a game) a tile set reads its tiles and names the line of a mistake" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const as = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer as.destroy();
+    as.registerTexture("tiles.png", .{ .w = 36, .h = 20 });
+    as.registerTexture("a.png", .{ .w = 36, .h = 20 });
+    var diag: scene.Diag = .{};
+    const ts = try TileSet.parse(.{ .arena = arena.allocator(), .name = "t.tileset", .assets = as, .diag = &diag, .bytes =
+        \\.{
+        \\    .version = 1,
+        \\    .atlas = "tiles.png",
+        \\    .tile_size = .{ 8, 8 },
+        \\    .margin = 1,
+        \\    .spacing = 2,
+        \\    .tiles = .{
+        \\        .{ .index = 1, .name = "wall", .collision = .full, .walkable = false },
+        \\        .{ .index = 5, .value = -3, .collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } } },
+        \\    },
+        \\}
+    });
+    try std.testing.expectEqual(@as(u32, 3), ts.columns);
+    try std.testing.expectEqual(@as(u32, 6), ts.count);
+    try std.testing.expect(ts.tile(1).?.collision == .full and !ts.tile(1).?.walkable);
+    try std.testing.expectEqualStrings("wall", ts.tile(1).?.name);
+    try std.testing.expectEqual(@as(i32, -3), ts.tile(5).?.value);
+    try std.testing.expect(ts.tile(0).?.collision == .none and ts.tile(0).?.walkable);
+    try std.testing.expect(ts.tile(6) == null and ts.tile(empty) == null);
+    try std.testing.expect(ts.rect(4).eql(Rect.r(11, 11, 8, 8)));
+
+    const bad = [_]struct { text: [:0]const u8, message: []const u8 }{
+        .{ .text = ".{ .version = 1 }", .message = "t.tileset:1:1: error: missing .atlas" },
+        .{ .text = ".{ .version = 1, .atlas = \"a.png\",\n .tile_size = .{ 0, 8 } }", .message = "t.tileset:2:15: error: a tile is at least 1 x 1 texels" },
+        .{ .text = ".{ .version = 1, .atlas = \"a.png\",\n .tile_size = .{ 64, 8 } }", .message = "t.tileset:2:15: error: the atlas a.png is 36 x 20 texels and holds no tile of 64 x 8" },
+        .{ .text = ".{ .version = 1, .atlas = \"a.png\", .tile_size = .{ 8, 8 }, .tiles = .{\n .{ .index = 2 },\n .{ .index = 2 } } }", .message = "t.tileset:3:2: error: tile 2 is listed twice" },
+        .{ .text = ".{ .version = 1, .atlas = \"a.png\", .tile_size = .{ 8, 8 }, .tiles = .{\n .{ .index = 8 } } }", .message = "t.tileset:2:2: error: tile 8 is outside the atlas, which holds 8 tiles (0 to 7)" },
+        .{ .text = ".{ .version = 1, .atlas = \"a.png\", .tile_size = .{ 8, 8 }, .tiles = .{\n .{ .index = 0, .collision = .{ .rect = .{ 0, 0.5, 1, 1 } } } } }", .message = "t.tileset:2:2: error: the collision rect of tile 0 is in tile units" },
+        .{ .text = ".{ .version = 1, .atlas = \"a.png\",\n .tiels = .{} }", .message = "t.tileset:2:3: error: unknown field .tiels" },
+        .{ .text = ".{ .version = 1, .atlas = \"gone.png\" }", .message = "t.tileset:1:1: error: the atlas gone.png is not in the asset folder" },
+        .{ .text = ".{ .version = 1, .atlas = \"a.png\", .tiles = .{\n .{ .index = 0, .collision = .half } } }", .message = "t.tileset:2:30: error: unknown variant .half of Collision" },
+    };
+    for (bad) |b| {
+        diag = .{};
+        try std.testing.expectError(error.InvalidTileSet, TileSet.parse(.{ .arena = arena.allocator(), .name = "t.tileset", .bytes = b.text, .assets = as, .diag = &diag }));
+        std.testing.expect(std.mem.startsWith(u8, diag.message(), b.message)) catch |err| {
+            log.err("want {s}\n got {s}\n", .{ b.message, diag.message() });
+            return err;
+        };
+    }
+}

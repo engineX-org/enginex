@@ -26,7 +26,7 @@ pub const sounds = [_][]const u8{ ".wav", ".mp3", ".ogg" };
 pub const fonts = [_][]const u8{".ttf"};
 pub const models = [_][]const u8{ ".glb", ".gltf" };
 /// Data files the engine reads from the asset folder.
-pub const asset_data = [_][]const u8{ ".navmesh", ".navmesh2d", ".bonemap" };
+pub const asset_data = [_][]const u8{ ".navmesh", ".navmesh2d", ".bonemap", ".tileset" };
 
 pub const Kind = enum { scene, data, image, sound, font, model };
 

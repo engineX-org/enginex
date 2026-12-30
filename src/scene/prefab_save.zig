@@ -414,7 +414,9 @@ const State = struct {
         const n = &s.t.nodes[j];
         if (s.inst) |in| {
             if (derived.has(reg.ids[i])) return null;
-            return in.world.componentBytes(in.ents[j], reg.ids[i]);
+            const live = in.world.componentBytes(in.ents[j], reg.ids[i]) orelse return null;
+            if (reg.entries[i].sync) |f| f(live, in.world, in.ents[j]);
+            return live;
         }
         const tb = n.find(i) orelse return null;
         const b = s.cur_buf[0..tb.len];

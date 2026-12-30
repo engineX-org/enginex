@@ -35,6 +35,7 @@ const sokol_time = @import("sokol").time;
 const sprite2d = @import("../sprite2d.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
 const std = @import("std");
+const tilemap2d = @import("../tilemap2d.zig");
 const transform = @import("../transform.zig");
 const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
@@ -622,6 +623,7 @@ pub const Doc = struct {
     /// A copy of the bytes of component `entry` of `e` as they are now, for `commit`.
     pub fn takeBefore(d: *Doc, e: Entity, entry: usize) Error!Bytes {
         const b = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
+        if (d.reg.entries[entry].sync) |f| f(b, d.world(), e);
         const copy = try d.gpa.alignedAlloc(u8, .@"16", b.len);
         @memcpy(copy, b);
         return copy;
@@ -642,6 +644,7 @@ pub const Doc = struct {
         const now = d.world().componentBytes(e, d.reg.ids[o.entry]) orelse return error.LacksComponent;
         const en = &d.reg.entries[o.entry];
         if (en.toFile) |f| f(now);
+        if (en.sync) |f| f(now, d.world(), e);
         if (en.size > 0 and en.eql(o.before, now)) return;
         var same_entry = false;
         var held: ?*FieldItem = null;
@@ -1742,6 +1745,7 @@ pub const Doc = struct {
         const entry = d.entryIndex(o.comp) orelse return error.NoSuchComponent;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         if (d.reg.entries[entry].toFile) |f| f(live);
+        if (d.reg.entries[entry].sync) |f| f(live, d.world(), e);
         const bytes = try d.dupeBytes(entry, live);
         if (d.clip_component) |old| d.gpa.free(old.bytes);
         d.clip_component = .{ .entry = @intCast(entry), .bytes = bytes, .copied_in_tab = d.activePath() };
@@ -2390,6 +2394,7 @@ pub const Doc = struct {
         if (root == .assets or d.oneFolder()) {
             if (d.run_assets) |a| a.forget(path);
             if (audio.Mixer.of(d.world())) |mx| mx.forget(path);
+            if (d.world().resource(tilemap2d.TileSets)) |ts| ts.forget(path);
         }
         var buf: [48]scene.DataSet = undefined;
         for (d.stores(&buf)) |ds| {
@@ -2513,9 +2518,12 @@ pub const Doc = struct {
         d.retryFailedLoads();
     }
 
+    /// Lets the loaders read again the files that failed, and the tile sets whose files changed. Call it after
+    /// files were written, moved or removed.
     pub fn retryFailedLoads(d: *Doc) void {
         if (d.world().resource(anim.Anim)) |an| an.forgetFailures();
         if (d.world().resource(skel2d.Assets)) |as| as.forgetFailures();
+        if (d.world().resource(tilemap2d.TileSets)) |ts| _ = ts.reloadChanged();
     }
 
     fn reportFiles(d: *Doc, o: struct { prefix: []const u8, label: []const u8, verb: []const u8, files: []const FileChange, skipped: []const Skipped }) void {

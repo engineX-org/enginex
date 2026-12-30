@@ -1,0 +1,16 @@
+.{
+    .version = 1,
+    .window = .{ .width = 1280, .height = 720 },
+    .view = .{ .base = .{ .w = 1280, .h = 720 }, .aspect = .expand, .scale = .fractional },
+    .start_scene = "scenes/level.scene",
+    .actions = .{
+        .left = .{ .{ .key = .LEFT }, .{ .key = .A } },
+        .right = .{ .{ .key = .RIGHT }, .{ .key = .D } },
+        .up = .{ .{ .key = .UP }, .{ .key = .W } },
+        .down = .{ .{ .key = .DOWN }, .{ .key = .S } },
+        .quit = .{ .{ .key = .ESCAPE } },
+    },
+    .collisions = .{
+        .player = .{.world},
+    },
+}

@@ -666,6 +666,29 @@ The editor offers it only in 2D games.
 | `cover_x` | Cover (`.none`, `.low`, `.high`, `.both`) | `.none` | Which of the sprite's left (`low`) and right (`high`) edges stay at or past the view's edge. It applies only while the sprite is at least as wide as the view. |
 | `cover_y` | Cover (`.none`, `.low`, `.high`, `.both`) | `.none` | Which of the sprite's top (`low`) and bottom (`high`) edges stay at or past the view's edge. It applies only while the sprite is at least as high as the view. |
 
+## TileMap2D
+
+A grid of `columns` x `rows` cells, each `empty` or the index of a tile of `tile_set`. Needs `Transform2D`: the top left corner of cell (0, 0) sits at the entity's position, a cell is the tile size of the set wide and high at scale 1, and the grid turns and scales with the entity. `Map` reads and changes the cells; a change shows in the next frame and the colliders follow at the next tick. The world keeps the cells of each entity, not the component, so a copy of the component on another entity (`world.spawn`, a paste, a duplicate, a prefab instance) has cells of its own: those of the map it was copied from as they are now, or those of `cells`. Once the cells are read, the text `cells` names belongs to them, and a save of the scene replaces it: a value copied out of the world stays valid until the map it came from is saved and `Map.of`, a frame or a tick follows.
+
+The editor offers it only in 2D games.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `tile_set` | string | `""` | The `.tileset` file below the asset root. |
+| `columns` | u32 | `0` | Cells in a row. Changing it, or `rows`, keeps each cell inside both sizes, as `Map.resize` does. |
+| `rows` | u32 | `0` | Rows of cells. |
+| `cells` | string | `""` | The cells, row by row from the top left, as a scene file holds them: tokens split by spaces, each a tile index or `.` for an empty cell, with `*n` after it for n cells in a row of the same (`.*12 3*4 . 7`). Cells the text leaves out are empty. Change cells through `Map`; this text follows them when the scene is saved. |
+| `modulate` | Color | `.{ 1, 1, 1 }` | Multiplies the colour of the texels. |
+| `z` | i32 | `0` | Draw order within the layer, as for a `Sprite2D`: higher is in front, equal `z` in scene order. |
+| `layer` | string | `"world"` | The render graph layer the map draws into. |
+| `normal_layer` | string | `"normals"` | The layer whose canvas draws the normal map, for a graph with soft lights. |
+| `specular_layer` | string | `"speculars"` | The layer whose canvas draws the specular map, for a graph whose lights pass has a `specular` target. A map has no highlight; it covers the highlights of what is behind it. |
+| `light_layers` | u8 | `0` | Lights whose `light_mask` shares a bit with this touch the map; 0 is every light. |
+| `lit` | bool | `true` | Lights touch the map. Off, it is drawn as its atlas shows. |
+| `filter` | Filter (`.nearest`, `.linear`) | `.nearest` | `nearest` reads whole texels, for sharp pixel art. `linear` blends neighbouring texels and stays half a texel inside each tile, so its neighbours in the atlas do not bleed in. |
+| `visible` | bool | `true` | Off, the map is not drawn; its colliders stay. |
+| `collision_layer` | string | `"world"` | The collision layer of the colliders of the solid tiles: a tag of the enum the game gives `physics2d.install`. A name the enum lacks logs a warning and makes no colliders. |
+
 ## PointLight2D
 
 A point light. Needs `Transform2D`; a `PrevTransform2D` next to it makes it move smoothly between ticks.

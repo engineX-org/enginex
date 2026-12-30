@@ -3,6 +3,7 @@ const ecs = @import("../ecs/ecs.zig");
 const m = @import("../math.zig");
 const phys = @import("../physics2d/components.zig");
 const std = @import("std");
+const tilemap2d = @import("../tilemap2d.zig");
 
 const Vec2 = m.Vec2;
 pub const Shape = phys.Shape;
@@ -126,9 +127,10 @@ pub fn boundsOf(obstacles: []const Obstacle) ?Rect {
     return r;
 }
 
-/// The static, non trigger colliders of the world as obstacles, in query order. A collider
-/// of a body that is not static is not part of the level. Run one `update` first when the colliders
-/// come from a scene that has not run yet; the components alone are read, not the physics bodies.
+/// The static, non trigger colliders of the world as obstacles, in query order, then a box for each
+/// rectangle of each `TileMap2D` that agents may not cross (`tilemap2d.Map.blocks`: tiles that are full or not
+/// walkable). A collider of a body that is not static is not part of the level. Run one `update` first when the
+/// colliders come from a scene that has not run yet; the components alone are read, not the physics bodies.
 pub fn collectStatic(w: *ecs.World, Layer: type, gpa: std.mem.Allocator, out: *std.ArrayList(Obstacle)) !void {
     const Collider = phys.Collider2D(Layer);
     var it = w.query(.{ Transform2D, Body2D, Collider }).chunks();
@@ -137,6 +139,21 @@ pub fn collectStatic(w: *ecs.World, Layer: type, gpa: std.mem.Allocator, out: *s
             if (b.kind != .static or c.is_trigger) continue;
             const at = Obstacle.init(t.pos, t.rot, c.shape);
             try out.append(gpa, Obstacle.init(at.toWorld(c.offset), t.rot, c.shape));
+        }
+    }
+    var maps: std.ArrayList(ecs.Entity) = .empty;
+    defer maps.deinit(gpa);
+    var mit = w.query(.{tilemap2d.TileMap2D}).chunks();
+    while (mit.next()) |ch| try maps.appendSlice(gpa, ch.entities());
+    var rects: std.ArrayList(m.Rect) = .empty;
+    defer rects.deinit(gpa);
+    for (maps.items) |e| {
+        const map = tilemap2d.Map.of(w, e) orelse continue;
+        map.blocks(.agents, &rects);
+        const cell = map.tile_set.tileSize().mul(map.at.scale);
+        for (rects.items) |r| {
+            const half = r.size.mul(cell).scale(0.5);
+            try out.append(gpa, Obstacle.init(map.toWorld(r.center()), map.at.rot, .{ .box = .{ .x = @abs(half.x), .y = @abs(half.y) } }));
         }
     }
 }

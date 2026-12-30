@@ -29,6 +29,15 @@ pub const ShapeInfo = struct {
     pub const used: u8 = 128;
 };
 
+pub const TileBody = struct {
+    body: b2.b2BodyId,
+    shapes: std.ArrayList(b2.b2ShapeId) = .empty,
+    version: u32,
+    generation: u32,
+    at: @import("../transform.zig").GlobalTransform2D,
+    layer: u8,
+};
+
 pub const Hit = struct {
     entity: Entity,
     point: Vec2,
@@ -108,6 +117,7 @@ pub const Physics2D = struct {
     thread_events: []std.ArrayList(events.Event) = &.{},
     /// Box2D workers used by the step (1 = single threaded).
     box2d_workers: u32 = 1,
+    tile_bodies: std.AutoHashMapUnmanaged(u64, TileBody) = .empty,
 
     pub fn init(pool: *jobs.Pool, c: Config) Physics2D {
         // Process-wide in Box2D: every world in the process shares it.
@@ -145,6 +155,9 @@ pub const Physics2D = struct {
         b2.b2DestroyWorld(p.id);
         p.shapes.deinit(gpa);
         p.bodies.deinit(gpa);
+        var tiles = p.tile_bodies.valueIterator();
+        while (tiles.next()) |t| t.shapes.deinit(gpa);
+        p.tile_bodies.deinit(gpa);
         for (p.thread_events) |*l| l.deinit(gpa);
         gpa.free(p.thread_events);
         if (p.ring) |r| gpa.destroy(r);
@@ -152,6 +165,14 @@ pub const Physics2D = struct {
     }
 
     // ------------------------------------------------------------------ bookkeeping
+
+    pub fn dropTileBody(p: *Physics2D, e: Entity) void {
+        var t = (p.tile_bodies.fetchRemove(e.toBits()) orelse return).value;
+        for (t.shapes.items) |s| p.clearShape(s);
+        p.clearBody(t.body);
+        b2.b2DestroyBody(t.body);
+        t.shapes.deinit(gpa);
+    }
 
     pub fn setShape(p: *Physics2D, id: b2.b2ShapeId, info: ShapeInfo) void {
         const i: usize = @intCast(id.index1 - 1);

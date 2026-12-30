@@ -16,6 +16,7 @@ const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
 const test_scratch = @import("../test_scratch.zig");
+const tilemap2d = @import("../tilemap2d.zig");
 
 const context_mod = @import("context.zig");
 const doc_mod = @import("doc.zig");
@@ -2456,4 +2457,115 @@ test "editor: a click on overlapping outlines lists the higher z first, then at 
     try std.testing.expectEqual(order.len, hits.items.len);
     for (&order, hits.items) |*o, h| o.* = h.sid;
     try std.testing.expectEqualSlices(u32, &.{ 3, 2, 5, 4, small, 1 }, &order);
+}
+
+const tile_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "room",
+    \\            .components = .{
+    \\                .Transform2D = .{},
+    \\                .TileMap2D = .{ .tile_set = "t.tileset", .columns = 4, .rows = 1, .cells = "0*4" },
+    \\            },
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+fn tilesOf(f: *Fixture, sid: u32) tilemap2d.Map {
+    return tilemap2d.Map.of(f.doc.world(), f.doc.entity(sid).?).?;
+}
+
+test "editor: a duplicated and a pasted TileMap2D keep cells of their own, and a tile set written to disk is read again" {
+    var f = try Fixture.initWith(.{ .kind = .builtin, .scene_text = tile_scene });
+    defer f.deinit();
+    const assets = try RunAssets.create(.{ .gpa = alloc });
+    defer assets.destroy();
+    var buf: [256]u8 = undefined;
+    assets.files.setRoot(try f.scratch.pathOf(&buf, "assets"));
+    assets.registerTexture("tiles.png", .{ .w = 16, .h = 8 });
+    try f.scratch.write("assets/t.tileset", ".{ .version = 1, .atlas = \"tiles.png\", .tile_size = .{ 8, 8 } }");
+    var link: ecs.RunLink = .{ .gpa = alloc, .assets = assets };
+    defer link.deinit();
+    f.game.link = &link;
+    try f.doc.reloadFiles();
+
+    tilesOf(&f, 1).set(1, 0, 1);
+    try f.doc.duplicateEntities(.{ .ids = &.{1} });
+    const twin = f.doc.primary().?;
+    try std.testing.expect(twin != 1);
+    try std.testing.expectEqual(@as(u16, 1), tilesOf(&f, twin).get(1, 0));
+    tilesOf(&f, twin).set(2, 0, 1);
+    tilesOf(&f, 1).set(3, 0, 1);
+    try std.testing.expectEqual(@as(u16, 0), tilesOf(&f, 1).get(2, 0));
+    try std.testing.expectEqual(@as(u16, 0), tilesOf(&f, twin).get(3, 0));
+
+    try f.doc.copyComponent(.{ .sid = 1, .comp = "TileMap2D" });
+    try f.doc.pasteComponent(&.{twin});
+    try std.testing.expectEqual(@as(u16, 1), tilesOf(&f, twin).get(3, 0));
+    try std.testing.expectEqual(@as(u16, 0), tilesOf(&f, twin).get(2, 0));
+    tilesOf(&f, twin).set(0, 0, 1);
+    try std.testing.expectEqual(@as(u16, 0), tilesOf(&f, 1).get(0, 0));
+
+    try std.testing.expectEqualStrings("", tilesOf(&f, 1).tile(.{ .x = 1, .y = 0 }).?.name);
+    try f.scratch.write("assets/t.tileset", ".{ .version = 1, .atlas = \"tiles.png\", .tile_size = .{ 8, 8 }, .tiles = .{.{ .index = 1, .name = \"gate\" }} }");
+    f.doc.retryFailedLoads();
+    try std.testing.expectEqualStrings("gate", tilesOf(&f, 1).tile(.{ .x = 1, .y = 0 }).?.name);
+}
+
+fn paintCell(f: *Fixture, o: struct { sid: u32, x: i32, tile: u16 }) !void {
+    const e = f.doc.entity(o.sid).?;
+    const entry = f.doc.entryIndex("TileMap2D").?;
+    const before = try f.doc.takeBefore(e, entry);
+    defer f.doc.freeBytes(before);
+    tilesOf(f, o.sid).set(o.x, 0, o.tile);
+    try f.doc.commit(.{ .sid = o.sid, .entry = entry, .before = before, .merge = false, .label = "Paint" });
+    try f.doc.closeEdit();
+}
+
+fn rowOf(f: *Fixture, sid: u32) [4]u16 {
+    const map = tilesOf(f, sid);
+    return .{ map.get(0, 0), map.get(1, 0), map.get(2, 0), map.get(3, 0) };
+}
+
+test "editor: a thousand paint strokes with undo and redo between keep a bounded number of cell texts, and undo still gives back the cells" {
+    var f = try Fixture.initWith(.{ .kind = .builtin, .scene_text = tile_scene });
+    defer f.deinit();
+    const assets = try RunAssets.create(.{ .gpa = alloc });
+    defer assets.destroy();
+    var buf: [256]u8 = undefined;
+    assets.files.setRoot(try f.scratch.pathOf(&buf, "assets"));
+    assets.registerTexture("tiles.png", .{ .w = 16, .h = 8 });
+    try f.scratch.write("assets/t.tileset", ".{ .version = 1, .atlas = \"tiles.png\", .tile_size = .{ 8, 8 } }");
+    var link: ecs.RunLink = .{ .gpa = alloc, .assets = assets };
+    defer link.deinit();
+    f.game.link = &link;
+    try f.doc.reloadFiles();
+
+    var most: usize = 0;
+    for (0..1000) |i| {
+        try paintCell(&f, .{ .sid = 1, .x = @intCast(i % 4), .tile = @intCast((i / 4) % 2) });
+        if (i % 7 == 3) try f.doc.undo();
+        if (i % 14 == 3) try f.doc.redo();
+        _ = tilesOf(&f, 1);
+        most = @max(most, tilemap2d.Grids.of(f.doc.world()).texts());
+    }
+    try std.testing.expect(most <= 3);
+
+    const r0 = rowOf(&f, 1);
+    try paintCell(&f, .{ .sid = 1, .x = 2, .tile = 1 - r0[2] });
+    const r1 = rowOf(&f, 1);
+    try paintCell(&f, .{ .sid = 1, .x = 3, .tile = 1 - r1[3] });
+    const r2 = rowOf(&f, 1);
+    try std.testing.expect(r1[2] != r0[2] and r2[3] != r1[3]);
+    try f.doc.undo();
+    try std.testing.expectEqual(r1, rowOf(&f, 1));
+    try f.doc.undo();
+    try std.testing.expectEqual(r0, rowOf(&f, 1));
+    try f.doc.redo();
+    try std.testing.expectEqual(r1, rowOf(&f, 1));
 }

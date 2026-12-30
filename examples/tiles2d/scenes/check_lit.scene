@@ -1,0 +1,52 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 640, 352 } },
+                .Camera2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "ambient",
+            .components = .{
+                .CanvasModulate = .{ .color = "404040" },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "lit",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 4, 4 } },
+                .TileMap2D = .{ .tile_set = "tiles/tiles.tileset", .columns = 10, .rows = 3, .cells = "0*30" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "unlit",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 0, 128 }, .scale = .{ 4, 4 } },
+                .TileMap2D = .{ .tile_set = "tiles/tiles.tileset", .columns = 10, .rows = 3, .cells = "0*30", .lit = false },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "lamp",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 176, 48 } },
+                .PointLight2D = .{ .intensity = 1.5, .range = 100, .height = 40 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "lamp over the unlit map",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 176, 176 } },
+                .PointLight2D = .{ .intensity = 1.5, .range = 100, .height = 40 },
+            },
+        },
+    },
+}
