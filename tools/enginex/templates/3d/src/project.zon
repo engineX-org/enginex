@@ -1,0 +1,13 @@
+.{
+    .version = 1,
+    .window = .{ .width = 1600, .height = 900 },
+    .view = .{ .base = .{ .w = 1280, .h = 720 }, .aspect = .expand, .scale = .fractional },
+    .start_scene = "scenes/main.scene",
+    .actions = .{
+        .left = .{ .{ .key = .LEFT }, .{ .key = .A }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } },
+        .right = .{ .{ .key = .RIGHT }, .{ .key = .D }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } },
+        .forward = .{ .{ .key = .UP }, .{ .key = .W }, .{ .axis = .{ .axis = .left_y, .dir = -1 } } },
+        .back = .{ .{ .key = .DOWN }, .{ .key = .S }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } },
+        .quit = .{ .{ .key = .ESCAPE } },
+    },
+}

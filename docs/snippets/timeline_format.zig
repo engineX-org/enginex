@@ -25,8 +25,8 @@ const out_of_order =
 
 const options: e.app.Options = .{
     .name = "timeline-doc",
-    .scene = "scenes/main.scene",
     .files = &.{
+        .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" },
         .{ .path = "scenes/main.scene", .bytes = @embedFile("timeline_format.scene") },
         .{ .path = "anim/door.timeline", .bytes = @embedFile("timeline_format.timeline") },
         .{ .path = "anim/bad.timeline", .bytes = out_of_order },

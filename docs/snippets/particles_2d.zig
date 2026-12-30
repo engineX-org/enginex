@@ -39,7 +39,7 @@ fn sparks(world: *e.ecs.World, at: e.math.Vec2) e.ecs.Entity {
 const empty_scene = ".{ .version = 1, .entities = .{} }";
 
 test "2d particles: a one-shot burst that despawns goes with its last particle" {
-    var h = try e.app.Harness(Game).init(gpa, .{ .name = "particles-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "particles-2d-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = empty_scene } }, .assets = false, .audio = false });
     defer h.deinit();
     const burst = sparks(h.ctx.world, .{ .x = 100, .y = 50 });
     h.tick(10);

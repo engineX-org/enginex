@@ -29,7 +29,7 @@ the view of an output at the render alpha.
 
 `camera2d.fit` points a camera at the middle of a world rectangle and zooms it
 so the rectangle, grown by `margin` world units on every side, fills the base
-size of `Options.view`. Every canvas of every
+size of the `.view` of `project.zon`. Every canvas of every
 [view policy](../text.md#canvas-units) holds the base size, so the board stays
 in view at every window size and shape. Call it once, when the board or the
 level is known, not every tick:

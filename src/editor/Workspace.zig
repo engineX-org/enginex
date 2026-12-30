@@ -151,6 +151,7 @@ pub fn restore(ws: *Workspace, ed: *Editor) void {
     for (0..d.tabCount()) |i| {
         if (std.mem.eql(u8, d.tabPath(i), saved.active)) ed.tabs.switchTo(ed, i);
     }
+    ed.panels = .full;
     for (saved.closed_panels) |name| {
         if (std.meta.stringToEnum(Editor.Panel, name)) |p| ed.panels.remove(p);
     }

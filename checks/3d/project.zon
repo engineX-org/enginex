@@ -1,0 +1,6 @@
+.{
+    .version = 1,
+    .window = .{ .width = 1600, .height = 900 },
+    .view = .{ .base = .{ .w = 1280, .h = 720 }, .aspect = .expand, .scale = .fractional },
+    .start_scene = "scenes/sky.scene",
+}

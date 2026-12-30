@@ -3489,7 +3489,7 @@ pub const ShotTarget = struct {
 };
 
 /// How the canvas follows the window: its size in canvas units at the base shape, what a window of
-/// another shape does to it, and how many pixels a canvas unit takes. `Options.view` sets it; a game
+/// another shape does to it, and how many pixels a canvas unit takes. The `.view` of `project.zon` sets it; a game
 /// may change `Gfx.view_policy` between frames.
 pub const ViewPolicy = struct {
     /// The canvas size in canvas units at the window shape it was made for.

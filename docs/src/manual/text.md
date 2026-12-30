@@ -10,11 +10,11 @@ shadows and a heavier weight without another font file.
 A canvas measures positions and sizes in canvas units, not in pixels. At the
 start of each frame the engine fits the canvas to the framebuffer. The
 framebuffer is the window in pixels, or the fixed-size image that a lockstep
-screenshot run or an offscreen run draws into. `Options.view`, an
-`e.gfx.ViewPolicy`, says how:
+screenshot run or an offscreen run draws into. The `.view` of
+[`project.zon`](project-settings.md), an `e.gfx.ViewPolicy`, says how:
 
 ```zig
-{{#include ../../snippets/text.zig:view}}
+{{#include ../../snippets/text_view.zon}}
 ```
 
 - `base` is the canvas size at the shape it was made for, 1280 by 720 by

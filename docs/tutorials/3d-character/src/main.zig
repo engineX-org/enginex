@@ -220,7 +220,6 @@ pub const Game = struct {
 
 pub const options: e.app.Options = .{
     .name = "chase",
-    .scene = "scenes/main.scene",
     .graph = "chase.zon",
     .files = @import("game_files").files,
     .audio = false,

@@ -5,7 +5,7 @@ const r3 = e.render3d;
 const World = e.ecs.World;
 const Entity = e.ecs.Entity;
 
-const empty = [_]e.scene.EmbeddedFile{.{ .path = "scenes/main.scene", .bytes = ".{ .version = 1, .entities = .{} }" }};
+const empty = [_]e.scene.EmbeddedFile{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = ".{ .version = 1, .entities = .{} }" } };
 
 pub const Game = struct {
     pub fn install(ctx: *e.app.Ctx) void {
@@ -33,7 +33,7 @@ fn clipName(w: *World, ent: Entity) []const u8 {
 }
 
 test "clip libraries: a model without clips plays the clips of a library with the same skeleton" {
-    var h = try e.app.Harness(Game).init(std.testing.allocator, .{ .name = "clip-libraries-doc", .scene = "scenes/main.scene", .files = &empty, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(std.testing.allocator, .{ .name = "clip-libraries-doc", .files = &empty, .assets = false, .audio = false });
     defer h.deinit();
     h.ctx.assets.files.setRoot("examples/anim3d/assets");
     const w = h.ctx.world;
@@ -49,8 +49,8 @@ test "clip libraries: a model without clips plays the clips of a library with th
 }
 
 test "clip libraries: a scene names the library files of an animator" {
-    const files = [_]e.scene.EmbeddedFile{.{ .path = "scenes/main.scene", .bytes = @embedFile("clip-libraries.scene") }};
-    var h = try e.app.Harness(Game).init(std.testing.allocator, .{ .name = "clip-libraries-doc", .scene = "scenes/main.scene", .files = &files, .assets = false, .audio = false });
+    const files = [_]e.scene.EmbeddedFile{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = @embedFile("clip-libraries.scene") } };
+    var h = try e.app.Harness(Game).init(std.testing.allocator, .{ .name = "clip-libraries-doc", .files = &files, .assets = false, .audio = false });
     defer h.deinit();
     h.ctx.assets.files.setRoot("examples/anim3d/assets");
     h.tick(2);

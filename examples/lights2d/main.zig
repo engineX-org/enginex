@@ -96,7 +96,5 @@ pub fn main(init: std.process.Init) void {
         .files = @import("game_files").files,
         .assets = false,
         .audio = false,
-        .width = 1600,
-        .height = 900,
     });
 }

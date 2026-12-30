@@ -23,7 +23,8 @@
 //!     pub fn configure(cfg: *app.Config[, flags: Flags]) void // last word on the app config
 //!     pub fn wantsShots(flags: Flags) bool                 // the run takes screenshots without `--shots`
 //!     pub fn graphName(ctx: *Ctx[, flags: Flags]) []const u8 // the render graph, when a flag picks it
-//!     pub fn sceneName(ctx: *Ctx[, flags: Flags]) ?[]const u8 // the scene, when a flag picks it; null keeps `Options.scene`
+//!     pub fn sceneName(ctx: *Ctx[, flags: Flags]) ?[]const u8 // the scene, when a flag picks it; null keeps the start scene;
+//!                                                          // `--start-scene` comes before it
 //!     pub fn configureEditor(o: *editor.Options[, flags: Flags]) void // scripts and scene path; runs before the game exists
 //!     pub fn editorScript(g: *G) ?editor.ScriptHook        // the hook of a session `configureEditor` set to `.from_game`
 //!     pub fn editorHost(g: *G) editor.Host                 // a game whose editor host is another type's
@@ -31,8 +32,13 @@
 //!                                                                              // methods of `editor/host.zig`,
 //!                                                                              // each with `ctx` after `g`
 //!
-//! Tier 1 (`Options.scene` set): the runner owns the world and its `scene.Scenes`, `ctx.scenes`, and loads
-//! `Options.scene` into it first. The game changes, loads and unloads scene files with it between ticks.
+//! The window, the canvas, the start scene and the bindings of the input actions are in `project.zon` in the
+//! project folder (`project.zig`). The runner reads it when the game starts, so a change needs no rebuild.
+//! After the game is made, each action of the file is bound in every `input.ActionMap` field of the game
+//! whose enum has it.
+//!
+//! Tier 1 (`project.zon` has a `.start_scene`): the runner owns the world and its `scene.Scenes`, `ctx.scenes`,
+//! and loads the start scene into it first. The game changes, loads and unloads scene files with it between ticks.
 //! `ctx.reloadScene` makes the world again and loads every file `ctx.scenes` holds, in order. An editor
 //! rebuild does the same with the active tab's file from the editor's text, except that a prefab tab
 //! loads only its instance, and a scene tab whose file is not held takes the place of the file the last
@@ -42,7 +48,7 @@
 //! file stays loaded: when `sceneLoaded` changed away from it, the runner loads it again in place of the
 //! first file held, except in the rebuild that starts Play, which keeps what `sceneLoaded` did.
 //!
-//! Tier 2 (`scene` null): the game owns its world; the runner gives flags, config, embedded files, modes
+//! Tier 2 (no `.start_scene`): the game owns its world; the runner gives flags, config, embedded files, modes
 //! and editor wiring (`configureEditor` sets `scene_path`; the host is the game's `editorHost`, or its
 //! `editor*` methods when it has `editorWorld`). A tier 2 host has `editorFiles(g: *G) *scene.Source`, or
 //! it does not compile: the slot its `Prefabs` read ahead of its own files (`editor/host.zig`). A game
@@ -61,6 +67,7 @@ const log = @import("log.zig");
 const loop = @import("loop.zig");
 const m = @import("math.zig");
 const profiler = @import("profiler.zig");
+const project_mod = @import("project.zig");
 const report_mod = @import("report.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
@@ -98,6 +105,9 @@ pub const StdFlags = struct {
     editor: bool = false,
     /// With `--editor`: the editor opens with the first entity of this name selected and framed in the Scene view.
     select: ?[:0]const u8 = null,
+    /// The scene to start on, relative to the project folder, in place of the start scene of `project.zon`.
+    /// For a game whose `project.zon` names a start scene.
+    start_scene: ?[:0]const u8 = null,
     /// The render graph file to load from disk instead of the one the game names.
     graph: ?[:0]const u8 = null,
     /// The folder screenshots go into. It is made when it does not exist. Without it `ctx.shot` does nothing.
@@ -151,10 +161,8 @@ pub const EditorTweaks = struct {
 };
 
 pub const Options = struct {
-    /// The window title and the name of the per-user data folder.
+    /// The name of the per-user data folder, and the window title when `project.zon` gives none.
     name: [:0]const u8,
-    /// The scene to load, relative to the project folder. null: the game owns its world (tier 2).
-    scene: ?[]const u8 = null,
     /// The render graph file, found in `files` and, in a build with a project folder, on disk.
     graph: []const u8 = "render.zon",
     /// The game's own shader programs, `gfx.Program.of` of a module of `Game.addShader`. A material names one by its
@@ -174,12 +182,6 @@ pub const Options = struct {
     audio: bool = true,
     high_dpi: bool = true,
     loading_frame: bool = false,
-    width: i32 = 1600,
-    height: i32 = 900,
-    /// The canvas: its size in canvas units, how it fills a window of another shape and whether a canvas unit
-    /// takes a whole number of pixels. The HUD, the 2D world, the 3D scene, the mouse position, screenshots
-    /// and the editor's Game view follow it. A headless run draws at `view.base`.
-    view: gfx.ViewPolicy = .{},
     /// Worker threads of the world when `--workers` is absent. null: the engine default.
     workers: ?u32 = null,
     /// `.game`: the game's `tick` calls `world.update` itself.
@@ -201,7 +203,7 @@ pub const Ctx = struct {
     /// The slot `source` reads first in an editor session. A game that is its own editor host and builds
     /// its `Prefabs` from `source` returns it from `editorFiles`.
     editor_files: *scene.Source,
-    /// Tier 1 only. The scene files loaded into `world`: the runner loads `Options.scene` (or `sceneName`)
+    /// Tier 1 only. The scene files loaded into `world`: the runner loads the start scene (or `sceneName`)
     /// first, and the game changes, loads and unloads files with it between ticks. A rebuild loads them
     /// again; the module doc says how an editor rebuild differs.
     scenes: *scene.Scenes,
@@ -209,6 +211,8 @@ pub const Ctx = struct {
     audio: *audio.Mixer,
     gfx: *gfx.Gfx,
     assets: *Assets,
+    /// What `project.zon` holds, or the defaults for a game with no file.
+    project: *const project_mod.Project,
     run: *app.Run,
     mode: Mode,
     lockstep: bool,
@@ -395,6 +399,33 @@ fn Runner(G: type) type {
         const R = @This();
         const Flags = GameFlags(G);
         const tier1 = true;
+        const maps = blk: {
+            const info = @typeInfo(G).@"struct";
+            var names: [info.field_names.len][]const u8 = undefined;
+            var types: [info.field_names.len]type = undefined;
+            var n: usize = 0;
+            for (info.field_names, info.field_types) |name, T| {
+                const is_map = @typeInfo(T) == .@"struct" and @hasDecl(T, "Action") and T == input.ActionMap(T.Action);
+                if (!is_map) continue;
+                names[n] = name;
+                types[n] = T.Action;
+                n += 1;
+            }
+            break :blk .{ .names = names[0..n].*, .types = types[0..n].* };
+        };
+        const action_list = blk: {
+            var out: []const u8 = "";
+            for (action_names, 0..) |tag, i| out = out ++ (if (i > 0) ", " else "") ++ tag;
+            break :blk if (out.len == 0) "none, since no field of the game type is an input.ActionMap" else out;
+        };
+        /// The actions of the game: the tags of the enum of each `input.ActionMap` field, in order.
+        pub const action_names = blk: {
+            var out: []const []const u8 = &.{};
+            for (maps.types) |A| {
+                for (@typeInfo(A).@"enum".field_names) |tag| out = out ++ [_][]const u8{tag};
+            }
+            break :blk out;
+        };
 
         const Tab = struct {
             path: []u8 = &.{},
@@ -410,6 +441,8 @@ fn Runner(G: type) type {
 
         gpa: std.mem.Allocator,
         opts: Options,
+        project: project_mod.Project,
+        project_arena: std.heap.ArenaAllocator,
         ctx: Ctx,
         game_flags: Flags,
         game: *G,
@@ -443,23 +476,34 @@ fn Runner(G: type) type {
         editor: ?*(if (build_options.editor) Editor else anyopaque),
 
         fn hasScene(r: *const R) bool {
-            return r.opts.scene != null;
+            return r.project.start_scene.len != 0 or r.ctx.flags.start_scene != null;
         }
 
         pub fn sceneFile(r: *R) []const u8 {
+            if (r.ctx.flags.start_scene) |s| return s;
             if (@hasDecl(G, "sceneName")) {
                 const name = if (@hasDecl(G, "Flags")) G.sceneName(&r.ctx, r.game_flags) else G.sceneName(&r.ctx);
                 if (name) |n| return n;
             }
-            return r.opts.scene.?;
+            return r.project.start_scene;
         }
 
         fn create(o: struct { gpa: std.mem.Allocator, config: Options, mode: Mode, flags: StdFlags, game_flags: Flags, args: []const [:0]const u8 }) !*R {
+            var project_arena: std.heap.ArenaAllocator = .init(o.gpa);
+            errdefer project_arena.deinit();
+            const project_disk: scene.DiskSource = .{ .root = fileio.project_dir };
+            const project_embedded: scene.EmbeddedSource = .{ .files = o.config.files };
+            const project_files: scene.LayeredSource = .{ .first = project_disk.source(), .second = project_embedded.source() };
+            var project_diag: scene.Diag = .{};
+            const project = project_mod.Project.load(.{ .gpa = o.gpa, .arena = project_arena.allocator(), .files = project_files.source(), .diag = &project_diag }) catch |err| {
+                if (err == error.InvalidProject) log.err("{s}\n", .{project_diag.message()});
+                return err;
+            };
             const mixer = try audio.Mixer.create(.{ .gpa = o.gpa });
             errdefer mixer.destroy();
             const stats = try profiler.Stats.create(.{ .gpa = o.gpa });
             errdefer stats.destroy();
-            const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .shaders = o.config.shaders, .headless = o.flags.headless, .view = o.config.view });
+            const gx = try gfx.Gfx.create(.{ .gpa = o.gpa, .shaders = o.config.shaders, .headless = o.flags.headless, .view = project.view });
             errdefer gx.destroy();
             const loaded = try Assets.create(.{ .gpa = o.gpa, .io = o.config.asset_io, .max_texture_size = o.config.max_texture_size, .decal_size = o.config.decal_size });
             errdefer loaded.destroy();
@@ -467,6 +511,8 @@ fn Runner(G: type) type {
             r.* = .{
                 .gpa = o.gpa,
                 .opts = o.config,
+                .project = project,
+                .project_arena = project_arena,
                 .ctx = undefined,
                 .game_flags = o.game_flags,
                 .game = undefined,
@@ -518,6 +564,7 @@ fn Runner(G: type) type {
                 .audio = mixer,
                 .gfx = gx,
                 .assets = loaded,
+                .project = &r.project,
                 .run = &r.run,
                 .mode = o.mode,
                 .lockstep = o.flags.lockstep,
@@ -547,6 +594,7 @@ fn Runner(G: type) type {
             r.run.gfx.destroy();
             r.run.assets.destroy();
             r.run.profiler.destroy();
+            r.project_arena.deinit();
             r.gpa.destroy(r);
         }
 
@@ -662,6 +710,20 @@ fn Runner(G: type) type {
                 r.game.* = .{};
             }
             r.game_ready = true;
+            for (r.project.actions) |a| {
+                var bound = false;
+                inline for (maps.names, maps.types) |field, A| {
+                    if (std.meta.stringToEnum(A, a.name)) |tag| {
+                        const map = &@field(r.game, field);
+                        map.clear(tag);
+                        map.bind(tag, a.sources);
+                        bound = true;
+                    }
+                }
+                if (bound) continue;
+                log.err(project_mod.file_name ++ ":{d}:{d}: error: the game has no action .{s} (its actions are: " ++ action_list ++ ")\n", .{ a.line, a.column, a.name });
+                return error.InvalidProject;
+            }
             if (comptime build_options.editor) if (r.ctx.mode == .editor) runner_editor.bind(R, G, r);
             if (r.hasScene()) {
                 r.sceneLoaded(.{ .hold_tab = r.ctx.mode == .editor });
@@ -884,8 +946,9 @@ fn Runner(G: type) type {
             const o = r.opts;
             const name = o.name;
             const headless = flags.headless;
-            var width = o.width;
-            var height = o.height;
+            var width = r.project.window.width;
+            var height = r.project.window.height;
+            const title: [:0]const u8 = if (r.project.window.title.len == 0) name else r.project_arena.allocator().dupeSentinel(u8, r.project.window.title, 0) catch @panic("oom");
             if (flags.res) |res| {
                 const wh = splitRes(name, res);
                 width = wh.w;
@@ -910,7 +973,7 @@ fn Runner(G: type) type {
                 std.process.exit(1);
             }
             var cfg: app.Config = .{
-                .title = name,
+                .title = title,
                 .app_name = name,
                 .width = width,
                 .height = height,
@@ -962,8 +1025,15 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
     }
     const mode = flags.mode(.{ .backend_can_offscreen = gfx.offscreenSupported() });
     if (mode == .offscreen) flags.lockstep = true;
-    const r = R.create(.{ .gpa = gpa, .config = opts, .mode = mode, .flags = flags, .game_flags = game_flags, .args = args }) catch @panic("oom");
+    const r = R.create(.{ .gpa = gpa, .config = opts, .mode = mode, .flags = flags, .game_flags = game_flags, .args = args }) catch |err| switch (err) {
+        error.InvalidProject => std.process.exit(1),
+        else => @panic(@errorName(err)),
+    };
 
+    if (flags.start_scene != null and r.project.start_scene.len == 0) {
+        log.err("{s}: --start-scene needs a game whose " ++ project_mod.file_name ++ " names a start scene\n", .{opts.name});
+        std.process.exit(2);
+    }
     if (@hasDecl(G, "tool")) {
         const code = if (@hasDecl(G, "Flags")) G.tool(&r.ctx, game_flags) else G.tool(&r.ctx);
         if (code) |c| std.process.exit(c);
@@ -1008,25 +1078,13 @@ pub fn runGame(G: type, init: std.process.Init, opts: Options) noreturn {
 }
 
 /// The runner with no loop and no window, for tests of a game: the same world, scene and callbacks in
-/// headless mode. Unless `Options.assets` is false it reads the assets the build gave the game, when they are there.
+/// headless mode. It reads `project.zon` as a run does, from the project folder and then from `Options.files`.
+/// Unless `Options.assets` is false it reads the assets the build gave the game, when they are there.
 pub fn Harness(G: type) type {
     return struct {
         const Self = @This();
         const R = Runner(G);
-        const maps = blk: {
-            const info = @typeInfo(G).@"struct";
-            var names: [info.field_names.len][]const u8 = undefined;
-            var types: [info.field_names.len]type = undefined;
-            var n: usize = 0;
-            for (info.field_names, info.field_types) |name, T| {
-                const is_map = @typeInfo(T) == .@"struct" and @hasDecl(T, "Action") and T == input.ActionMap(T.Action);
-                if (!is_map) continue;
-                names[n] = name;
-                types[n] = T.Action;
-                n += 1;
-            }
-            break :blk .{ .names = names[0..n].*, .types = types[0..n].* };
-        };
+        const maps = R.maps;
 
         /// The action to press: the name of an `input.ActionMap` field of the game and an action of its enum,
         /// as `.{ .controls = .jump }`.
@@ -1059,13 +1117,26 @@ pub fn Harness(G: type) type {
 
         /// As `initWorkers`, with the game's own flags as if they were on the command line.
         pub fn initFlags(gpa: std.mem.Allocator, opts: Options, workers: ?u32, game_flags: GameFlags(G)) !Self {
-            var o = opts;
-            o.workers = workers;
-            const r = try R.create(.{ .gpa = gpa, .config = o, .mode = .headless, .flags = .{ .headless = true }, .game_flags = game_flags, .args = &.{} });
+            return initStd(.{ .gpa = gpa, .config = opts, .workers = workers, .game_flags = game_flags });
+        }
+
+        /// As `init`, started on the scene file `scene` as `--start-scene` does, in place of the start
+        /// scene of `project.zon`: a test of one level of a game.
+        pub fn initScene(gpa: std.mem.Allocator, opts: Options, scene_path: [:0]const u8) !Self {
+            return initStd(.{ .gpa = gpa, .config = opts, .workers = 0, .flags = .{ .headless = true, .start_scene = scene_path } });
+        }
+
+        fn initStd(a: struct { gpa: std.mem.Allocator, config: Options, workers: ?u32, game_flags: GameFlags(G) = .{}, flags: StdFlags = .{ .headless = true } }) !Self {
+            var o = a.config;
+            o.workers = a.workers;
+            const r = try R.create(.{ .gpa = a.gpa, .config = o, .mode = .headless, .flags = a.flags, .game_flags = a.game_flags, .args = &.{} });
             errdefer r.destroy();
             r.echo_reports = false;
             if (o.assets and !r.run.assets.files.useDefaultRoot()) log.warn("{s}: cannot find the assets folder\n", .{o.name});
-            try r.start();
+            r.start() catch |err| {
+                r.stop();
+                return err;
+            };
             return .{ .r = r, .ctx = &r.ctx, .game = r.game };
         }
 

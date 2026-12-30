@@ -125,7 +125,5 @@ pub fn main(init: std.process.Init) void {
         .graph = "sprite2d.zon",
         .files = @import("game_files").files,
         .audio = false,
-        .width = 1600,
-        .height = 900,
     });
 }

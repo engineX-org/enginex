@@ -55,7 +55,5 @@ pub fn main(init: std.process.Init) void {
         .graph = "skel2d.zon",
         .files = @import("game_files").files,
         .audio = false,
-        .width = 1600,
-        .height = 900,
     });
 }

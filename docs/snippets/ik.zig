@@ -10,7 +10,7 @@ const Vec3 = e.math3d.Vec3;
 
 const L = e.physics3d.Layers(enum { world, body });
 
-const empty = [_]e.scene.EmbeddedFile{.{ .path = "scenes/main.scene", .bytes = ".{ .version = 1, .entities = .{} }" }};
+const empty = [_]e.scene.EmbeddedFile{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = ".{ .version = 1, .entities = .{} }" } };
 
 pub const Game = struct {
     pub fn install(ctx: *e.app.Ctx) void {
@@ -20,7 +20,7 @@ pub const Game = struct {
 };
 
 fn open() !e.app.Harness(Game) {
-    var h = try e.app.Harness(Game).init(std.testing.allocator, .{ .name = "ik-doc", .scene = "scenes/main.scene", .files = &empty, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(std.testing.allocator, .{ .name = "ik-doc", .files = &empty, .assets = false, .audio = false });
     h.ctx.assets.files.setRoot("examples/anim3d/assets");
     return h;
 }

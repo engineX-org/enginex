@@ -106,8 +106,9 @@ that shows `problems` itself. `--scene-check` fails on a file with any such
 line. [The editor](editor.md#a-scene-the-game-cannot-read) shows what the load
 kept and has the buttons to settle it.
 
-The runner does all of this for a game that sets `Options.scene`, as
-[The app loop](app-loop.md) describes.
+The runner does all of this for a game whose `project.zon` names a
+`.start_scene`, as [The app loop](app-loop.md) and
+[Project settings](project-settings.md) describe.
 
 ## Where the files come from
 
@@ -125,7 +126,7 @@ without a rebuild.
 ## Changing scenes while the game runs
 
 `scene.Scenes` loads and unloads whole scene files. A game whose scene the
-runner owns gets one as `ctx.scenes`: its first `change` is `Options.scene`.
+runner owns gets one as `ctx.scenes`: its first `change` is the start scene of `project.zon`.
 The game changes, loads and unloads files with it:
 
 ```zig
@@ -181,8 +182,8 @@ again every file `ctx.scenes` holds, in order. The `LoadResult` pointers do not
 survive, so find entities again in `sceneLoaded`. A `sceneLoaded` that calls
 `ctx.scenes.load` for a file beside the scene gets the file the rebuild loaded.
 
-In the editor, the active tab edits one file: at the start the file of
-`Options.scene`. The Hierarchy lists the entities of that file, and Save
+In the editor, the active tab edits one file: at the start the start scene of
+`project.zon`. The Hierarchy lists the entities of that file, and Save
 writes only that file. Files loaded beside it stay in the world. Opening a
 tab for another scene file puts that file in place of the edited one and
 keeps the others. A prefab tab shows its instance alone. Stop brings back the

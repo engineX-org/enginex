@@ -3,12 +3,12 @@ const std = @import("std");
 
 const gpa = std.testing.allocator;
 
-const scene_files = [_]e.scene.EmbeddedFile{.{ .path = "scenes/decals.scene", .bytes = @embedFile("decals.scene") }};
+const scene_files = [_]e.scene.EmbeddedFile{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/decals.scene\" }" }, .{ .path = "scenes/decals.scene", .bytes = @embedFile("decals.scene") } };
 
 const Bare = struct {};
 
 test "decals: the decal of the page's scene keeps its box, and its fields keep the defaults of the table" {
-    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "decal-doc", .scene = "scenes/decals.scene", .files = &scene_files, .assets = false, .audio = false });
+    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "decal-doc", .files = &scene_files, .assets = false, .audio = false });
     defer h.deinit();
     var decals = h.ctx.world.query(.{e.render3d.Decal}).chunks();
     const d = decals.next().?.slice(e.render3d.Decal)[0];

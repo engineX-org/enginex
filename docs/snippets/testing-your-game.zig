@@ -17,16 +17,19 @@ pub const Game = struct {
     }
 };
 
-const files = [_]e.scene.EmbeddedFile{.{
-    .path = "scenes/main.scene",
-    .bytes =
-    \\.{ .version = 1, .entities = .{
-    \\    .{ .id = 1, .name = "crate", .components = .{ .Transform2D = .{}, .Mover = .{} } },
-    \\} }
-    ,
-}};
+const files = [_]e.scene.EmbeddedFile{
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" },
+    .{
+        .path = "scenes/main.scene",
+        .bytes =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "crate", .components = .{ .Transform2D = .{}, .Mover = .{} } },
+        \\} }
+        ,
+    },
+};
 
-const options: e.app.Options = .{ .name = "my_game", .scene = "scenes/main.scene", .files = &files, .assets = false, .audio = false };
+const options: e.app.Options = .{ .name = "my_game", .files = &files, .assets = false, .audio = false };
 // ANCHOR_END: game
 
 fn crateX(h: *e.app.Harness(Game)) f32 {

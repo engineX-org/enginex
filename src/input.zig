@@ -1,7 +1,7 @@
 //! Keyboard, mouse and pad state of a run (`State`) and a generic action map.
 //!
-//! A game declares its own action enum and binds keys, gamepad buttons and stick or trigger
-//! directions to it:
+//! A game declares its own action enum and binds keys, mouse buttons, gamepad buttons and stick or
+//! trigger directions to it, in code or in `project.zon` (`project.zig`):
 //!
 //!     const Act = enum { left, right, jump };
 //!     var map = input.ActionMap(Act){};
@@ -29,6 +29,7 @@ pub const Source = union(enum) {
     key: Key,
     button: gamepad.Button,
     axis: AxisDir,
+    mouse: Mouse,
 };
 
 pub const Mouse = enum(u2) { left, right, middle };
@@ -240,12 +241,13 @@ pub fn ActionMap(A: type) type {
             self.counts[@backingInt(a)] = 0;
         }
 
-        /// The first binding of `a` that a test can press: a key or a pad button. Null when there is none.
+        /// The first binding of `a` that a test can press: a key, a pad button or a mouse button. Null when there is none.
         pub fn control(self: *const Self, a: A) ?Control {
             const i = @backingInt(a);
             for (self.sources[i][0..self.counts[i]]) |src| switch (src) {
                 .key => |k| return .{ .key = k },
                 .button => |b| return .{ .button = b },
+                .mouse => |b| return .{ .mouse = b },
                 .axis => {},
             };
             return null;
@@ -269,6 +271,9 @@ pub fn ActionMap(A: type) type {
                             repeat = repeat or in.key_repeat[ki];
                         },
                         .button => |b| if (in.pads.anyDown(b)) {
+                            amount = 1;
+                        },
+                        .mouse => |b| if (in.mouseDown(@backingInt(b))) {
                             amount = 1;
                         },
                         .axis => |ad| {

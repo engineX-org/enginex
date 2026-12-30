@@ -30,7 +30,8 @@ user made, and View > Reset layout goes back to the first one. A panel has a
 close button on its tab. The Window menu lists every panel with a check mark
 for the open ones and brings a closed one back. A panel that has nothing to
 show in the open scene, such as Skeleton 2D without a skeleton, is listed but
-greyed out. Sprite Sheet needs a game that calls `anim.install`. The folder is
+greyed out. Sprite Sheet needs a game that calls `anim.install`. Project
+Settings starts closed, and Window > Project Settings opens it. The folder is
 named after the game's `Options.name`:
 
 | Platform | Folder |
@@ -414,7 +415,7 @@ placeholders and opens in no tab: the Console has its error.
 ## The Game view
 
 The Game view shows the game as a window of one size shows it. It fits the
-canvas to that window with the game's `Options.view`, the way the game does,
+canvas to that window with the `.view` of the game's `project.zon`, the way the game does,
 so the view has the same framing and the same bars. The picture is then scaled
 to the panel and centred in it.
 
@@ -422,7 +423,7 @@ The selector above the picture names the window:
 
 | Entry | The window |
 | --- | --- |
-| Game window | `width` x `height` of the game's options, in the pixels of this display. This is the default. |
+| Game window | The `.window` width and height of the game's `project.zon`, in the pixels of this display. This is the default. An edit in Project Settings changes it at once. |
 | 16:9, 16:10, 4:3, 9:16 | The largest window of that shape that the panel holds. |
 | 1280 x 720, 1920 x 1080, 3840 x 2160 | A window of that many pixels. |
 
@@ -696,6 +697,14 @@ first: drop its tracks and mask entries from the files, or leave the files,
 which then show as problems in the panel. The line beside Save names the files
 written, and a clip or graph file that does not load, which is left as it is,
 with its error.
+
+### Project Settings
+
+The window, the view, the start scene and the input actions of the game's
+`project.zon`. Each edit writes the file at once and is one undo step, and a
+change to the view shows in the Game view in the same frame.
+[Project settings](project-settings.md#in-the-editor) describes the panel and
+the file.
 
 ### Sprite Sheet
 

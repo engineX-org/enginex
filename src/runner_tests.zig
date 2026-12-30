@@ -38,8 +38,7 @@ const Game = struct {
 
 const options: app.Options = .{
     .name = "reload-test",
-    .scene = "main.scene",
-    .files = &.{.{ .path = "main.scene", .bytes = scene_text }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = scene_text } },
     .assets = false,
     .audio = false,
 };
@@ -109,8 +108,8 @@ const ChangeGame = struct {
 
 const change_options: app.Options = .{
     .name = "change-test",
-    .scene = "scenes/one.scene",
     .files = &.{
+        .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/one.scene\" }" },
         .{ .path = "scenes/one.scene", .bytes = one_text },
         .{ .path = "scenes/two.scene", .bytes = two_text },
         .{ .path = "scenes/hud.scene", .bytes = hud_text },
@@ -448,24 +447,22 @@ const ClickGame = struct {
     }
 };
 
-const ViewCase = struct { view: gfx.ViewPolicy, window: math.Size, canvas: math.Vec2, px_of_100_50: math.Vec2 };
+const ViewCase = struct { view: [:0]const u8, window: math.Size, canvas: math.Vec2, px_of_100_50: math.Vec2 };
 const view_cases = [_]ViewCase{
-    .{ .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep }, .window = .{ .w = 800, .h = 800 }, .canvas = .{ .x = 320, .y = 180 }, .px_of_100_50 = .{ .x = 250, .y = 300 } },
-    .{ .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .expand }, .window = .{ .w = 800, .h = 800 }, .canvas = .{ .x = 320, .y = 320 }, .px_of_100_50 = .{ .x = 250, .y = 125 } },
-    .{ .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep, .scale = .integer }, .window = .{ .w = 1000, .h = 700 }, .canvas = .{ .x = 320, .y = 180 }, .px_of_100_50 = .{ .x = 320, .y = 230 } },
-    .{ .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .expand, .scale = .integer }, .window = .{ .w = 1000, .h = 700 }, .canvas = .{ .x = 333, .y = 233 }, .px_of_100_50 = .{ .x = 300, .y = 150 } },
+    .{ .view = ".{ .version = 1, .start_scene = \"main.scene\", .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep } }", .window = .{ .w = 800, .h = 800 }, .canvas = .{ .x = 320, .y = 180 }, .px_of_100_50 = .{ .x = 250, .y = 300 } },
+    .{ .view = ".{ .version = 1, .start_scene = \"main.scene\", .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .expand } }", .window = .{ .w = 800, .h = 800 }, .canvas = .{ .x = 320, .y = 320 }, .px_of_100_50 = .{ .x = 250, .y = 125 } },
+    .{ .view = ".{ .version = 1, .start_scene = \"main.scene\", .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep, .scale = .integer } }", .window = .{ .w = 1000, .h = 700 }, .canvas = .{ .x = 320, .y = 180 }, .px_of_100_50 = .{ .x = 320, .y = 230 } },
+    .{ .view = ".{ .version = 1, .start_scene = \"main.scene\", .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .expand, .scale = .integer } }", .window = .{ .w = 1000, .h = 700 }, .canvas = .{ .x = 333, .y = 233 }, .px_of_100_50 = .{ .x = 300, .y = 150 } },
 };
 
-fn clickHarness(c: ViewCase) !app.Harness(ClickGame) {
-    var o = options;
-    o.view = c.view;
-    var h = try app.Harness(ClickGame).init(std.testing.allocator, o);
+fn clickHarness(comptime c: ViewCase) !app.Harness(ClickGame) {
+    var h = try app.Harness(ClickGame).init(std.testing.allocator, .{ .name = "view-test", .files = &.{ .{ .path = "project.zon", .bytes = c.view }, .{ .path = "main.scene", .bytes = scene_text } }, .assets = false, .audio = false });
     h.ctx.gfx.setHeadlessSize(c.window);
     return h;
 }
 
 test "view: the canvas has the size each aspect policy and scale mode gives a window of another shape" {
-    for (view_cases) |c| {
+    inline for (view_cases) |c| {
         var h = try clickHarness(c);
         defer h.deinit();
         h.tick(1);
@@ -474,7 +471,7 @@ test "view: the canvas has the size each aspect policy and scale mode gives a wi
 }
 
 test "view: a click on the window pixel a canvas point is drawn at reads back that canvas point under each policy" {
-    for (view_cases) |c| {
+    inline for (view_cases) |c| {
         var h = try clickHarness(c);
         defer h.deinit();
         var ev = std.mem.zeroes(sapp.Event);
@@ -491,9 +488,7 @@ test "view: a click on the window pixel a canvas point is drawn at reads back th
 }
 
 test "view: the cameras of a game with another base confine to its canvas from the first tick, before any frame" {
-    var o = options;
-    o.view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep };
-    var h = try app.Harness(ClickGame).init(std.testing.allocator, o);
+    var h = try clickHarness(view_cases[0]);
     defer h.deinit();
     h.tick(1);
     try std.testing.expectEqual(math.v2(320, 180), camera2d.brainOutput(h.ctx.world, 0).view_size);
@@ -502,7 +497,7 @@ test "view: the cameras of a game with another base confine to its canvas from t
 test "view: camera2d.fit keeps a board and its margin in view under every policy and window, and fills the base" {
     const board = math.Rect.r(-200, 100, 1000, 400);
     const margin: f32 = 20;
-    for (view_cases) |c| {
+    inline for (view_cases) |c| {
         var h = try clickHarness(c);
         defer h.deinit();
         const w = h.ctx.world;
@@ -521,7 +516,7 @@ const unread_scene: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, 
 
 test "runner: a game whose scene names a component it does not have runs, with the entity's other components, and logs one warning with the place and the reason" {
     var with_unread = options;
-    with_unread.files = &.{.{ .path = "main.scene", .bytes = unread_scene }};
+    with_unread.files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = unread_scene } };
     log.expectErr(.{ .contains = "main.scene:1:103: warning: unknown component .Gone; kept as the file has it" });
     var h = try app.Harness(Game).init(std.testing.allocator, with_unread);
     defer h.deinit();
@@ -530,4 +525,107 @@ test "runner: a game whose scene names a component it does not have runs, with t
     try std.testing.expectEqual(@as(u32, 1), h.game.loads);
     h.tick(2);
     try std.testing.expectEqual(@as(f32, 12), startX(&h));
+}
+
+const one_entity: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{} } } }";
+const two_entities: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{} }, .{ .id = 2, .components = .{} } } }";
+
+const Hop = enum { jump, fire };
+
+fn hopControls() input.ActionMap(Hop) {
+    var map: input.ActionMap(Hop) = .{};
+    map.bind(.jump, &.{.{ .key = .W }});
+    map.bind(.fire, &.{.{ .key = .F }});
+    return map;
+}
+
+const ProjectGame = struct {
+    map: input.ActionMap(Hop) = hopControls(),
+    jumps: u32 = 0,
+    fires: u32 = 0,
+
+    pub fn tick(g: *ProjectGame, ctx: *app.Ctx, _: f32) void {
+        g.map.update(ctx.input);
+        if (g.map.justPressed(.jump)) g.jumps += 1;
+        if (g.map.justPressed(.fire)) g.fires += 1;
+    }
+};
+
+fn projectHarness(comptime project: [:0]const u8) !app.Harness(ProjectGame) {
+    return app.Harness(ProjectGame).init(std.testing.allocator, .{
+        .name = "project-test",
+        .files = &.{ .{ .path = "project.zon", .bytes = project }, .{ .path = "one.scene", .bytes = one_entity }, .{ .path = "two.scene", .bytes = two_entities } },
+        .assets = false,
+        .audio = false,
+    });
+}
+
+test "project: one game starts on the scene its project.zon names, and owns its world when the file names none" {
+    var one = try projectHarness(".{ .version = 1, .start_scene = \"one.scene\" }");
+    defer one.deinit();
+    try std.testing.expectEqual(@as(usize, 1), one.ctx.world.entityCount());
+    try std.testing.expectEqualStrings("one.scene", one.ctx.scenes.pathAt(0));
+    var two = try projectHarness(".{ .version = 1, .start_scene = \"two.scene\" }");
+    defer two.deinit();
+    try std.testing.expectEqual(@as(usize, 2), two.ctx.world.entityCount());
+    try std.testing.expectEqualStrings("two.scene", two.ctx.scenes.pathAt(0));
+}
+
+test "project: a Harness started on a scene, as --start-scene does, loads it in place of the start scene of project.zon" {
+    var h = try app.Harness(ProjectGame).initScene(std.testing.allocator, .{
+        .name = "project-test",
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"one.scene\" }" }, .{ .path = "one.scene", .bytes = one_entity }, .{ .path = "two.scene", .bytes = two_entities } },
+        .assets = false,
+        .audio = false,
+    }, "two.scene");
+    defer h.deinit();
+    try std.testing.expectEqual(@as(usize, 2), h.ctx.world.entityCount());
+    try std.testing.expectEqualStrings("two.scene", h.ctx.scenes.pathAt(0));
+}
+
+test "project: one game jumps on the key or the mouse button its project.zon binds, and no longer on the key bound in code" {
+    var keyed = try projectHarness(".{ .version = 1, .actions = .{ .jump = .{ .{ .key = .SPACE } } } }");
+    defer keyed.deinit();
+    try keyed.tap(.{ .target = .{ .key = .W } });
+    keyed.tick(1);
+    try std.testing.expectEqual(@as(u32, 0), keyed.game.jumps);
+    try keyed.tap(.{ .target = .{ .key = .SPACE } });
+    keyed.tick(1);
+    try std.testing.expectEqual(@as(u32, 1), keyed.game.jumps);
+    try keyed.tap(.{ .target = .{ .action = .{ .map = .jump } } });
+    try std.testing.expectEqual(@as(u32, 2), keyed.game.jumps);
+
+    var clicked = try projectHarness(".{ .version = 1, .actions = .{ .jump = .{ .{ .mouse = .right } } } }");
+    defer clicked.deinit();
+    try clicked.tap(.{ .target = .{ .key = .SPACE } });
+    clicked.tick(1);
+    try std.testing.expectEqual(@as(u32, 0), clicked.game.jumps);
+    try clicked.tap(.{ .target = .{ .mouse = .right } });
+    clicked.tick(1);
+    try std.testing.expectEqual(@as(u32, 1), clicked.game.jumps);
+}
+
+test "project: an action the file does not name keeps the binding of the code, and a game with no file keeps them all" {
+    var some = try projectHarness(".{ .version = 1, .actions = .{ .jump = .{ .{ .key = .SPACE } } } }");
+    defer some.deinit();
+    try some.tap(.{ .target = .{ .key = .F } });
+    try std.testing.expectEqual(@as(u32, 1), some.game.fires);
+
+    var none = try app.Harness(ProjectGame).init(std.testing.allocator, .{ .name = "project-test", .assets = false, .audio = false });
+    defer none.deinit();
+    try none.tap(.{ .target = .{ .key = .W } });
+    try std.testing.expectEqual(@as(u32, 1), none.game.jumps);
+    try std.testing.expectEqual(@as(i32, 1600), none.ctx.project.window.width);
+}
+
+test "project: an action that no map of the game has stops the start with the file, the line and the actions there are" {
+    log.expectErr(.{ .contains = "project.zon:2:3: error: the game has no action .jmp (its actions are: jump, fire)" });
+    try std.testing.expectError(error.InvalidProject, projectHarness(".{ .version = 1, .actions = .{\n .jmp = .{ .{ .key = .SPACE } } } }"));
+    try std.testing.expect(log.endExpectedErr());
+}
+
+test "project: a file that does not parse stops the start with the file, the line and the reason" {
+    log.expectErr(.{ .contains = "project.zon:1:19: error: unknown field .scene" });
+    try std.testing.expectError(error.InvalidProject, projectHarness(".{ .version = 1, .scene = \"one.scene\" }"));
+    try std.testing.expect(log.endExpectedErr());
 }

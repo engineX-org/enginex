@@ -5,7 +5,7 @@ const r3 = e.render3d;
 const World = e.ecs.World;
 const Entity = e.ecs.Entity;
 
-const empty = [_]e.scene.EmbeddedFile{.{ .path = "scenes/main.scene", .bytes = ".{ .version = 1, .entities = .{} }" }};
+const empty = [_]e.scene.EmbeddedFile{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = ".{ .version = 1, .entities = .{} }" } };
 
 pub const Game = struct {
     pub fn install(ctx: *e.app.Ctx) void {
@@ -15,7 +15,7 @@ pub const Game = struct {
 };
 
 fn open() !e.app.Harness(Game) {
-    var h = try e.app.Harness(Game).init(std.testing.allocator, .{ .name = "morph-doc", .scene = "scenes/main.scene", .files = &empty, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(std.testing.allocator, .{ .name = "morph-doc", .files = &empty, .assets = false, .audio = false });
     h.ctx.assets.files.setRoot("assets/3d");
     return h;
 }

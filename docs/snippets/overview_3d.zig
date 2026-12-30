@@ -13,8 +13,7 @@ const Game = struct {
 
 const options: e.app.Options = .{
     .name = "overview-3d-doc",
-    .scene = "scenes/main.scene",
-    .files = &.{.{ .path = "scenes/main.scene", .bytes = @embedFile("overview_3d.scene") }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = @embedFile("overview_3d.scene") } },
     .assets = false,
     .audio = false,
 };

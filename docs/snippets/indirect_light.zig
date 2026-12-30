@@ -18,8 +18,7 @@ const Game = struct {
 
 const options: e.app.Options = .{
     .name = "indirect-light-doc",
-    .scene = "scenes/main.scene",
-    .files = &.{.{ .path = "scenes/main.scene", .bytes = @embedFile("indirect_light.scene") }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = @embedFile("indirect_light.scene") } },
     .assets = false,
     .audio = false,
 };

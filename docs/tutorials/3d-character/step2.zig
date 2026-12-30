@@ -99,7 +99,7 @@ test "3d character, step 2: the orbit camera follows the hero and forward runs a
     const scene = try stepTwoScene(gpa);
     defer gpa.free(scene);
     const files = [_]e.scene.EmbeddedFile{.{ .path = "scenes/step2.scene", .bytes = scene }};
-    var h = try e.app.Harness(Game).init(gpa, step1.optionsWith(&files));
+    var h = try e.app.Harness(Game).initScene(gpa, step1.optionsWith(&files), "scenes/step2.scene");
     defer h.deinit();
     const w = h.ctx.world;
     const hero = h.ctx.scenes.first().?.find(2).?;

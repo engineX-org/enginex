@@ -7,9 +7,7 @@ test "scene: every checks3d scene loads and saving it gives the same bytes" {
     var files: e.fileio.AssetFiles = .{};
     if (!files.useDefaultRoot()) return error.NoAssets;
     inline for (manifest.checks) |c| {
-        var opts = main.options;
-        opts.scene = c.scene;
-        var h = try e.app.Harness(main.Game).init(e.fileio.alloc, opts);
+        var h = try e.app.Harness(main.Game).initScene(e.fileio.alloc, main.options, c.scene ++ "");
         defer h.deinit();
         try std.testing.expect(h.ctx.world.entityCount() > 0);
         const saved = try h.saveScene(e.fileio.alloc);

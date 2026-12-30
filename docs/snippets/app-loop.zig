@@ -3,14 +3,17 @@ const std = @import("std");
 
 const Transform2D = e.transform.Transform2D;
 
-const files = [_]e.scene.EmbeddedFile{.{
-    .path = "scenes/main.scene",
-    .bytes =
-    \\.{ .version = 1, .entities = .{
-    \\    .{ .id = 1, .name = "crate", .components = .{ .Transform2D = .{}, .Mover = .{} } },
-    \\} }
-    ,
-}};
+const files = [_]e.scene.EmbeddedFile{
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" },
+    .{
+        .path = "scenes/main.scene",
+        .bytes =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "crate", .components = .{ .Transform2D = .{}, .Mover = .{} } },
+        \\} }
+        ,
+    },
+};
 
 // ANCHOR: game
 pub const Mover = struct { speed: f32 = 120 };
@@ -50,7 +53,6 @@ pub const Game = struct {
 
 pub const options: e.app.Options = .{
     .name = "my_game",
-    .scene = "scenes/main.scene",
     .files = &files,
     .assets = false,
     .audio = false,

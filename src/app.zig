@@ -146,10 +146,11 @@ test "a game whose flag picks the scene loads the one it asks for" {
         }
     };
     const files = [_]@import("scene/scene.zig").EmbeddedFile{
+        .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/a.scene\" }" },
         .{ .path = "scenes/a.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"one\", .components = .{} } } }" },
         .{ .path = "scenes/b.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .name = \"one\", .components = .{} }, .{ .id = 2, .name = \"two\", .components = .{} } } }" },
     };
-    const opts: Options = .{ .name = "pick-test", .scene = "scenes/a.scene", .files = &files, .assets = false, .audio = false };
+    const opts: Options = .{ .name = "pick-test", .files = &files, .assets = false, .audio = false };
     const gpa = std.testing.allocator;
     const cases = [_]struct { which: ?[:0]const u8, entities: usize }{ .{ .which = null, .entities = 1 }, .{ .which = "a", .entities = 1 }, .{ .which = "b", .entities = 2 } };
     for (cases) |c| {

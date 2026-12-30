@@ -28,14 +28,14 @@ const Game = struct {
 const empty_scene = ".{ .version = 1, .entities = .{} }";
 
 test "2d lights: a soft lights graph loads, with and without a specular target" {
-    var h = try e.app.Harness(Game).init(gpa, .{ .name = "lights-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "lights-2d-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = empty_scene } }, .assets = false, .audio = false });
     defer h.deinit();
     try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "lights_2d.zon", .embedded = @embedFile("lights_2d.zon") }));
     try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "lights_2d_specular.zon", .embedded = @embedFile("lights_2d_specular.zon") }));
 }
 
 test "2d lights: the components become the lights and occluder edges of the frame" {
-    var h = try e.app.Harness(Game).init(gpa, .{ .name = "lights-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "lights-2d-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = empty_scene } }, .assets = false, .audio = false });
     defer h.deinit();
     addLampAndWall(h.ctx.world);
     h.tick(1);

@@ -31,6 +31,8 @@ pub const Options = struct {
     grid: f32 = 16,
     /// The render graph layer the game's world is drawn into: the context preview joins it.
     world_layer: []const u8 = "world",
+    /// The actions of the game, for the Project Settings panel: the tags of its `input.ActionMap` enums.
+    actions: []const []const u8 = &.{},
     /// The name of the entity the session opens with selected (`--select=<name>`). Empty selects none.
     select: []const u8 = "",
     /// A scripted session (`--editor-shots=<dir>` in the examples): the editor calls the hook once per frame

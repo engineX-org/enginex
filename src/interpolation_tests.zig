@@ -62,8 +62,7 @@ const crate_scene: [:0]const u8 =
 
 const options: app.Options = .{
     .name = "interpolation-2d",
-    .scene = "scenes/crate.scene",
-    .files = &.{.{ .path = "scenes/crate.scene", .bytes = crate_scene }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/crate.scene\" }" }, .{ .path = "scenes/crate.scene", .bytes = crate_scene } },
     .assets = false,
     .audio = false,
 };

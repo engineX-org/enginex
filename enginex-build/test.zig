@@ -542,6 +542,8 @@ pub fn add(b: *std.Build, o: Options) void {
     if (opt_editor) test_sheet_panel.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"sheet editor:"} })).step);
     const test_bonemap_editor = b.step("test-bonemap-editor", "Only the Bone Map panel tests (roles mapped through the panel, saved, baked again and previewed, no window)");
     if (opt_editor) test_bonemap_editor.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"bonemap editor:"} })).step);
+    const test_project = b.step("test-project", "Only the project settings tests (the project.zon format, a game that reads it, the Project Settings panel)");
+    test_project.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"project:"} })).step);
     const test_scene = b.step("test-scene", "Only the scene tests (add -Doptimize=ReleaseFast for the load benchmark)");
     test_scene.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"scene:"} })).step);
     const test_gate = b.step("test-no-comments-gate", "Self-test of lint/scripts/no-comments-gate.sh (needs bash and git)");
@@ -1169,6 +1171,13 @@ pub fn add(b: *std.Build, o: Options) void {
         file_check.has_side_effects = true;
         file_check.step.dependOn(last);
         last = &file_check.step;
+        const project_check = b.addSystemCommand(&.{"sh"});
+        project_check.addFileArg(b.path("tools/init-project-test.sh"));
+        project_check.addArg(b.fmt("./zig-out/bin/{s}", .{name}));
+        project_check.setCwd(dir);
+        project_check.has_side_effects = true;
+        project_check.step.dependOn(last);
+        last = &project_check.step;
         const canonical_check = b.addSystemCommand(&.{ b.fmt("./zig-out/bin/{s}", .{name}), b.fmt("--graph-check=src/{s}.zon", .{c.graph}) });
         canonical_check.setCwd(dir);
         canonical_check.has_side_effects = true;

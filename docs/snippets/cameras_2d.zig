@@ -62,7 +62,7 @@ fn showRig(world: *e.ecs.World, camera: e.ecs.Entity) bool {
 const empty_scene = ".{ .version = 1, .entities = .{} }";
 
 test "2d cameras: a follow camera draws its rig, snaps to its target plus offset, follows it, and shakes on a hit" {
-    var h = try e.app.Harness(Game).init(gpa, .{ .name = "cameras-2d-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "cameras-2d-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = empty_scene } }, .assets = false, .audio = false });
     defer h.deinit();
     const w = h.ctx.world;
     const hero = w.spawn(.{Transform2D{ .pos = .{ .x = 1000, .y = 0 } }});
@@ -87,7 +87,7 @@ test "2d cameras: a follow camera draws its rig, snaps to its target plus offset
 }
 
 test "2d cameras: fit centres the camera on a board and zooms it so the board and its margin fill the base size" {
-    var h = try e.app.Harness(Game).init(gpa, .{ .name = "cameras-2d-fit-doc", .scene = "s.scene", .files = &.{.{ .path = "s.scene", .bytes = empty_scene }}, .assets = false, .audio = false });
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "cameras-2d-fit-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = empty_scene } }, .assets = false, .audio = false });
     defer h.deinit();
     const w = h.ctx.world;
     const camera = w.spawn(.{ Transform2D{}, camera2d.Camera2D{} });

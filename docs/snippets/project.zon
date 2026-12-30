@@ -1,0 +1,12 @@
+.{
+    .version = 1,
+    .window = .{ .title = "Crate", .width = 1280, .height = 720 },
+    .view = .{ .base = .{ .w = 320, .h = 180 }, .aspect = .keep, .scale = .integer },
+    .start_scene = "scenes/main.scene",
+    .actions = .{
+        .left = .{ .{ .key = .LEFT }, .{ .key = .A }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } },
+        .right = .{ .{ .key = .RIGHT }, .{ .key = .D }, .{ .axis = .{ .axis = .left_x, .dir = 1 } } },
+        .jump = .{ .{ .key = .SPACE }, .{ .button = .a } },
+        .fire = .{ .{ .mouse = .left } },
+    },
+}

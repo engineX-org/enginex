@@ -8,7 +8,7 @@ const materials = [_]e.rendergraph.host.EmbeddedFile{
     .{ .name = "materials/pbr.material", .text = @embedFile("materials/pbr.material") },
 };
 
-const scene_files = [_]e.scene.EmbeddedFile{.{ .path = "scenes/post.scene", .bytes = @embedFile("post.scene") }};
+const scene_files = [_]e.scene.EmbeddedFile{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/post.scene\" }" }, .{ .path = "scenes/post.scene", .bytes = @embedFile("post.scene") } };
 
 // ANCHOR: enable
 fn enableGlow(ctx: *e.app.Ctx) !void {
@@ -50,7 +50,7 @@ test "post effects: a graph without a stage says why it cannot switch it on" {
 }
 
 test "post effects: the camera and the environment of a scene hold the values the page gives" {
-    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "post-doc", .scene = "scenes/post.scene", .files = &scene_files, .assets = false, .audio = false });
+    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "post-doc", .files = &scene_files, .assets = false, .audio = false });
     defer h.deinit();
     var cams = h.ctx.world.query(.{e.camera3d.Camera3D}).chunks();
     const cam = cams.next().?.slice(e.camera3d.Camera3D)[0];

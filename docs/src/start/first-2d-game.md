@@ -107,11 +107,13 @@ template has `{{name}}`, and the file name of the render graph where it has
   file can name it.
 - `install` calls `e.installDefaults`, which adds the transforms, the 2D
   camera, the sprites and the 2D lights to the world before the scene loads.
-- `create` loads the font and binds the controls. `tick` reads them and moves
-  every entity with a `Mover`.
+- `create` loads the font. `tick` reads the controls and moves every entity
+  with a `Mover`. `Act` names the actions, and `src/project.zon` gives each its
+  keys, with the window size and the start scene.
+  [Project settings](../manual/project-settings.md) describes the file.
 - `render` draws the text of the HUD. The engine draws the sprite and the
   light itself.
-- The two tests run the game headless through `e.app.Harness`.
+- The three tests run the game headless through `e.app.Harness`.
 
 Zig rejects a local constant, variable or parameter that has the name of a
 declaration around it. The file declares names such as `e`, `m`, `text` and

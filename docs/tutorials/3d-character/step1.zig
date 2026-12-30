@@ -116,7 +116,6 @@ pub fn stepOneScene(gpa: std.mem.Allocator) ![:0]u8 {
 
 pub fn optionsWith(files: []const e.scene.EmbeddedFile) e.app.Options {
     var o = finished.options;
-    o.scene = files[0].path;
     o.files = files;
     return o;
 }
@@ -137,7 +136,7 @@ test "3d character, step 1: the hero lands on the ground, runs up onto the step 
     const scene = try stepOneScene(gpa);
     defer gpa.free(scene);
     const files = [_]e.scene.EmbeddedFile{.{ .path = "scenes/step1.scene", .bytes = scene }};
-    var h = try e.app.Harness(Game).init(gpa, optionsWith(&files));
+    var h = try e.app.Harness(Game).initScene(gpa, optionsWith(&files), "scenes/step1.scene");
     defer h.deinit();
     const w = h.ctx.world;
     const hero = h.ctx.scenes.first().?.find(2).?;

@@ -257,7 +257,8 @@ pub fn gameView(v: *Viewport, ed: *Editor) void {
     v.game.hovered = false;
     const k = ed.dpi();
     const game_k: f32 = if (ed.game_high_dpi) k else 1;
-    const game: m.Size = .{ .w = @intFromFloat(@round(@as(f32, @floatFromInt(ed.game_window_pt.w)) * game_k)), .h = @intFromFloat(@round(@as(f32, @floatFromInt(ed.game_window_pt.h)) * game_k)) };
+    const game_pt = ed.project_settings.window();
+    const game: m.Size = .{ .w = @intFromFloat(@round(@as(f32, @floatFromInt(game_pt.w)) * game_k)), .h = @intFromFloat(@round(@as(f32, @floatFromInt(game_pt.h)) * game_k)) };
     var room: ?struct { pos: ig.ImVec2, size: ig.ImVec2 } = null;
     if (open) {
         const before = v.game_size.pixels(.{ .game = game, .room = v.game_room_px });

@@ -22,8 +22,7 @@ const Game = struct {
 
 const options: e.app.Options = .{
     .name = "lights-doc",
-    .scene = "scenes/main.scene",
-    .files = &.{.{ .path = "scenes/main.scene", .bytes = @embedFile("lights_and_shadows.scene") }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = @embedFile("lights_and_shadows.scene") } },
     .assets = false,
     .audio = false,
 };

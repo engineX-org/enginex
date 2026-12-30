@@ -30,8 +30,7 @@ fn crateShape(world: *e.ecs.World) ?e.physics3d.Shape {
 
 const options: e.app.Options = .{
     .name = "models-doc",
-    .scene = "scenes/main.scene",
-    .files = &.{.{ .path = "scenes/main.scene", .bytes = @embedFile("models.scene") }},
+    .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/main.scene\" }" }, .{ .path = "scenes/main.scene", .bytes = @embedFile("models.scene") } },
     .assets = false,
     .audio = false,
 };
@@ -56,15 +55,18 @@ test "models: shapeFor bakes the scale into a box around the model" {
     try std.testing.expectApproxEqAbs(@as(f32, 1), shape.box.z, 1e-5);
 }
 
-const fishing_files = [_]e.scene.EmbeddedFile{.{
-    .path = "scenes/dock.scene",
-    .bytes =
-    \\.{ .version = 1, .entities = .{
-    \\    .{ .id = 1, .name = "flag", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, -3 } }, .Mesh3D = .{ .mesh = "runtime:flag" } } },
-    \\    .{ .id = 2, .name = "fishing line", .components = .{ .Transform3D = .{}, .Line3D = .{ .width = 0.01, .color = "e8e8e0" } } },
-    \\} }
-    ,
-}};
+const fishing_files = [_]e.scene.EmbeddedFile{
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/dock.scene\" }" },
+    .{
+        .path = "scenes/dock.scene",
+        .bytes =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "flag", .components = .{ .Transform3D = .{ .pos = .{ 0, 2, -3 } }, .Mesh3D = .{ .mesh = "runtime:flag" } } },
+        \\    .{ .id = 2, .name = "fishing line", .components = .{ .Transform3D = .{}, .Line3D = .{ .width = 0.01, .color = "e8e8e0" } } },
+        \\} }
+        ,
+    },
+};
 
 // ANCHOR: vertices
 const Flag = struct {
@@ -132,7 +134,6 @@ const Dock = struct {
 
 const dock_options: e.app.Options = .{
     .name = "models-doc",
-    .scene = "scenes/dock.scene",
     .files = &fishing_files,
     .assets = false,
     .audio = false,
