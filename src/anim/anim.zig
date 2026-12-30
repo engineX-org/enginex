@@ -111,7 +111,7 @@ pub const AnimGraph = graph.AnimGraph;
 pub const SpriteSheet = sprite_anim.SpriteSheet;
 
 /// Why a tween, a group step or a timeline was refused. The message is in `Anim.diag`.
-pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, InvalidSheet, InvalidGraph, FileNotFound, NotFound, Ambiguous, OutOfMemory };
+pub const Error = value.ResolveError || error{ KindMismatch, InvalidTimeline, InvalidSheet, InvalidGraph, FileNotFound, NotFound, Ambiguous, NoComponent, OutOfMemory };
 
 /// One field animated from its value at the start to `to`. A tween is its own entity; it is removed
 /// when it ends. `target` is the entity whose component changes.
@@ -147,6 +147,17 @@ pub const Tween = struct {
     }
 
     pub const State = enum { waiting, running };
+
+    /// Moves the tween numbering past the tweens a scene load or a spawn made, so an `Anim.set` made
+    /// later cancels them and a tween made later runs after them.
+    pub fn sceneDerive(w: *ecs.World, ents: []const Entity) void {
+        const an = w.resource(Anim) orelse return;
+        for (ents) |e| {
+            const t = w.get(Tween, e) orelse continue;
+            if (t.seq >= an.next_seq) an.next_seq = t.seq + 1;
+            if (t.group >= an.next_group) an.next_group = t.group + 1;
+        }
+    }
 
     /// The entity whose component changes. A tween whose target is gone when it starts is cancelled.
     target: Entity = Entity.null_entity,
@@ -216,7 +227,9 @@ fn listFieldPaths(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.p
         return .listed;
     }
     var l: PathLister = .{ .out = out, .value_field = a.value };
-    const target = req.entityOf(a.target);
+    const who = req.tagOf(a.who) orelse "entity";
+    const own = std.mem.eql(u8, who, "self");
+    const target = if (own) req.entity else if (std.mem.eql(u8, who, "entity")) req.entityOf(a.target) else Entity.null_entity;
     var on_target = false;
     if (!target.isNull() and req.world.isAlive(target)) {
         for (req.reg.entries, 0..) |*en, i| {
@@ -226,7 +239,7 @@ fn listFieldPaths(req: *const scene.pick.Request, out: scene.ChoiceSink) scene.p
             value.animatableFields(req.reg, i, .{ .ctx = &l, .add = PathLister.add });
         }
     }
-    if (on_target) return .listed;
+    if (on_target or own) return .listed;
     l.bytes = null;
     for (req.reg.entries, 0..) |*en, i| {
         l.group = en.name;
@@ -430,7 +443,8 @@ pub const Group = struct {
     }
 };
 
-const CancelRequest = struct { target: Entity, slot: ?Slot };
+const CancelRequest = struct { target: Entity, slot: ?Slot, before: u32 = std.math.maxInt(u32) };
+const Place = struct { target: Entity, path: []const u8, slot: Slot };
 const CallCancel = struct { id: u32, tries: u8 = 0 };
 
 pub const Anim = struct {
@@ -517,24 +531,13 @@ pub const Anim = struct {
     }
 
     fn buildTween(an: *Anim, o: struct { target: Entity, path: []const u8, to: Value, seconds: f32, ease: Ease = .linear, delay: f32 = 0, tag: u32 = 0, unscaled: bool = false, group: u32 }) Error!Tween {
-        an.diag.reset();
-        var target_e = o.target;
-        var fpath = o.path;
-        if (o.path.len > 0 and o.path[0] == '#') {
-            const dot = std.mem.findScalar(u8, o.path, '.') orelse {
-                an.diag.print("anim: '{s}' needs a field after the entity, like #Lamp.PointLight3D.intensity", .{o.path});
-                return error.UnknownField;
-            };
-            target_e = try an.find(o.target, o.path[0..dot]);
-            fpath = o.path[dot + 1 ..];
-        }
-        const slot = try value.resolve(an.reg, fpath, &an.diag);
-        const v = try fit(slot, o.path, o.to, &an.diag);
+        const at = try an.place(o.target, o.path);
+        const v = try fit(at.slot, o.path, o.to, &an.diag);
         const seq = an.next_seq;
         an.next_seq += 1;
         return .{
-            .target = target_e,
-            .path = an.intern(fpath),
+            .target = at.target,
+            .path = an.intern(at.path),
             .to = v,
             .duration = o.seconds,
             .delay = o.delay,
@@ -544,8 +547,48 @@ pub const Anim = struct {
             .born = an.born(),
             .group = o.group,
             .seq = seq,
-            .bound = .{ .ok = true, .slot = slot },
+            .bound = .{ .ok = true, .slot = at.slot },
         };
+    }
+
+    fn place(an: *Anim, target: Entity, path: []const u8) Error!Place {
+        an.diag.reset();
+        var at: Place = .{ .target = target, .path = path, .slot = .{} };
+        if (path.len > 0 and path[0] == '#') {
+            const dot = std.mem.findScalar(u8, path, '.') orelse {
+                an.diag.print("anim: '{s}' needs a field after the entity, like #Lamp.PointLight3D.intensity", .{path});
+                return error.UnknownField;
+            };
+            at.target = try an.find(target, path[0..dot]);
+            at.path = path[dot + 1 ..];
+        }
+        at.slot = try value.resolve(an.reg, at.path, &an.diag);
+        return at;
+    }
+
+    /// Writes `to` into the field `path` of `target` now. `path` and `to` are what `tween` takes. The tweens
+    /// made before the call on that field end with `tween_cancelled` when the step next runs; a tween made
+    /// after it starts from `to`. It fails where `check` does.
+    pub fn set(an: *Anim, o: struct { target: Entity, path: []const u8, to: Value }) Error!void {
+        const at = try an.place(o.target, o.path);
+        const v = try fit(at.slot, o.path, o.to, &an.diag);
+        const bytes = an.world.componentBytes(at.target, at.slot.comp) orelse return an.noComponent(o.path, at.path);
+        at.slot.write(bytes, v);
+        an.cancels.append(gpa, .{ .target = at.target, .slot = at.slot, .before = an.next_seq }) catch return error.OutOfMemory;
+    }
+
+    /// Whether `target` has a field `path` that takes `to`, the arguments of `tween` and `set`. A path that
+    /// names nothing and a value of the wrong kind fail as they do in `tween`; a target without the
+    /// component of the path is `error.NoComponent`. The message is in `an.diag`.
+    pub fn check(an: *Anim, o: struct { target: Entity, path: []const u8, to: Value }) Error!void {
+        const at = try an.place(o.target, o.path);
+        _ = try fit(at.slot, o.path, o.to, &an.diag);
+        if (!an.world.hasId(at.target, at.slot.comp)) return an.noComponent(o.path, at.path);
+    }
+
+    fn noComponent(an: *Anim, path: []const u8, field: []const u8) Error {
+        an.diag.print("anim: '{s}': the entity has no {s}", .{ path, field[0 .. std.mem.findScalar(u8, field, '.') orelse field.len] });
+        return error.NoComponent;
     }
 
     fn spawnTween(an: *Anim, o: struct { cmd: *ecs.Commands, target: Entity, path: []const u8, to: Value, seconds: f32, ease: Ease = .linear, delay: f32 = 0, tag: u32 = 0, unscaled: bool = false, group: u32 }) Error!void {
@@ -874,7 +917,7 @@ fn stepTweens(w: *ecs.World, an: *Anim, events: *AnimEvents, dt: f64, real: f64)
 
     for (an.cancels.items) |req| {
         for (items) |*it| {
-            if (it.ended or it.t.target.toBits() != req.target.toBits()) continue;
+            if (it.ended or it.t.target.toBits() != req.target.toBits() or it.t.seq >= req.before) continue;
             if (req.slot) |s| if (it.t.bound.slot.comp != s.comp or it.t.bound.slot.offset != s.offset) continue;
             end(w, events, it, .tween_cancelled);
         }

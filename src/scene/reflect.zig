@@ -127,8 +127,10 @@ pub const Pick = union(enum) {
     /// On a string field: `Component.field` of an animatable field of the entity the sibling `target`
     /// holds (of any registered component while it holds none). Picking one writes the field's value
     /// into the sibling union `value`. On a union field: the variants the field named by the sibling
-    /// string `path` takes.
-    pub const FieldPath = struct { target: []const u8 = "", value: []const u8 = "", path: []const u8 = "" };
+    /// string `path` takes. `who` names a sibling enum that says whose fields are listed: at `self` those
+    /// of the entity of the component and no others, at `entity` those of the sibling `target`, and at any
+    /// other value those of every registered component.
+    pub const FieldPath = struct { target: []const u8 = "", value: []const u8 = "", path: []const u8 = "", who: []const u8 = "" };
     /// A joint of the model of the entity the sibling `model_of` holds; empty is the entity itself.
     pub const Joint = struct { model_of: []const u8 = "" };
     /// A clip of the clip set `set` (the name its module registered), which reads the siblings `from`.
@@ -154,6 +156,7 @@ pub const Pick = union(enum) {
                 add(buf, &n, a.target);
                 add(buf, &n, a.value);
                 add(buf, &n, a.path);
+                add(buf, &n, a.who);
             },
             .joint => |a| add(buf, &n, a.model_of),
             .clip => |a| {

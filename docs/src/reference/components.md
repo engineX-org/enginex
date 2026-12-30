@@ -1039,4 +1039,4 @@ Runs its actions when another entity starts to touch this one: a trigger enter o
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `other_has` | string | `""` | The touch counts only when the other entity has the component of this name. Empty: any entity. |
-| `actions` | list of at most 4 Action (`.destroy`) | `.{}` | Run in order. |
+| `actions` | list of at most 4 Action (`.destroy`, `.set`, `.tween`, `.play_timeline`, `.play_clip`) | `.{}` | Run in order. |

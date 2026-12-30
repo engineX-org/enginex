@@ -8,7 +8,7 @@
                 .Transform2D = .{},
                 .Body2D = .{ .kind = .static },
                 .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
-                .OnTouch = .{ .other_has = "Player", .actions = .{ .{ .destroy = .self } } },
+                .OnTouch = .{ .other_has = "Player", .actions = .{ .{ .destroy = .{ .target = .self } } } },
             },
         },
         .{

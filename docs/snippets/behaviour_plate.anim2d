@@ -1,0 +1,10 @@
+.{
+    .version = 1,
+    .texture = "art/plate.png",
+    .fps = 12,
+    .grid = .{ .frame = .{ 16, 16 }, .columns = 4, .rows = 2 },
+    .clips = .{
+        .{ .name = "idle", .row = 0 },
+        .{ .name = "pressed", .row = 1, .count = 3, .mode = .once },
+    },
+}
