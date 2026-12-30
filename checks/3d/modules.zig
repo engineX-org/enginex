@@ -2,6 +2,7 @@ pub const aa = @import("aa/aa.zig");
 pub const animlodbench = @import("animation/animlodbench.zig");
 pub const debugdraw = @import("geometry/debugdraw.zig");
 pub const decal = @import("geometry/decal.zig");
+pub const depthresolve = @import("aa/depthresolve.zig");
 pub const distance = @import("geometry/distance.zig");
 pub const dof = @import("post/dof.zig");
 pub const editoraa = @import("aa/editoraa.zig");

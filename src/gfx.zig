@@ -1060,6 +1060,10 @@ pub const Gfx = struct {
         return self.slot_imgs[slot].res_att;
     }
 
+    pub fn slotSamplesTexture(self: *Gfx, slot: u16) sg.View {
+        return self.slot_imgs[slot].ms_tex;
+    }
+
     pub fn slotSize(self: *Gfx, slot: u16) m.Size {
         return .{ .w = self.slot_imgs[slot].w, .h = self.slot_imgs[slot].h };
     }
@@ -1718,6 +1722,7 @@ pub const Gfx = struct {
         for (plan.slots, self.slot_imgs) |s, *img| {
             const px = s.size.pixels(self.fb_w, self.fb_h);
             img.storage = s.storage and profile.has3d;
+            img.depth_resolve = s.depth_resolve;
             img.makeMs(px.w, px.h, sgFormat(s.format), self.effectiveSamples(s.samples, s.format));
         }
     }
@@ -2841,6 +2846,7 @@ pub const Gfx = struct {
                     .scene3d => |ss| {
                         const on = plan.passes[st.pass].on;
                         if (st.output == 0 and (on or ss.stage == .ssr or ss.stage == .glow or ss.stage == .dof or ss.stage == .exposure)) self.r3d.runStep(.{ .gfx = self, .plan = plan, .ss = ss, .on = on });
+                        if (comptime profile.has3d) if (st.output == 0) self.r3d.resolveDepth(.{ .gfx = self, .plan = plan, .ss = ss });
                     },
                     .canvas => |cs| {
                         if (st.begin) self.beginOffscreen(cs.targets[0..cs.n_targets]);
@@ -3000,20 +3006,30 @@ const Target = struct {
     res_att: sg.View = .{},
     storage: bool = false,
     store: sg.View = .{},
+    depth_resolve: bool = false,
+    ms_tex: sg.View = .{},
 
     fn make(t: *Target, w: i32, h: i32, fmt: sg.PixelFormat) void {
         t.makeMs(w, h, fmt, 1);
     }
 
     fn makeMs(t: *Target, w: i32, h: i32, fmt: sg.PixelFormat, samples: u8) void {
-        if (t.w == w and t.h == h and t.img.id != 0 and t.samples == samples) return;
+        const depth_resolve = t.depth_resolve and fmt == .DEPTH;
+        if (t.w == w and t.h == h and t.img.id != 0 and t.samples == samples and (t.ms_tex.id != 0) == depth_resolve) return;
         const storage = t.storage;
         t.destroy();
         t.storage = storage;
+        t.depth_resolve = depth_resolve;
         const sc: i32 = samples;
         if (fmt == .DEPTH) {
             t.img = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = sc });
             t.att = sg.makeView(.{ .depth_stencil_attachment = .{ .image = t.img } });
+            if (depth_resolve) {
+                t.ms_tex = sg.makeView(.{ .texture = .{ .image = t.img } });
+                t.res = sg.makeImage(.{ .usage = .{ .depth_stencil_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
+                t.res_att = sg.makeView(.{ .depth_stencil_attachment = .{ .image = t.res } });
+                t.tex = sg.makeView(.{ .texture = .{ .image = t.res } });
+            }
         } else {
             t.img = sg.makeImage(.{ .usage = .{ .color_attachment = true, .storage_image = storage }, .width = w, .height = h, .pixel_format = fmt, .sample_count = sc });
             t.att = sg.makeView(.{ .color_attachment = .{ .image = t.img } });
@@ -3023,7 +3039,7 @@ const Target = struct {
             t.res = sg.makeImage(.{ .usage = .{ .resolve_attachment = true }, .width = w, .height = h, .pixel_format = fmt, .sample_count = 1 });
             t.res_att = sg.makeView(.{ .resolve_attachment = .{ .image = t.res } });
             t.tex = sg.makeView(.{ .texture = .{ .image = t.res } });
-        } else if (samples == 1) {
+        } else if (samples == 1 and !depth_resolve) {
             t.tex = sg.makeView(.{ .texture = .{ .image = t.img } });
         }
         t.w = w;
@@ -3041,6 +3057,10 @@ const Target = struct {
         if (fmt == .DEPTH) {
             at.depth_stencil = t.att;
             pa.depth = .{ .load_action = .CLEAR, .store_action = .STORE, .clear_value = 1 };
+            if (t.res_att.id != 0) {
+                sg.beginPass(.{ .action = pa, .attachments = .{ .depth_stencil = t.res_att } });
+                sg.endPass();
+            }
         } else {
             at.colors[0] = t.att;
             pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } };
@@ -3055,6 +3075,7 @@ const Target = struct {
         sg.destroyView(t.att);
         if (t.store.id != 0) sg.destroyView(t.store);
         if (t.tex.id != 0) sg.destroyView(t.tex);
+        if (t.ms_tex.id != 0) sg.destroyView(t.ms_tex);
         if (t.res_att.id != 0) sg.destroyView(t.res_att);
         if (t.res.id != 0) sg.destroyImage(t.res);
         sg.destroyImage(t.img);

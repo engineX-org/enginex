@@ -29,16 +29,16 @@ own, and list that target in the opaque pass's `reads`:
 {{#include ../../../snippets/indirect_light.zon:opaque}}
 ```
 
-`reads[0]` is a single-sample depth that a `depth_prepass` wrote before the
-stage: the `depth_ao` of [ambient occlusion](environment.md#ambient-occlusion),
-or a prepass of its own, since the depth of a multisampled target cannot be
-read. `reads[1]` is the lit scene colour, the target the opaque and sky passes
+`reads[0]` is the scene's depth: single-sample, or multisampled and resolved
+by a pass before the stage with `depth_resolve`, here the depth prepass of
+[ambient occlusion](environment.md#ambient-occlusion). `reads[1]` is the lit scene colour, the target the opaque and sky passes
 draw into. `color` is a single-sample `rgba16f` target of the same size. The
 rgb of the target is the bounced light and its alpha is how open the
 hemisphere is.
 
-`ctx.gfx.addToGraph(.ssil)` puts all of it into a running graph, switched off,
-with a depth prepass of its own when the graph has none.
+`ctx.gfx.addToGraph(.ssil)` puts all of it into a running graph, switched off.
+It gives the graph's depth prepass a `depth_resolve`, or adds a depth prepass
+of the scene depth with one when the graph has none.
 `ctx.gfx.setStage(.{ .s = .ssil, .on = true })` or the Screen-space indirect
 lighting checkbox of the Render Graph panel switches it on
 ([Quality settings](../quality-settings.md)). A graph without the stage, a

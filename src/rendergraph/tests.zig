@@ -920,7 +920,7 @@ test "rendergraph: an ssil stage refuses what it does not use and what it cannot
     try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"depth1\", \"hdr\" }, .material = \"mesh\""), "stage ssil draws no meshes");
     try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{\"depth1\"}"), "'reads' needs 2 targets");
     try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"depth1\", \"hdr\", \"hdr\" }"), "'reads' needs 2 targets");
-    try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"depth\", \"hdr\" }"), "reads[0] 'depth' must be a single-sample .depth target");
+    try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"depth\", \"hdr\" }"), "reads[0] 'depth' must be a .depth target: single-sample, or multisampled and resolved");
     try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"shadow\", \"hdr\" }"), "differ in size");
     try expectRejectedSsil(ssilStage(".color = \"hdr\", .reads = .{ \"depth1\", \"ssil\" }"), "must be a single-sample .rgba16f target");
     try expectRejectedSsil(ssilStage(".color = \"ssil\", .reads = .{ \"depth1\", \"ssil\" }"), "reads target 'ssil', which it also writes");
@@ -1001,10 +1001,73 @@ test "rendergraph: a disabled last pass moves the resolve to the pass before it"
     try std.testing.expect(!b.plan.steps[3].data.scene3d.color.?.resolve);
 }
 
-test "rendergraph: a multisampled depth target cannot be read or used as a shadow map" {
-    try expectRejected3d(".depth = \"depth\", .reads = .{\"shadow\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", ".depth = \"depth\", .reads = .{\"depth\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", "passes[2] 'opaque': read 'depth' is a multisampled depth target (4 samples), which cannot be read");
+test "rendergraph: a multisampled depth target cannot be read unless a pass resolved it, or used as a shadow map" {
+    try expectRejected3d(".depth = \"depth\", .reads = .{\"shadow\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", ".depth = \"depth\", .reads = .{\"depth\"}, .material = \"mesh\" } } },\n        .{ .name = \"transparent\"", "passes[2] 'opaque': read 'depth' is a multisampled depth target (4 samples) that no pass resolved");
     try expectRejected3d(".depth = \"shadow\" } } }", ".depth = \"depth\" } } }", "stage sun_shadow: depth 'depth' has 4 samples, shadow maps are single-sample");
     try expectRejected3d(".slot = \"screen\", .target = \"hdr\" }}", ".slot = \"screen\", .target = \"depth\" }}", "scene.zon: passes[4] 'final': input 'depth' is a multisampled depth target");
+}
+
+const graph_depth_resolve =
+    \\.{
+    \\    .targets = .{
+    \\        .{ .name = "depth", .format = .depth, .samples = 4, .clear = .{ 1, 0, 0, 0 } },
+    \\        .{ .name = "hdr", .format = .rgba16f, .samples = 4, .clear = .{ 0, 0, 0, 1 } },
+    \\        .{ .name = "ao", .format = .r8 },
+    \\    },
+    \\    .passes = .{
+    \\        .{ .name = "prepass", .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth", .depth_resolve = .min } } },
+    \\        .{ .name = "opaque", .kind = .{ .scene3d = .{ .stage = .opaque_pass, .color = "hdr", .depth = "depth", .material = "mesh" } } },
+    \\        .{ .name = "sky", .kind = .{ .scene3d = .{ .stage = .sky, .color = "hdr", .depth = "depth" } } },
+    \\        .{ .name = "ssao", .kind = .{ .fullscreen = .{ .effect = "occlusion", .inputs = .{.{ .slot = "depth", .target = "depth" }}, .target = "ao" } } },
+    \\        .{ .name = "final", .kind = .{ .present = .{ .effect = "builtin:post", .inputs = .{.{ .slot = "screen", .target = "hdr" }} } } },
+    \\    },
+    \\}
+;
+
+test "rendergraph: a pass with depth_resolve lets the passes after it read its multisampled depth, until a pass writes it, whatever its sample count" {
+    const prepass = ".depth = \"depth\", .depth_resolve = .min } } },";
+    const Variant = struct { from: []const u8 = "", to: []const u8 = "", from2: []const u8 = "", to2: []const u8 = "", from3: []const u8 = "", to3: []const u8 = "", from4: []const u8 = "", to4: []const u8 = "", needle: ?[]const u8 = null };
+    const variants = [_]Variant{
+        .{ .needle = "passes[3] 'ssao': input 'depth' is a multisampled depth target (4 samples) that no pass resolved since it was last written" },
+        .{ .from = prepass, .to = ".depth = \"depth\" } } },", .from2 = ".depth = \"depth\", .material = \"mesh\" } } },", .to2 = ".depth = \"depth\", .material = \"mesh\", .depth_resolve = .max } } }," },
+        .{ .from = prepass, .to = ".depth = \"depth\" } } },", .from2 = ".stage = .sky, .color = \"hdr\", .depth = \"depth\" } } },", .to2 = ".stage = .sky, .color = \"hdr\", .depth = \"depth\", .depth_resolve = .max } } }," },
+        .{ .from = ".format = .depth, .samples = 4,", .to = ".format = .depth,", .from2 = ".format = .rgba16f, .samples = 4,", .to2 = ".format = .rgba16f,", .needle = "passes[3] 'ssao': input 'depth' is a depth target that a pass resolves, and is read through that resolve: no pass resolved it since it was last written" },
+        .{ .from = ".format = .depth, .samples = 4,", .to = ".format = .depth,", .from2 = ".format = .rgba16f, .samples = 4,", .to2 = ".format = .rgba16f,", .from3 = prepass, .to3 = ".depth = \"depth\" } } },", .from4 = ".depth = \"depth\", .material = \"mesh\" } } },", .to4 = ".depth = \"depth\", .material = \"mesh\", .depth_resolve = .max } } }," },
+    };
+    for (variants) |v| {
+        const one = if (v.from.len > 0) try std.mem.replaceOwned(u8, gpa, graph_depth_resolve, v.from, v.to) else try gpa.dupe(u8, graph_depth_resolve);
+        defer gpa.free(one);
+        const two = if (v.from2.len > 0) try std.mem.replaceOwned(u8, gpa, one, v.from2, v.to2) else try gpa.dupe(u8, one);
+        defer gpa.free(two);
+        const three = if (v.from3.len > 0) try std.mem.replaceOwned(u8, gpa, two, v.from3, v.to3) else try gpa.dupe(u8, two);
+        defer gpa.free(three);
+        const four = if (v.from4.len > 0) try std.mem.replaceOwned(u8, gpa, three, v.from4, v.to4) else try gpa.dupe(u8, three);
+        defer gpa.free(four);
+        const text = try gpa.dupeSentinel(u8, four, 0);
+        defer gpa.free(text);
+        var d: schema.Diag = .{};
+        if (build3d(text, &d)) |*built| {
+            var b = built.*;
+            defer b.deinit();
+            try std.testing.expect(v.needle == null);
+            var resolving: usize = 0;
+            for (b.plan.steps) |st| if (st.data == .scene3d and st.data.scene3d.depth_resolve != null) {
+                resolving += 1;
+                try std.testing.expect(b.plan.slots[st.data.scene3d.depth.?.slot].depth_resolve);
+            };
+            try std.testing.expectEqual(1, resolving);
+        } else |err| {
+            try std.testing.expectEqual(error.InvalidGraph, err);
+            const needle = v.needle orelse {
+                log.err("rejected:\n{s}\n", .{d.message()});
+                return error.TestUnexpectedRejection;
+            };
+            if (std.mem.find(u8, d.message(), needle) == null) {
+                log.err("message did not contain '{s}':\n{s}\n", .{ needle, d.message() });
+                return error.TestUnexpectedMessage;
+            }
+        }
+    }
 }
 
 test "rendergraph: colour and depth of a mesh pass must have the same sample count" {
@@ -1144,7 +1207,7 @@ test "rendergraph: ambient occlusion reads a single-sample depth from its own pr
 }
 
 test "rendergraph: ambient occlusion cannot read the multisampled depth or run before depth is written" {
-    try expectRejectedAo(".slot = \"depth\", .target = \"depth1\"", ".slot = \"depth\", .target = \"depth\"", "passes[2] 'ssao': input 'depth' is a multisampled depth target (4 samples), which cannot be read");
+    try expectRejectedAo(".slot = \"depth\", .target = \"depth1\"", ".slot = \"depth\", .target = \"depth\"", "passes[2] 'ssao': input 'depth' is a multisampled depth target (4 samples) that no pass resolved");
     try expectRejectedAo(".stage = .depth_prepass, .depth = \"depth1\"", ".stage = .depth_prepass, .depth = \"depth\"", "passes[2] 'ssao': input 'depth' reads target 'depth1' before any pass writes it");
 }
 
@@ -1601,7 +1664,7 @@ test "rendergraph: a particles stage draws into the colour and depth of the mesh
 
 test "rendergraph: a particles stage takes no material and only a single-sample depth to read" {
     try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .material = \"mesh\" } } },\n        .{ .name = \"final\",", "draws with its own shader");
-    try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .reads = .{\"hdr\"} } } },\n        .{ .name = \"final\",", "single-sample depth");
+    try expectRejected3d(".{ .name = \"final\",", ".{ .name = \"particles\", .kind = .{ .scene3d = .{ .stage = .particles, .color = \"hdr\", .depth = \"depth\", .reads = .{\"hdr\"} } } },\n        .{ .name = \"final\",", "reads a depth target for its soft edges, single-sample or resolved");
 }
 
 const graph_2d_smaa =

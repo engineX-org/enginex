@@ -1,0 +1,7 @@
+.{
+    .shader = "depthresolve_water",
+    .note = "The water of the depthresolve check: blue, faded where the scene behind it is nearer than fade metres.",
+    .layout = .static_mesh,
+    .blend = .alpha,
+    .params = .{.{ .name = "fade", .value = .{0.5} }},
+}

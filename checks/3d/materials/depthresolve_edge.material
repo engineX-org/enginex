@@ -1,0 +1,5 @@
+.{
+    .shader = "depthresolve",
+    .note = "The coverage of each pixel of the depthresolve check beside whether its depth is the box's.",
+    .params = .{.{ .name = "mode", .value = .{0} }},
+}

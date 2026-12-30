@@ -170,7 +170,7 @@ layout(binding=2) uniform sys_fs_frame {
     vec4 decal_a;          // decals: number in the light texture (0: none), texels per decal, decals per texture row, 0
     vec4 shadow_a;         // x: 0 while no temporal pass runs, else 1 to 16, moving the noise of the shadow filter every frame; y: tan of the sun's angular size (0: shadows that do not soften with distance); z: 1 to pick the sun's cascade by where the point falls in it, not by its view depth (a probe's capture)
     vec4 spot_nf[4];       // per spot shadow slot: near, far, radius of the source in metres, tan of half the field of view
-    vec4 scene_a;          // 1 when the copies of the scene colour and depth are bound (`scene_copy`), 0, 0, 0
+    vec4 scene_a;          // 1 when the copies of the scene colour and depth are bound (`scene_copy`), 1 when a scene depth is bound (the copy, or the resolve of the pass's depth), 0, 0
     vec4 probe_a;          // reflection probes: number in the light texture (0: none), their row of it, layer of the spherical harmonics in sys_probe_tex, texels of a probe
 };
 layout(binding=4) uniform sys_fs_draw {
@@ -1006,10 +1006,16 @@ vec2 enginex_screen_uv() {
     return gl_FragCoord.xy * viewport.zw;
 }
 
-// 1 when the transparent pass took copies of the scene colour and depth (its `scene_copy`), else 0: then the two
-// lookups below give black and the far plane.
+// 1 when the transparent pass took copies of the scene colour and depth (its `scene_copy`), else 0: then
+// `enginex_scene_color` gives black.
 float enginex_scene_inputs() {
     return scene_a.x;
+}
+
+// 1 when `enginex_scene_depth` reads the scene: the copy of `scene_copy`, or the resolve of the depth the transparent
+// pass tests against (`depth_resolve` on a pass before it). 0: it gives the far plane.
+float enginex_scene_depth_input() {
+    return scene_a.y;
 }
 
 // The lit scene behind the transparent meshes at `uv`, linear HDR.

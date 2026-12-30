@@ -150,6 +150,7 @@ named `sys_*`. It also holds the lighting of `builtin:pbr` as functions:
 | `enginex_fog(color, pos, pixel)` | The volumetric fog when its stage runs, else the height fog. |
 | `enginex_finish(color, shade, pixel, lit)` | The debug views and the dimming of the editor's context view. |
 | `enginex_scene_color(uv)`, `enginex_scene_depth(uv)` | The scene behind a transparent mesh, for refraction. |
+| `enginex_scene_inputs()`, `enginex_scene_depth_input()` | 1 when the copies of `scene_copy` are bound; 1 when a scene depth is bound, the copy or the resolve of the pass's depth. |
 
 `brdf` is the GGX BRDF they use. A fragment stage takes them with
 `@include_block enginex_fs`. Its own uniform blocks, textures and samplers use
@@ -193,7 +194,11 @@ A skinned mesh draws with the same programs: the skin cache holds its skinned
 vertices in the same layout. A transparent mesh sees the scene behind it when
 its pass has `scene_copy` in the render graph. The pass then copies its colour
 and depth before the meshes draw, and `enginex_scene_inputs()` is 1. Both
-targets must have one sample. The screen space reflections, the voxels of
+targets must have one sample. Without the copies, a mesh still sees the depth
+behind it when a pass before its own resolves the depth it tests against
+(`depth_resolve`, see [antialiasing](antialiasing.md#msaa)), with MSAA or
+without: `enginex_scene_depth_input()` is then 1 and `enginex_scene_depth`
+reads the resolve. The screen space reflections, the voxels of
 SDFGI and the editor's picking take a game's mesh as the glTF file describes
 it, unmoved.
 

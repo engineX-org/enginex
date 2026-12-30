@@ -1,0 +1,5 @@
+.{
+    .shader = "depthresolve",
+    .note = "The resolved colour of the water runs of the depthresolve check, as it is.",
+    .params = .{.{ .name = "mode", .value = .{1} }},
+}

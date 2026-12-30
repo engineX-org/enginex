@@ -72,9 +72,11 @@ The `process` field sets how particles move:
   the frame rate.
 - Each particle uses 48 bytes of device memory, plus a copy for the swap.
 - Particles are not lit, and fog does not reach them.
-- Soft edges need a single sample depth. `addToGraph(.particles)` picks a
-  single sample depth that an earlier depth prepass writes. A graph whose only depth is the
-  multisampled scene depth gives hard lines where particles meet a surface.
+- Soft edges need a depth to read: the scene depth that an earlier pass
+  resolved with `depth_resolve`, or another single sample depth.
+  `addToGraph(.particles)` reads the scene depth and gives the opaque pass a
+  `depth_resolve`. A graph without either gives hard lines where particles
+  meet a surface.
 - Particles draw into the velocity target. Under TAA, a moving particle
   follows its own motion.
 - Not supported: sub-emitters, particles drawn as meshes, emission from the

@@ -68,6 +68,7 @@ pub const Slot = struct {
     samples: u8 = 1,
     /// A compute pass writes the image (the output of FSR2), so it is also a storage image.
     storage: bool = false,
+    depth_resolve: bool = false,
 };
 
 pub const AttachUse = struct {
@@ -135,6 +136,8 @@ pub const Scene3DStep = struct {
     material: u16 = none_effect,
     /// The pass copies its colour and depth for the meshes to sample (`scene_copy`).
     scene_copy: bool = false,
+    depth_resolve: ?schema.DepthResolve = null,
+    resolved_depth: bool = false,
 };
 
 pub const PresentStep = struct {
@@ -435,6 +438,18 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
     const tgt_storage = try args.gpa.alloc(bool, nt);
     defer args.gpa.free(tgt_storage);
     @memset(tgt_storage, false);
+    const tgt_resolved = try args.gpa.alloc(bool, nt);
+    defer args.gpa.free(tgt_resolved);
+    @memset(tgt_resolved, false);
+    const tgt_resolves = try args.gpa.alloc(bool, nt);
+    defer args.gpa.free(tgt_resolves);
+    @memset(tgt_resolves, false);
+    for (args.graph.passes) |p| if (p.kind == .scene3d and p.kind.scene3d.depth_resolve != null) {
+        if (find(schema.Target, args.graph.targets, p.kind.scene3d.depth)) |t| tgt_resolves[t] = true;
+    };
+    const pass_resolved = try args.gpa.alloc(bool, args.graph.passes.len);
+    defer args.gpa.free(pass_resolved);
+    @memset(pass_resolved, false);
 
     const P = struct {
         file: []const u8,
@@ -447,6 +462,8 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
         velocity: []bool,
         /// Targets an `fsr2` pass writes.
         storage: []bool,
+        resolved: []bool,
+        resolves: []const bool,
         /// The factor the `scaled` targets are sized with.
         rscale: f32,
         i: usize,
@@ -467,7 +484,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
         }
 
         fn write(c: @This(), o: struct { t: usize, partial: bool }) void {
-            if (c.read[o.t] and c.graph.targets[o.t].samples > 1) c.bad("target '{s}' is multisampled and an earlier pass already read it: it is resolved once, after the last pass that draws into it", .{c.graph.targets[o.t].name});
+            if (c.read[o.t] and c.graph.targets[o.t].samples > 1 and c.graph.targets[o.t].format != .depth) c.bad("target '{s}' is multisampled and an earlier pass already read it: it is resolved once, after the last pass that draws into it", .{c.graph.targets[o.t].name});
             if (!c.written[o.t]) {
                 if (o.partial and c.graph.targets[o.t].clear == null) c.bad("target '{s}' is first drawn into by a pass that does not cover every pixel, so it needs a 'clear' colour", .{c.graph.targets[o.t].name});
                 c.written[o.t] = true;
@@ -501,10 +518,17 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             if (c.samples(t) > 1) c.bad("{s} '{s}' has {d} samples, but this kind of pass cannot draw into a multisampled target (only canvas and scene3d passes can)", .{ what, c.graph.targets[t].name, c.samples(t) });
         }
 
-        /// A multisampled colour target is read through its resolve; depth cannot be resolved.
         fn readable(c: @This(), t: usize, what: []const u8) void {
             const tg = c.graph.targets[t];
-            if (tg.samples > 1 and tg.format == .depth) c.bad("{s} '{s}' is a multisampled depth target ({d} samples), which cannot be read: sokol cannot resolve depth. Give the pass a single-sample depth target written by its own depth_prepass", .{ what, tg.name, tg.samples });
+            if (tg.format != .depth or c.resolved[t]) return;
+            if (tg.samples > 1) {
+                c.bad("{s} '{s}' is a multisampled depth target ({d} samples) that no pass resolved since it was last written: set 'depth_resolve' (.min or .max) on a scene3d pass before this one that draws into it", .{ what, tg.name, tg.samples });
+            } else if (c.resolves[t]) c.bad("{s} '{s}' is a depth target that a pass resolves, and is read through that resolve: no pass resolved it since it was last written", .{ what, tg.name });
+        }
+
+        fn depthReadable(c: @This(), t: usize) bool {
+            const tg = c.graph.targets[t];
+            return tg.format == .depth and (c.resolved[t] or (tg.samples == 1 and !c.resolves[t]));
         }
 
         fn depthTarget(c: @This(), what: []const u8, name: []const u8) ?usize {
@@ -651,7 +675,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                 if (k == 0) {
                     if (tg.format != .rgba16f) c.bad("stage dof: reads[0] '{s}' is the HDR scene and must be an .rgba16f target", .{rn});
                     if (!targetKey(tg, vp0, c.rscale).eql(targetKey(ot, vp0, c.rscale))) c.bad("stage dof: color '{s}' and the scene '{s}' differ in size", .{ sp.color, rn });
-                } else if (tg.format != .depth or tg.samples > 1) c.bad("stage dof: reads[1] '{s}' must be a single-sample .depth target a depth_prepass wrote (a multisampled depth cannot be read)", .{rn});
+                } else if (!c.depthReadable(t)) c.bad("stage dof: reads[1] '{s}' must be a .depth target: single-sample, or multisampled and resolved by a pass with 'depth_resolve'", .{rn});
             }
         }
 
@@ -671,7 +695,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                 if (t == out) c.bad("stage ssil: reads target '{s}', which it also writes", .{rn});
                 if (!targetKey(tg, vp0, c.rscale).eql(targetKey(ot, vp0, c.rscale))) c.bad("stage ssil: color '{s}' and '{s}' differ in size", .{ sp.color, rn });
                 if (k == 0) {
-                    if (tg.format != .depth or tg.samples > 1) c.bad("stage ssil: reads[0] '{s}' must be a single-sample .depth target a depth_prepass wrote (a multisampled depth cannot be read)", .{rn});
+                    if (!c.depthReadable(t)) c.bad("stage ssil: reads[0] '{s}' must be a .depth target: single-sample, or multisampled and resolved by a pass with 'depth_resolve'", .{rn});
                 } else if (tg.format != .rgba16f) c.bad("stage ssil: reads[1] '{s}' is the lit scene and must be an .rgba16f target", .{rn});
             }
         }
@@ -769,7 +793,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
     };
 
     for (args.graph.passes, 0..) |p, i| {
-        const c = P{ .file = args.file, .graph = args.graph, .diag = args.diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .storage = tgt_storage, .rscale = rscale, .i = i, .name = p.name };
+        const c = P{ .file = args.file, .graph = args.graph, .diag = args.diag, .ok = &ok, .written = tgt_written, .read = tgt_read, .velocity = tgt_velocity, .storage = tgt_storage, .resolved = tgt_resolved, .resolves = tgt_resolves, .rscale = rscale, .i = i, .name = p.name };
         switch (p.kind) {
             .scene3d => |sp| {
                 const needs_color = sp.stage == .opaque_pass or sp.stage == .transparent_pass or sp.stage == .sky or sp.stage == .particles or sp.stage == .velocity or sp.stage == .ssr or sp.stage == .ssil or sp.stage == .glow or sp.stage == .dof or sp.stage == .exposure;
@@ -787,7 +811,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     if (!tgt_written[t]) c.bad("reads target '{s}' before any pass writes it", .{rn});
                     c.readable(t, "read");
                     tgt_read[t] = true;
-                    if (sp.stage == .particles and (args.graph.targets[t].format != .depth or args.graph.targets[t].samples > 1)) c.bad("stage particles reads a single-sample depth target for its soft edges: read '{s}' is not one", .{rn});
+                    if (sp.stage == .particles and !c.depthReadable(t)) c.bad("stage particles reads a depth target for its soft edges, single-sample or resolved: read '{s}' is not one", .{rn});
                     if (sp.stage == .volumetric_fog and args.graph.targets[t].format != .depth) c.bad("stage volumetric_fog reads shadow maps: read '{s}' must be a depth target", .{rn});
                     if (needs_material and args.graph.targets[t].format != .depth) {
                         if (args.graph.targets[t].format != .r8 and args.graph.targets[t].format != .rgba16f) c.bad("read '{s}' is a colour target with format {s}: a mesh pass takes an r8 target as its ambient occlusion map and an rgba16f target as the indirect light of an ssil stage", .{ rn, @tagName(args.graph.targets[t].format) });
@@ -818,7 +842,7 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                 for (sp.reads) |rn| {
                     const t = find(schema.Target, args.graph.targets, rn) orelse continue;
                     if (color_t != null and color_t.? == t) c.bad("reads target '{s}', which the pass also draws into", .{rn});
-                    if (depth_t != null and depth_t.? == t) c.bad("reads target '{s}', which the pass also draws into", .{rn});
+                    if (depth_t != null and depth_t.? == t and !(sp.stage == .particles and c.resolved[t])) c.bad("reads target '{s}', which the pass also draws into", .{rn});
                 }
                 const shadow_stage = sp.stage == .sun_shadow or sp.stage == .spot_shadows or sp.stage == .point_shadows;
                 if (shadow_stage) if (depth_t) |t| if (c.samples(t) > 1) c.bad("stage {s}: depth '{s}' has {d} samples, shadow maps are single-sample", .{ @tagName(sp.stage), sp.depth, c.samples(t) });
@@ -838,7 +862,18 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     if (depth_t) |t| if (c.samples(t) > 1) c.bad("stage velocity: depth '{s}' has {d} samples: give it a single-sample depth target of its own", .{ sp.depth, c.samples(t) });
                 }
                 if (color_t) |t| c.write(.{ .t = t, .partial = sp.stage != .ssr and sp.stage != .ssil and sp.stage != .glow and sp.stage != .dof and sp.stage != .exposure });
-                if (depth_t) |t| c.write(.{ .t = t, .partial = true });
+                if (depth_t) |t| {
+                    pass_resolved[i] = tgt_resolved[t];
+                    c.write(.{ .t = t, .partial = true });
+                    switch (sp.stage) {
+                        .depth_prepass, .opaque_pass, .velocity, .sun_shadow, .spot_shadows, .point_shadows => tgt_resolved[t] = false,
+                        else => {},
+                    }
+                }
+                if (sp.depth_resolve != null) {
+                    if (depth_t) |t| tgt_resolved[t] = true;
+                    if (!needs_depth) c.bad("depth_resolve: stage {s} has no depth", .{@tagName(sp.stage)});
+                }
             },
             .canvas => |cp| {
                 if (find(schema.Layer, args.graph.layers, cp.layer) == null) {
@@ -962,6 +997,8 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
                     ss.n_reads = @intCast(sp.reads.len);
                     if (sp.material.len > 0) ss.material = @intCast(find(*const fx.EffectDesc, args.reg, sp.material).?);
                     ss.scene_copy = sp.scene_copy;
+                    ss.depth_resolve = sp.depth_resolve;
+                    ss.resolved_depth = sp.stage == .transparent_pass and pass_resolved[pi];
                     st.data = .{ .scene3d = ss };
                 },
                 .canvas => |cp| {
@@ -1060,11 +1097,11 @@ pub fn compile(args: struct { gpa: std.mem.Allocator, file: []const u8, graph: *
             done[inst] = true;
             const o = inst / nt;
             const t = inst % nt;
-            const want = Slot{ .size = targetKey(args.graph.targets[t], args.viewports[o], rscale), .format = args.graph.targets[t].format, .samples = args.graph.targets[t].samples, .storage = tgt_storage[t] };
+            const want = Slot{ .size = targetKey(args.graph.targets[t], args.viewports[o], rscale), .format = args.graph.targets[t].format, .samples = args.graph.targets[t].samples, .storage = tgt_storage[t], .depth_resolve = tgt_resolves[t] };
             var pick: ?usize = null;
             if (args.alias and !keep[inst]) {
                 for (slots.items, 0..) |sl, k| {
-                    if (slot_busy.items[k] <= s and sl.format == want.format and sl.samples == want.samples and sl.storage == want.storage and sl.size.eql(want.size)) {
+                    if (slot_busy.items[k] <= s and sl.format == want.format and sl.samples == want.samples and sl.storage == want.storage and sl.depth_resolve == want.depth_resolve and sl.size.eql(want.size)) {
                         pick = k;
                         break;
                     }

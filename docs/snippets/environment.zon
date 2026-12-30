@@ -21,7 +21,6 @@
         },
         .{ .name = "depth", .format = .depth, .clear = .{ 1, 0, 0, 0 }, .samples = 4 },
         // ANCHOR: ao_targets
-        .{ .name = "depth_ao", .format = .depth, .clear = .{ 1, 0, 0, 0 } },
         .{ .name = "ao_raw", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 } },
         .{ .name = "ao", .format = .r8, .scale = 0.5, .clear = .{ 1, 1, 1, 1 } },
         // ANCHOR_END: ao_targets
@@ -43,18 +42,18 @@
         },
         .{
             .name = "depth_prepass",
-            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth" } },
+            .kind = .{ .scene3d = .{
+                .stage = .depth_prepass,
+                .depth = "depth",
+                .depth_resolve = .min,
+            } },
         },
         // ANCHOR: ao_passes
-        .{
-            .name = "ssao_depth",
-            .kind = .{ .scene3d = .{ .stage = .depth_prepass, .depth = "depth_ao" } },
-        },
         .{
             .name = "ssao",
             .kind = .{ .fullscreen = .{
                 .material = "materials/ssao.material",
-                .inputs = .{.{ .slot = "depth", .target = "depth_ao" }},
+                .inputs = .{.{ .slot = "depth", .target = "depth" }},
                 .target = "ao_raw",
             } },
         },
@@ -64,7 +63,7 @@
                 .material = "materials/ssao_blur.material",
                 .inputs = .{
                     .{ .slot = "ao", .target = "ao_raw" },
-                    .{ .slot = "scene_depth", .target = "depth_ao" },
+                    .{ .slot = "scene_depth", .target = "depth" },
                 },
                 .target = "ao",
             } },

@@ -85,6 +85,7 @@ request.
 | `test-checks3d-anim` | Headless checks of tweens, timelines, animation graphs, animation level of detail and joint attachments on a plain world |
 | `test-checks3d-debugdraw` | Rendered check of debug drawing (window and GPU) |
 | `test-checks3d-decal` | Rendered check of decals (window and GPU) |
+| `test-checks3d-depthresolve` | Rendered check of the depth resolve: a fullscreen pass reads a multisampled depth, resolved to the farthest or the nearest sample of each pixel, beside the resolved colour, and the edge pixels agree with it (window and GPU) |
 | `test-checks3d-distance` | Rendered check of draw and shadow distances (window and GPU) |
 | `test-checks3d-dof` | Rendered check of depth of field (window and GPU) |
 | `test-checks3d-editor` | The editor checks of checks/3d (window and GPU) |

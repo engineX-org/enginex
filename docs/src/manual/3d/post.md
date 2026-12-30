@@ -67,8 +67,10 @@ far distance. The blur grows over a transition distance until it reaches
 
 The depth of field stage sits after the temporal pass and before the glow.
 A game adds it the same way as the glow stage, with `addToGraph(.dof)` and
-`setStage`. The stage reads the depth of the scene, so the graph needs a
-single sample depth target. The graph below has one:
+`setStage`. The stage reads the depth of the scene: a single sample depth
+target, or a multisampled one that an earlier pass resolved. The graph of
+this page resolves the scene's depth in its sky pass with
+`.depth_resolve = .min`, and the stage reads it:
 
 ```zig
 {{#include ../../../snippets/post.zon:dof}}

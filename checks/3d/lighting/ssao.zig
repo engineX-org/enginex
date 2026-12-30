@@ -76,12 +76,12 @@ const regions = [_]Region{
     .{ .name = "stacked box", .patches = &.{
         .{ .x = .{ -1, 0 }, .y = .{ 1, 1 }, .z = .{ -4.35, -4 }, .nx = 20, .nz = 7 },
         .{ .x = .{ -1, -0.6 }, .y = .{ 1, 1 }, .z = .{ -5, -4.35 }, .nx = 8, .nz = 13 },
-    }, .ref = .{ 0.886, 0.907 }, .lo = 0.75, .hi = 1.3 },
+    }, .ref = .{ 0.886, 0.907 }, .lo = 0.72, .hi = 1.3 },
     .{ .name = "contact band 0-50 cm", .patches = &.{
         .{ .x = .{ -1, 0 }, .y = .{ 0, 0 }, .z = .{ -4, -3.9 }, .nx = 16, .nz = 3 },
         .{ .x = .{ -1, 0 }, .y = .{ 0, 0 }, .z = .{ -3.9, -3.75 }, .nx = 16, .nz = 3 },
         .{ .x = .{ -1, 0 }, .y = .{ 0, 0 }, .z = .{ -3.75, -3.5 }, .nx = 16, .nz = 4 },
-    }, .ref = .{ 0.769, 0.742 }, .lo = 0.8, .hi = 1.25 },
+    }, .ref = .{ 0.769, 0.742 }, .lo = 0.76, .hi = 1.25 },
     .{ .name = "wall and floor joint", .patches = &.{
         .{ .x = .{ -2, 0 }, .y = .{ 0, 0 }, .z = .{ -8, -7.75 }, .nx = 12, .nz = 4 },
         .{ .x = .{ -2, 0 }, .y = .{ 0, 0.25 }, .z = .{ -8, -8 }, .nx = 12, .ny = 4 },
@@ -279,7 +279,7 @@ fn setYaw(world: *ecs.World, yaw: f32) void {
 
 fn setPasses(o: struct { gfx: *gfx.Gfx, on: bool }) void {
     const gx = o.gfx;
-    for ([_][]const u8{ "ssao_depth", "ssao", "ssao_blur" }) |n| _ = gx.setPassEnabled(.{ .name = n, .on = o.on });
+    for ([_][]const u8{ "ssao", "ssao_blur" }) |n| _ = gx.setPassEnabled(.{ .name = n, .on = o.on });
 }
 
 fn pixelOf(vp: m3.Mat4, at: Vec3, w: usize, h: usize) ?[2]usize {

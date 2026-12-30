@@ -32,10 +32,36 @@ sees that image. A pass that is switched off does not count as the last one.
 The colour and depth of a mesh pass have the same sample count, and so do the
 targets of one canvas pass.
 
-A depth buffer cannot be resolved. A multisampled `depth` target is only an
-attachment, and no pass may read it. A pass that samples depth, such as
-ambient occlusion, gets its own single-sample `depth` target filled by a
-second `depth_prepass`. Shadow maps stay single-sample.
+A multisampled `depth` target is read through the resolve of a `scene3d`
+pass that sets `depth_resolve`. After that pass, each pixel of a single-sample
+image takes the nearest of its samples (`.min`) or the farthest (`.max`). The
+passes after it that read the target read that image, until a pass writes the
+depth again. A pass that only tests against the depth, such as `sky` or
+`transparent_pass`, keeps the resolve. A graph that reads a multisampled depth
+that no pass resolved does not load, and the message names the reader. On a
+single-sample depth, such as the scene's after `setAntialiasing(.none)`, the
+resolve is a copy, and the readers read the copy.
+
+A pass can read the resolve of the depth it tests against, because the two
+are separate images. A `particles` stage lists the depth in its `reads` for
+its soft edges. The meshes of a `transparent_pass` get the resolve as the
+scene depth: `enginex_scene_depth` reads it and `enginex_scene_depth_input()`
+is 1, see [materials and shaders](materials-and-shaders.md).
+
+The resolved depth and the resolved colour describe the same samples. At the
+edge of a mesh, a pixel the mesh covers in part has the mesh's depth with
+`.min` and the depth behind it with `.max`. A pass that compares a depth with
+the colour beside it, such as a pass that marks where the background shows,
+gets the same answer on every edge pixel. A single-sample depth drawn by a
+second `depth_prepass` gives the mesh's depth on some edge pixels and the
+background's on others, and leaves a fringe. Water that fades by the
+distance to the scene depth behind it needs `.max`: at the edge of an object
+in front of the water, the pixel then has the depth behind the water, and the
+water keeps its colour around the object. Use `.min` for ambient occlusion and
+depth of field, where the surface in front decides.
+
+Shadow maps stay single-sample. The TAA and FSR2 passes read the
+single-sample depth of the velocity stage.
 
 The engine lowers the count to what the device supports, and a format the
 device cannot multisample gets 1. The Targets list of the Render Graph panel
