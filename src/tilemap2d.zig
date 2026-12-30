@@ -26,7 +26,7 @@
 //!     const map = tilemap2d.Map.of(world, e).?;
 //!     map.set(3, 4, 1);
 //!     map.fillRect(.{ .x = 0, .y = 10, .w = 40, .h = 1, .tile = 1 });
-//!     if (map.tile(map.cellAt(hero_pos))) |t| if (std.mem.eql(u8, t.name, "spikes")) hurt();
+//!     if (map.cellAt(hero_pos)) |c| if (map.tile(c)) |t| if (std.mem.eql(u8, t.name, "spikes")) hurt();
 const Assets = @import("Assets.zig");
 const ecs = @import("ecs/ecs.zig");
 const fileio = @import("fileio.zig");
@@ -393,6 +393,9 @@ pub const components = .{TileMap2D};
 pub const Grids = struct {
     grids: std.AutoHashMapUnmanaged(u64, *Grid) = .empty,
     retired: std.ArrayList([]u8) = .empty,
+    /// Copies of component bytes the editor holds for an edit in progress (`Doc.takeBefore`); while there are
+    /// any, no retired text is freed, since their `cells` may name one.
+    pins: usize = 0,
 
     pub const Grid = struct {
         entity: ecs.Entity,
@@ -433,7 +436,7 @@ pub const Grids = struct {
     }
 
     fn collect(s: *Grids, w: *ecs.World) void {
-        if (s.retired.items.len == 0) return;
+        if (s.retired.items.len == 0 or s.pins > 0) return;
         var i: usize = 0;
         next: while (i < s.retired.items.len) {
             const t = s.retired.items[i];
@@ -633,14 +636,20 @@ pub const Map = struct {
         Grids.regrid(mp.grid, mp.map, columns, rows);
     }
 
-    /// The cell under the world point `p`. It may be outside the map.
-    pub fn cellAt(mp: Map, p: Vec2) Cell {
+    /// The cell under the world point `p`, which may be outside the map. Null when the map has no area (a
+    /// scale of 0 on an axis) or the cell's column or row does not fit an `i32`.
+    pub fn cellAt(mp: Map, p: Vec2) ?Cell {
         const d = p.sub(mp.at.pos);
         const cs = m.det.cos(-mp.at.rot);
         const sn = m.det.sin(-mp.at.rot);
         const r = v2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
         const size = mp.tile_set.tileSize().mul(mp.at.scale);
-        return .{ .x = @intFromFloat(@floor(r.x / size.x)), .y = @intFromFloat(@floor(r.y / size.y)) };
+        const x = @floor(r.x / size.x);
+        const y = @floor(r.y / size.y);
+        const lo: f32 = -2147483648.0;
+        const hi: f32 = 2147483648.0;
+        if (!(x >= lo and x < hi and y >= lo and y < hi)) return null;
+        return .{ .x = @intFromFloat(x), .y = @intFromFloat(y) };
     }
 
     /// The world point at the middle of cell `c`.

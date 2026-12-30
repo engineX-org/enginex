@@ -95,3 +95,15 @@ test "tilemap2d: a copy of a map's component spawned on another entity has the m
     try std.testing.expectEqual(@as(u16, 1), tilemap2d.Map.of(&f.world, b).?.get(0, 0));
     try std.testing.expectEqual(@as(usize, 2), f.shapes());
 }
+
+test "tilemap2d: a map with a scale of 0 has no cell under any point" {
+    const f = try Fx.create(.{ .gpa = alloc });
+    defer f.destroy();
+    const e = f.world.spawn(.{ tr.Transform2D{ .scale = .{ .x = 0, .y = 1 } }, tilemap2d.TileMap2D{ .tile_set = "tiles.tileset", .columns = 4, .rows = 1 } });
+    const map = tilemap2d.Map.of(&f.world, e).?;
+    try std.testing.expect(map.cellAt(.{ .x = 0, .y = 0 }) == null);
+    try std.testing.expect(map.cellAt(.{ .x = 5, .y = 3 }) == null);
+    f.world.get(tr.Transform2D, e).?.scale = .{ .x = 1, .y = 1 };
+    f.world.update(1.0 / 60.0);
+    try std.testing.expectEqual(tilemap2d.Cell{ .x = 0, .y = 0 }, tilemap2d.Map.of(&f.world, e).?.cellAt(.{ .x = 5, .y = 3 }).?);
+}

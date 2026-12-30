@@ -69,10 +69,10 @@ test "the game reads and changes cells, and converts between cells and world poi
     const grid = map;
     try std.testing.expectEqual(m.v2(16, 16), grid.worldOf(.{ .x = 0, .y = 0 }));
     try std.testing.expectEqual(m.v2(3 * 32 + 16, 2 * 32 + 16), grid.worldOf(.{ .x = 3, .y = 2 }));
-    try std.testing.expectEqual(tilemap2d.Cell{ .x = 3, .y = 2 }, grid.cellAt(m.v2(96, 64)));
-    try std.testing.expectEqual(tilemap2d.Cell{ .x = 3, .y = 2 }, grid.cellAt(m.v2(127.9, 95.9)));
-    try std.testing.expectEqual(tilemap2d.Cell{ .x = -1, .y = 0 }, grid.cellAt(m.v2(-0.1, 0)));
-    for ([_]tilemap2d.Cell{ .{ .x = 0, .y = 0 }, .{ .x = 39, .y = 21 }, .{ .x = -4, .y = 30 } }) |c| try std.testing.expectEqual(c, grid.cellAt(grid.worldOf(c)));
+    try std.testing.expectEqual(tilemap2d.Cell{ .x = 3, .y = 2 }, grid.cellAt(m.v2(96, 64)).?);
+    try std.testing.expectEqual(tilemap2d.Cell{ .x = 3, .y = 2 }, grid.cellAt(m.v2(127.9, 95.9)).?);
+    try std.testing.expectEqual(tilemap2d.Cell{ .x = -1, .y = 0 }, grid.cellAt(m.v2(-0.1, 0)).?);
+    for ([_]tilemap2d.Cell{ .{ .x = 0, .y = 0 }, .{ .x = 39, .y = 21 }, .{ .x = -4, .y = 30 } }) |c| try std.testing.expectEqual(c, grid.cellAt(grid.worldOf(c)).?);
 
     try std.testing.expectEqualStrings("spikes", grid.tile(.{ .x = 5, .y = 5 }).?.name);
     try std.testing.expectEqual(@as(i32, 1), grid.tile(.{ .x = 5, .y = 5 }).?.value);
@@ -107,7 +107,7 @@ test "the hero stops at a wall tile, touching the map, and walks over water, whi
 
     place(&h, .{ .x = 7, .y = 12 });
     walkFor(&h, m.v2(0, 1), 120);
-    try std.testing.expectEqual(tilemap2d.Cell{ .x = 7, .y = 20 }, game.levelMap(h.ctx.world).?.cellAt(heroAt(&h)));
+    try std.testing.expectEqual(tilemap2d.Cell{ .x = 7, .y = 20 }, game.levelMap(h.ctx.world).?.cellAt(heroAt(&h)).?);
 }
 
 test "a wall the game paints blocks the hero from the next tick, and a wall it clears lets the hero through" {
@@ -173,7 +173,7 @@ test "an agent of nav2d walks around the wall tiles and the water, through the d
         const t = w.get(Transform2D, walker).?;
         t.pos = t.pos.add(a.desired_velocity.scale(1.0 / 60.0));
         const grid = mapOf(&h);
-        const cell = grid.cellAt(t.pos);
+        const cell = grid.cellAt(t.pos).?;
         try std.testing.expect(grid.walkable(cell));
         if (cell.x == 14 and cell.y == 6) through_door = true;
         if (a.state == .arrived) break;

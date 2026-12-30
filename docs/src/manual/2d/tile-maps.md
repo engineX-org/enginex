@@ -80,7 +80,8 @@ and changes on its own from there.
 
 ## World points and tiles
 
-`cellAt(point)` is the cell under a world point, which may be outside the map.
+`cellAt(point)` is the cell under a world point, which may be outside the map,
+or null for a map with a scale of 0.
 `worldOf(cell)` is the middle of a cell. `tile(cell)` is the entry of its tile,
 null for an empty cell, and `walkable(cell)` reads its `walkable`.
 

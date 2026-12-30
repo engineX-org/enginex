@@ -279,6 +279,8 @@ pub const Doc = struct {
     redo_stack: std.ArrayList(Command) = .empty,
     /// The field edit in progress (a drag or typing): later changes of the same component merge in.
     open: ?Command = null,
+    /// The copies `takeBefore` gave that `freeBytes` has not taken back.
+    befores: std.ArrayList([*]const u8) = .empty,
     rebuild_pending: bool = false,
     data_buf: [16]scene.DataSet = undefined,
     graphs: scene.Store(anim.graph.Graph),
@@ -410,6 +412,7 @@ pub const Doc = struct {
         d.sheets.deinit();
         d.bonemaps.deinit();
         d.pool.deinit();
+        d.befores.deinit(d.gpa);
     }
 
     // ------------------------------------------------------------------ access
@@ -621,16 +624,28 @@ pub const Doc = struct {
     // ------------------------------------------------------------------ field edits
 
     /// A copy of the bytes of component `entry` of `e` as they are now, for `commit`.
+    /// Hand it back with `freeBytes`: until then the cell texts of tile maps it may name stay alive.
     pub fn takeBefore(d: *Doc, e: Entity, entry: usize) Error!Bytes {
         const b = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         if (d.reg.entries[entry].sync) |f| f(b, d.world(), e);
         const copy = try d.gpa.alignedAlloc(u8, .@"16", b.len);
+        errdefer d.gpa.free(copy);
         @memcpy(copy, b);
+        try d.befores.append(d.gpa, copy.ptr);
+        d.pinTexts();
         return copy;
     }
 
     pub fn freeBytes(d: *Doc, b: Bytes) void {
+        if (std.mem.findScalar([*]const u8, d.befores.items, b.ptr)) |i| {
+            _ = d.befores.swapRemove(i);
+            d.pinTexts();
+        }
         d.gpa.free(b);
+    }
+
+    fn pinTexts(d: *Doc) void {
+        if (d.world().resource(tilemap2d.Grids)) |g| g.pins = d.befores.items.len;
     }
 
     /// Records that the live bytes of component `entry` of entity `sid` changed from `before`. With

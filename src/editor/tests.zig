@@ -2569,3 +2569,42 @@ test "editor: a thousand paint strokes with undo and redo between keep a bounded
     try f.doc.redo();
     try std.testing.expectEqual(r1, rowOf(&f, 1));
 }
+
+test "editor: an edit of a TileMap2D held open across frames of saves keeps the cell texts its copy may name, and undo gives back the cells it started from" {
+    var f = try Fixture.initWith(.{ .kind = .builtin, .scene_text = tile_scene });
+    defer f.deinit();
+    const assets = try RunAssets.create(.{ .gpa = alloc });
+    defer assets.destroy();
+    var buf: [256]u8 = undefined;
+    assets.files.setRoot(try f.scratch.pathOf(&buf, "assets"));
+    assets.registerTexture("tiles.png", .{ .w = 16, .h = 8 });
+    try f.scratch.write("assets/t.tileset", ".{ .version = 1, .atlas = \"tiles.png\", .tile_size = .{ 8, 8 } }");
+    var link: ecs.RunLink = .{ .gpa = alloc, .assets = assets };
+    defer link.deinit();
+    f.game.link = &link;
+    try f.doc.reloadFiles();
+
+    try paintCell(&f, .{ .sid = 1, .x = 1, .tile = 1 });
+    const start = rowOf(&f, 1);
+    const e = f.doc.entity(1).?;
+    const entry = f.doc.entryIndex("TileMap2D").?;
+    const before = try f.doc.takeBefore(e, entry);
+    for (0..60) |i| {
+        tilesOf(&f, 1).set(@intCast(i % 4), 0, @intCast((i / 4) % 2));
+        const text = try f.doc.sceneBytes();
+        alloc.free(text);
+        _ = tilesOf(&f, 1);
+    }
+    try std.testing.expect(tilemap2d.Grids.of(f.doc.world()).texts() > 10);
+    tilesOf(&f, 1).set(0, 0, 1 - start[0]);
+    try f.doc.commit(.{ .sid = 1, .entry = entry, .before = before, .merge = false, .label = "Paint" });
+    f.doc.freeBytes(before);
+    try f.doc.closeEdit();
+    const after = rowOf(&f, 1);
+    try f.doc.undo();
+    try std.testing.expectEqual(start, rowOf(&f, 1));
+    try f.doc.redo();
+    try std.testing.expectEqual(after, rowOf(&f, 1));
+    _ = tilesOf(&f, 1);
+    try std.testing.expect(tilemap2d.Grids.of(f.doc.world()).texts() <= 3);
+}

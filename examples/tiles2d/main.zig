@@ -68,7 +68,7 @@ pub fn walk(w: *e.ecs.World, dir: m.Vec2) void {
             const len = dir.length();
             body.velocity = if (len > 0) dir.scale(hero.speed / @max(len, 1)) else .{};
             const map = grid orelse continue;
-            const under = map.tile(map.cellAt(t.pos)) orelse continue;
+            const under = map.tile(map.cellAt(t.pos) orelse continue) orelse continue;
             if (std.mem.eql(u8, under.name, "spikes")) e.physics2d.teleport(w, ent, hero.spawn);
         }
     }

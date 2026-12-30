@@ -27,7 +27,8 @@ fn spawnRoom(world: *e.ecs.World) e.ecs.Entity {
 // ANCHOR: read
 fn onSpikes(world: *e.ecs.World, room: e.ecs.Entity, at: e.math.Vec2) bool {
     const grid = tilemap2d.Map.of(world, room) orelse return false;
-    const tile = grid.tile(grid.cellAt(at)) orelse return false;
+    const cell = grid.cellAt(at) orelse return false;
+    const tile = grid.tile(cell) orelse return false;
     return std.mem.eql(u8, tile.name, "spikes");
 }
 // ANCHOR_END: read
