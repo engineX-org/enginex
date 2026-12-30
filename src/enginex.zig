@@ -31,6 +31,7 @@ pub const report = @import("report.zig");
 pub const skel2d = @import("skel2d.zig");
 pub const sprite2d = @import("sprite2d.zig");
 pub const text = @import("text.zig");
+pub const tilemap2d = @import("tilemap2d.zig");
 pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` in build.zig");
 pub const nav3d = if (profile.has3d) @import("nav3d/nav3d.zig") else @compileError("enginex.nav3d needs `.profile = .@\"3d\"` in build.zig");
 pub const anim = @import("anim/anim.zig");
@@ -88,6 +89,7 @@ test {
     _ = @import("anim/ik_tests.zig");
     _ = @import("skel2d_tests.zig");
     _ = @import("sprite2d_tests.zig");
+    _ = @import("tilemap2d_tests.zig");
     _ = @import("install_order_tests.zig");
     if (profile.has3d) _ = @import("install_order_tests3d.zig");
     _ = @import("particles2d_tests.zig");

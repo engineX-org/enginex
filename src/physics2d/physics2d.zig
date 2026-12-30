@@ -32,7 +32,11 @@
 //! `b2SetLengthUnitsPerMeter`, which is global to the process, so every physics world in a process
 //! shares one value. The step is meant to be called at a fixed rate (the app loop's 60 Hz tick).
 //!
-//! Limits of this step: one collider per entity; dynamic bodies treat one-way colliders as solids;
+//! The solid tiles of a `TileMap2D` (`tilemap2d`) get a static body each tick their cells, place, layer or tile set
+//! changed: the whole map is built again, its full tiles merged into rectangles. Contacts and queries name
+//! the map's entity.
+//!
+//! Limits of this step: one collider per entity, besides the tiles of a map; dynamic bodies treat one-way colliders as solids;
 //! characters are not pushed by moving platforms and do not push dynamic bodies (dynamic bodies are
 //! walls to them); body shapes are fixed at creation (set `Body2D.rebuild` after edits); at most
 //! 61 layers. There are no joints.
@@ -120,6 +124,7 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     // step, so what draws and what follows (children, cameras) sees where the bodies ended up.
     w.addSystemIn(.post_update, .physics, "physics2d.propagateBefore", systems.propagateBefore);
     w.addSystemIn(.post_update, .physics, "physics2d.syncBodies", P.syncBodies);
+    w.addSystemIn(.post_update, .physics, "physics2d.syncTileMaps", P.syncTileMaps);
     w.addSystemIn(.post_update, .physics, "physics2d.moveCharacters", systems.moveCharacters);
     w.addSystemIn(.post_update, .physics, "physics2d.driveKinematics", systems.driveKinematics);
     w.addSystemIn(.post_update, .physics, "physics2d.stepWorld", systems.stepWorld);

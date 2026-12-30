@@ -24,6 +24,7 @@ const Mover = @import("mover.zig").Mover;
 const prof = @import("../ecs/prof.zig");
 const script = @import("../ecs/script.zig");
 const std = @import("std");
+const tilemap2d = @import("../tilemap2d.zig");
 const tr = @import("../transform.zig");
 const world_mod = @import("world.zig");
 
@@ -248,6 +249,68 @@ pub fn Pipeline(Layer: type) type {
             while (it_sync.next()) |ch| {
                 const gs = ch.slice(Global);
                 for (ch.slice(Transform2D), ch.slice(Body2D), 0..) |t, *b, i| syncOne(if (gs.len > 0) gs[i].local() else t, b);
+            }
+        }
+
+        pub fn syncTileMaps(w: *ecs.World) void {
+            const z = prof.zone("physics2d.tilemaps");
+            defer z.end();
+            const p = resourceOf(w);
+            if (w.resource(tilemap2d.Grids)) |g| g.sweep(w);
+            var gone: std.ArrayList(Entity) = .empty;
+            defer gone.deinit(gpa);
+            var bodies = p.tile_bodies.valueIterator();
+            while (bodies.next()) |tb| {
+                const e = p.entityOfBody(tb.body) orelse continue;
+                if (!w.isAlive(e) or !w.has(tilemap2d.TileMap2D, e)) gone.append(gpa, e) catch @panic("physics2d: out of memory");
+            }
+            for (gone.items) |e| p.dropTileBody(e);
+            var rects: std.ArrayList(m.Rect) = .empty;
+            defer rects.deinit(gpa);
+            var maps: std.ArrayList(Entity) = .empty;
+            defer maps.deinit(gpa);
+            var it = w.query(.{ tilemap2d.TileMap2D, Global }).chunks();
+            while (it.next()) |ch| maps.appendSlice(gpa, ch.entities()) catch @panic("physics2d: out of memory");
+            const generation = tilemap2d.TileSets.of(w).generation;
+            for (maps.items) |e| {
+                const g = w.get(Global, e).?.*;
+                const mp = tilemap2d.Map.of(w, e) orelse {
+                    p.dropTileBody(e);
+                    continue;
+                };
+                const layer = std.meta.stringToEnum(Layer, mp.map.collision_layer);
+                const layer_bits: u8 = if (layer) |l| @intCast(@backingInt(l)) else 0;
+                if (p.tile_bodies.get(e.toBits())) |tb| {
+                    const same = tb.version == mp.grid.version and tb.generation == generation and tb.layer == layer_bits and
+                        tb.at.pos.x == g.pos.x and tb.at.pos.y == g.pos.y and tb.at.rot == g.rot and tb.at.scale.x == g.scale.x and tb.at.scale.y == g.scale.y;
+                    if (same) continue;
+                }
+                p.dropTileBody(e);
+                rects.clearRetainingCapacity();
+                if (layer == null) {
+                    log.warn("physics2d: a TileMap2D of {s} has the collision layer \"{s}\", which is not a layer of the game; it has no colliders\n", .{ mp.map.tile_set, mp.map.collision_layer });
+                } else mp.blocks(.bodies, &rects);
+                var bd = b2.b2DefaultBodyDef();
+                bd.type = b2.b2_staticBody;
+                bd.position = .{ .x = g.pos.x, .y = g.pos.y };
+                bd.rotation = rotOf(g.rot);
+                var tb: world_mod.TileBody = .{ .body = b2.b2CreateBody(p.id, &bd), .version = mp.grid.version, .generation = generation, .at = g, .layer = layer_bits };
+                p.setBody(tb.body, e);
+                var sd = b2.b2DefaultShapeDef();
+                sd.filter.categoryBits = @as(u64, 1) << @as(u6, @intCast(layer_bits));
+                sd.filter.maskBits = p.masks[layer_bits] | Class.all | Class.solid | Class.no_one_way;
+                sd.enableSensorEvents = false;
+                sd.enableContactEvents = false;
+                const cell = mp.tile_set.tileSize().mul(g.scale);
+                for (rects.items) |r| {
+                    const mid = r.center().mul(cell);
+                    const half = r.size.mul(cell).scale(0.5);
+                    const poly = b2.b2MakeOffsetBox(@abs(half.x), @abs(half.y), .{ .x = mid.x, .y = mid.y }, .{ .c = 1, .s = 0 });
+                    const shape = b2.b2CreatePolygonShape(tb.body, &sd, &poly);
+                    p.setShape(shape, .{ .entity = e });
+                    tb.shapes.append(gpa, shape) catch @panic("physics2d: out of memory");
+                }
+                p.tile_bodies.put(gpa, e.toBits(), tb) catch @panic("physics2d: out of memory");
             }
         }
     };

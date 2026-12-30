@@ -12,6 +12,7 @@ const keys = @import("shortcuts.zig");
 const profile = @import("../profile.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
+const tilemap2d = @import("../tilemap2d.zig");
 const widgets = @import("widgets.zig");
 const c = ig.c;
 
@@ -258,6 +259,7 @@ pub fn sync(a: *Assets, o: struct { ed: *Editor, dt: f64 }) void {
         return;
     }
     if (!a.poll.due(o.dt)) return;
+    if (ed.doc.world().resource(tilemap2d.TileSets)) |ts| _ = ts.reloadChanged();
     var entries: std.ArrayList(Entry) = .empty;
     listed(ed, &entries);
     if (!a.poll.changed(signatureOf(entries.items))) return freeEntries(ed.gpa, &entries);

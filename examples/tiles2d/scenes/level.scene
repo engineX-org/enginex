@@ -1,0 +1,32 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 640, 352 } },
+                .Camera2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "level",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 4, 4 } },
+                .TileMap2D = .{ .tile_set = "tiles/tiles.tileset", .columns = 40, .rows = 22, .cells = "1*41 0*13 1 0*24 1*2 0*13 1 0*24 1*2 0*13 1 0*24 1*2 0*13 1 0*15 5*2 0*7 1*2 0*13 1 0 3*8 0*6 5*2 0*7 1*2 0*13 7 0*24 1*2 0*13 1 0*24 1*2 0*13 1 0*24 1*2 0*13 1 0*24 1*2 0*13 1 0 6*22 0 1*2 0*13 1 0*24 1*2 0*38 1*2 0*38 1*2 0*3 2*8 0*27 1*2 0*3 2*8 0*8 4*6 0*13 1*2 0*3 2*8 0*22 5 0*4 1*2 0*3 2*8 0*27 1*2 0*3 2*8 0*27 1*2 0*25 .*4 0*9 1*2 0*38 1*41" },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "hero",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 112, 112 }, .scale = .{ 3, 3 } },
+                .Body2D = .{ .kind = .character },
+                .Sprite2D = .{ .texture = "tiles/tiles.png", .region = .{ 11, 11, 8, 8 }, .z = 1 },
+                .Hero = .{ .spawn = .{ 112, 112 } },
+                .Collider2D = .{ .shape = .{ .circle = 11 }, .layer = .player },
+            },
+        },
+    },
+}

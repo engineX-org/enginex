@@ -52,6 +52,7 @@
 # Manual: 2D
 
 - [Sprites](manual/2d/sprites.md)
+- [Tile maps](manual/2d/tile-maps.md)
 - [2D meshes](manual/2d/meshes.md)
 - [2D skeletal animation](manual/2d/skeletal.md)
 - [2D lights](manual/2d/lights.md)
