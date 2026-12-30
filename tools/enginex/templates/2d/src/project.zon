@@ -10,4 +10,8 @@
         .down = .{ .{ .key = .DOWN }, .{ .key = .S }, .{ .axis = .{ .axis = .left_y, .dir = 1 } } },
         .quit = .{ .{ .key = .ESCAPE } },
     },
+    .collisions = .{
+        .player = .{ .world, .enemy, .pickup },
+        .enemy = .{ .world },
+    },
 }

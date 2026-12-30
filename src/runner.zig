@@ -66,12 +66,15 @@ const input = @import("input.zig");
 const log = @import("log.zig");
 const loop = @import("loop.zig");
 const m = @import("math.zig");
+const physics2d = @import("physics2d/physics2d.zig");
+const profile = @import("profile.zig");
 const profiler = @import("profiler.zig");
 const project_mod = @import("project.zig");
 const report_mod = @import("report.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
 const transform = @import("transform.zig");
+const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else struct {};
 const editor = if (build_options.editor) @import("editor/api.zig") else struct {};
 const runner_editor = if (build_options.editor) @import("runner_editor.zig") else struct {};
 const Editor = if (build_options.editor) @import("editor/Editor.zig") else struct {};
@@ -467,6 +470,7 @@ fn Runner(G: type) type {
         checking: bool,
         echo_reports: bool,
         game_ready: bool,
+        collisions_checked: bool = false,
         ticks: u32,
         frames: u32,
         max_ticks: ?u32,
@@ -648,6 +652,27 @@ fn Runner(G: type) type {
                 r.diag.print("{s}: install failed: {s}", .{ r.opts.name, @errorName(err) });
                 return err;
             };
+            if (r.project.collisions.len > 0 and !r.collisions_checked) {
+                r.collisions_checked = true;
+                var colliders: usize = 0;
+                inline for (if (@hasDecl(G, "components")) G.components else .{}) |T| {
+                    if (comptime @hasDecl(T, "LayerType") and @hasDecl(T, "scene_name")) {
+                        colliders += 1;
+                        const want = r.project.collisionMatrix(T.LayerType) catch |err| {
+                            r.diag.print("{s}: the .collisions of " ++ project_mod.file_name ++ " do not fit " ++ T.scene_name, .{r.opts.name});
+                            return err;
+                        };
+                        const have: ?[physics2d.max_layers]u64 = if (comptime T.scene_dims == .@"2d")
+                            (if (r.world.resource(physics2d.Physics2D)) |p| p.masks else null)
+                        else
+                            (if (r.world.resource(physics3d.Physics3D)) |p| p.masks else null);
+                        if (have == null or !std.mem.eql(u64, &have.?, &want.rows)) {
+                            log.err(project_mod.file_name ++ ":{d}:{d}: warning: the game does not give the .collisions of the file to the physics of " ++ T.scene_name ++ "; install it with `.layers = try ctx.project.collisionMatrix(Layer)`\n", .{ r.project.collisions[0].line, r.project.collisions[0].column });
+                        }
+                    }
+                }
+                if (colliders == 0) log.err(project_mod.file_name ++ ":{d}:{d}: warning: the file has .collisions, and the components of the game list no Collider2D or Collider3D to use them\n", .{ r.project.collisions[0].line, r.project.collisions[0].column });
+            }
             for (paths) |name| {
                 const text = if (std.mem.eql(u8, name, r.tab.path)) r.tab.text else null;
                 _ = (if (text) |t|

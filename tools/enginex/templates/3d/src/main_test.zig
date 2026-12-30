@@ -1,0 +1,43 @@
+//! The tests of the game. `zig build test` runs them: each starts the game headless through `e.app.Harness`.
+const e = @import("enginex");
+const game = @import("main.zig");
+const std = @import("std");
+
+const Game = game.Game;
+const Mover = game.Mover;
+const options = game.options;
+const push = game.push;
+const Transform3D = e.transform.Transform3D;
+const render3d = e.render3d;
+
+test "the cube moves at its speed and the scene has a sun, a lamp and a camera" {
+    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
+    defer h.deinit();
+    const w = h.ctx.world;
+    var q = w.query(.{ Transform3D, Mover }).chunks();
+    const ch = q.next().?;
+    const start = ch.slice(Transform3D)[0].pos;
+    for (0..60) |_| push(w, 1.0 / 60.0, .{ .x = 1 });
+    const moved = ch.slice(Transform3D)[0].pos;
+    try std.testing.expectApproxEqAbs(ch.slice(Mover)[0].speed, moved.x - start.x, 0.05);
+    try std.testing.expectEqual(start.z, moved.z);
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{render3d.DirectionalLight3D}).count());
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{render3d.PointLight3D}).count());
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{e.camera3d.Camera3D}).count());
+    try std.testing.expectEqual(@as(usize, 1), w.query(.{render3d.Environment}).count());
+}
+
+test "a body that enters a trigger raises a trigger event, as src/project.zon lets the player touch a pickup" {
+    var h = try e.app.Harness(Game).init(std.testing.allocator, options);
+    defer h.deinit();
+    h.reload(
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "coin", .components = .{ .Transform3D = .{}, .Body3D = .{ .kind = .static }, .Collider3D = .{ .shape = .{ .sphere = 0.5 }, .layer = .pickup, .is_trigger = true } } },
+        \\    .{ .id = 2, .name = "player", .components = .{ .Transform3D = .{}, .Body3D = .{ .kind = .kinematic }, .Collider3D = .{ .shape = .{ .sphere = 0.5 }, .layer = .player } } },
+        \\} }
+    );
+    h.tick(1);
+    const events = h.ctx.world.resource(e.physics3d.CollisionEvents).?.all();
+    try std.testing.expectEqual(@as(usize, 1), events.len);
+    try std.testing.expectEqual(e.physics3d.EventKind.trigger_enter, events[0].kind);
+}

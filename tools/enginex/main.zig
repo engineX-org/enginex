@@ -22,6 +22,7 @@ const common = [_]File{
 
 const files_2d = [_]File{
     .{ .path = "src/main.zig", .text = @embedFile("templates/2d/src/main.zig") },
+    .{ .path = "src/main_test.zig", .text = @embedFile("templates/2d/src/main_test.zig") },
     .{ .path = "src/project.zon", .text = @embedFile("templates/2d/src/project.zon") },
     .{ .path = "assets/art/crate.png", .text = @embedFile("templates/2d/assets/art/crate.png"), .binary = true },
 };
@@ -41,6 +42,7 @@ const files_2d_unlit = [_]File{
 
 const files_3d = [_]File{
     .{ .path = "src/main.zig", .text = @embedFile("templates/3d/src/main.zig") },
+    .{ .path = "src/main_test.zig", .text = @embedFile("templates/3d/src/main_test.zig") },
     .{ .path = "src/project.zon", .text = @embedFile("templates/3d/src/project.zon") },
     .{ .path = "src/{{graph}}", .text = @embedFile("templates/3d/src/render.zon") },
     .{ .path = "src/scenes/main.scene", .text = @embedFile("templates/3d/src/scenes/main.scene") },
@@ -168,6 +170,7 @@ pub fn main(init: std.process.Init) !void {
         .{ .key = "{{what}}", .value = if (d == .@"2d" and unlit) "It draws a crate sprite from the scene file, with no lights." else if (d == .@"2d") "It draws a normal mapped crate sprite from the scene file. The ambient light is white and the point light in the scene is off, so the crate shows as drawn." else "It draws a cube on a ground under a sun and a lamp, with shadows." },
         .{ .key = "{{scene_doc}}", .value = if (d != .@"2d") "" else if (unlit) "The crate is a `Sprite2D` entity of the scene; the engine draws it." else "The crate and the lamp are `Sprite2D` and `PointLight2D` entities of the scene; the engine draws them, lit.\n//! The lamp is off and the ambient light is white, so the crate shows as drawn: to light the scene,\n//! lower the ambient light in the editor's toolbar and switch the lamp on." },
         .{ .key = "{{lamps}}", .value = if (d == .@"2d" and !unlit) "1" else "0" },
+        .{ .key = "{{physics}}", .value = if (d == .@"2d") "The game is seen from above, so `install` in `src/main.zig` gives the physics no gravity: a dynamic body stays where it is until something pushes it. For a game seen from the side, take `.gravity = m.v2(0, 0)` out and bodies fall at 9.81 metres per second squared." else "Gravity pulls a dynamic body down at 9.81 metres per second squared." },
         .{ .key = "{{keys}}", .value = if (d == .@"2d") "arrow keys or WASD move the crate, Esc quits." else "arrow keys or WASD move the cube, Esc quits." },
     };
 

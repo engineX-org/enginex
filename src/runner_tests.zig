@@ -5,6 +5,7 @@ const gfx = @import("gfx.zig");
 const input = @import("input.zig");
 const log = @import("log.zig");
 const math = @import("math.zig");
+const physics2d = @import("physics2d/physics2d.zig");
 const scene = @import("scene/scene.zig");
 const sokol = @import("sokol");
 const std = @import("std");
@@ -628,4 +629,72 @@ test "project: a file that does not parse stops the start with the file, the lin
     log.expectErr(.{ .contains = "project.zon:1:19: error: unknown field .scene" });
     try std.testing.expectError(error.InvalidProject, projectHarness(".{ .version = 1, .scene = \"one.scene\" }"));
     try std.testing.expect(log.endExpectedErr());
+}
+
+const TouchLayer = enum { world, player, pickup };
+
+const TouchGame = struct {
+    pub const components = .{physics2d.Layers(TouchLayer).Collider2D};
+
+    pub fn install(ctx: *app.Ctx) !void {
+        physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(TouchLayer) });
+    }
+};
+
+const touch_scene =
+    \\.{ .version = 1, .entities = .{
+    \\    .{ .id = 1, .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .static }, .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true } } },
+    \\    .{ .id = 2, .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .kinematic }, .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .player } } },
+    \\} }
+;
+
+fn touchEvents(comptime collisions: []const u8) !usize {
+    var h = try app.Harness(TouchGame).init(std.testing.allocator, .{
+        .name = "touch-test",
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\", " ++ collisions ++ " }" }, .{ .path = "main.scene", .bytes = touch_scene } },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    var n: usize = 0;
+    for (0..3) |_| {
+        h.tick(1);
+        for (h.ctx.world.resource(physics2d.CollisionEvents).?.all()) |ev| n += @intFromBool(ev.kind == .trigger_enter);
+    }
+    return n;
+}
+
+test "project: a body that enters a trigger raises a trigger event when the collisions of project.zon let their layers touch, from either row" {
+    try std.testing.expectEqual(@as(usize, 1), try touchEvents(".collisions = .{ .player = .{.pickup} }"));
+    try std.testing.expectEqual(@as(usize, 1), try touchEvents(".collisions = .{ .pickup = .{ .world, .player } }"));
+    try std.testing.expectEqual(@as(usize, 0), try touchEvents(".collisions = .{ .player = .{.world} }"));
+    try std.testing.expectEqual(@as(usize, 0), try touchEvents(""));
+}
+
+const CodeMatrixGame = struct {
+    pub const components = .{physics2d.Layers(TouchLayer).Collider2D};
+
+    pub fn install(ctx: *app.Ctx) void {
+        physics2d.install(ctx.world, .{ .layers = physics2d.Layers(TouchLayer).Matrix.all() });
+    }
+};
+
+test "project: a game whose file has collisions and whose physics has another matrix, or that has no collider, starts with one warning that names the file" {
+    const files: []const scene.EmbeddedFile = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\",\n .collisions = .{ .player = .{.pickup} } }" }, .{ .path = "main.scene", .bytes = touch_scene } };
+    log.expectErr(.{ .contains = "project.zon:2:20: warning: the game does not give the .collisions of the file to the physics of Collider2D" });
+    var coded = try app.Harness(CodeMatrixGame).init(std.testing.allocator, .{ .name = "touch-test", .files = files, .assets = false, .audio = false });
+    coded.reload(touch_scene);
+    coded.deinit();
+    try std.testing.expect(log.endExpectedErr());
+    try std.testing.expectEqual(@as(u32, 1), log.expectedErrCount());
+
+    log.expectErr(.{ .contains = "project.zon:2:20: warning: the file has .collisions, and the components of the game list no Collider2D or Collider3D" });
+    var none = try app.Harness(ProjectGame).init(std.testing.allocator, .{ .name = "project-test", .files = &.{ files[0], .{ .path = "main.scene", .bytes = one_entity } }, .assets = false, .audio = false });
+    none.deinit();
+    try std.testing.expect(log.endExpectedErr());
+
+    log.expectErr(.{});
+    var fitting = try app.Harness(TouchGame).init(std.testing.allocator, .{ .name = "touch-test", .files = files, .assets = false, .audio = false });
+    fitting.deinit();
+    try std.testing.expect(!log.endExpectedErr());
 }

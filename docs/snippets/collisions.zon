@@ -1,0 +1,8 @@
+.{
+    .version = 1,
+    .start_scene = "scenes/main.scene",
+    .collisions = .{
+        .player = .{ .world, .pickup },
+        .enemy = .{ .world, .player },
+    },
+}

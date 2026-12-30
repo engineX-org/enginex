@@ -11,7 +11,7 @@ cd my_game
 zig build run                              # play
 zig build run -- --editor                  # the scene editor (Debug builds)
 zig build run -- --headless --frames=60    # 60 ticks without a window
-zig build test                             # the test in src/main.zig
+zig build test                             # the tests in src/main_test.zig
 ```
 
 `--engine-path`, `--release-base` and `--force` work as they do for a 2D
@@ -50,6 +50,9 @@ It differs from the 2D game in a few places:
 
 - `install` calls `e.installDefaults`, which in a 3D build adds the 3D
   transforms, the 3D cameras and the 3D renderer.
+- `install` installs the 3D physics, and `Game.components` lists the
+  `Collider3D` made with `Layer`. [3D physics](../manual/physics-3d.md)
+  describes `Body3D` and `Collider3D`.
 - `Mover.speed` is in metres per second, and `push` moves `Transform3D`.
 - The options set `.high_dpi = false`, one pixel per point, and
   `.loading_frame = true`, which shows one frame of the render graph's clear
@@ -58,5 +61,7 @@ It differs from the 2D game in a few places:
   sets the grid to 1 metre.
 - In a headless run `sceneLoaded` snaps the cameras into place, so the first
   tick starts from a settled view.
+
+The tests are in `src/main_test.zig`, as in the 2D game.
 
 [Project layout](project-layout.md) explains each file `init` wrote.

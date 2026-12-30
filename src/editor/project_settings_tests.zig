@@ -254,3 +254,23 @@ test "editor: project: renaming or moving the start scene in the Assets panel re
     try std.testing.expectEqualStrings("scenes/one.scene", ui.value.start_scene);
     try std.testing.expect(!r.ed.doc.canUndo());
 }
+
+test "editor: project: an edit in the Project Settings panel keeps the collisions of project.zon" {
+    const r = try Rig.open();
+    defer r.close();
+    try r.scratch.write("project.zon", ".{ .version = 1, .collisions = .{ .player = .{ .world, .pickup }, .enemy = .{.world} } }\n");
+    r.ed.project_settings.reset();
+    try r.typeIn("width", "1280");
+    try r.scratch.expectFile("project.zon",
+        \\.{
+        \\    .version = 1,
+        \\    .window = .{ .width = 1280, .height = 900 },
+        \\    .view = .{ .base = .{ .w = 1280, .h = 720 }, .aspect = .expand, .scale = .fractional },
+        \\    .collisions = .{
+        \\        .player = .{ .world, .pickup },
+        \\        .enemy = .{ .world },
+        \\    },
+        \\}
+        \\
+    );
+}

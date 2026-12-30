@@ -68,7 +68,7 @@ cd my_game
 zig build run                              # play
 zig build run -- --editor                  # the scene editor (Debug builds)
 zig build run -- --headless --frames=60    # 60 ticks without a window
-zig build test                             # the tests in src/main.zig
+zig build test                             # the tests in src/main_test.zig
 ```
 
 The first Debug build compiles the editor, Dear ImGui and its bindings, which
@@ -107,13 +107,26 @@ template has `{{name}}`, and the file name of the render graph where it has
   file can name it.
 - `install` calls `e.installDefaults`, which adds the transforms, the 2D
   camera, the sprites and the 2D lights to the world before the scene loads.
+- `install` also installs the 2D physics. `Layer` names the collision layers,
+  `Game.components` lists the `Collider2D` made with them, and
+  `src/project.zon` says which layers touch. An entity with a `Body2D` and a
+  `Collider2D`, added in the editor, takes part in the physics with no change
+  to the code. The game is seen from above, so `.gravity = m.v2(0, 0)` turns gravity
+  off. [2D physics](../manual/physics-2d.md) describes both components.
 - `create` loads the font. `tick` reads the controls and moves every entity
   with a `Mover`. `Act` names the actions, and `src/project.zon` gives each its
   keys, with the window size and the start scene.
   [Project settings](../manual/project-settings.md) describes the file.
 - `render` draws the text of the HUD. The engine draws the sprite and the
   light itself.
-- The three tests run the game headless through `e.app.Harness`.
+- The `test` block at the end makes `zig build test` run the tests of
+  `src/main_test.zig`:
+
+```zig
+{{#include ../../../tools/enginex/templates/2d/src/main_test.zig}}
+```
+
+Each test starts the game headless through `e.app.Harness`.
 
 Zig rejects a local constant, variable or parameter that has the name of a
 declaration around it. The file declares names such as `e`, `m`, `text` and

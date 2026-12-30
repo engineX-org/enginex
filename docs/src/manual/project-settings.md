@@ -1,7 +1,7 @@
 # Project settings
 
-A game keeps its window, its canvas, its start scene and the bindings of its
-input actions in `project.zon`, in the project folder next to `main.zig`.
+A game keeps its window, its canvas, its start scene, the bindings of its
+input actions and which collision layers touch in `project.zon`, in the project folder next to `main.zig`.
 The runner reads the file when the game starts. A change to the file needs
 no rebuild: run the game again. `enginex init` writes the file.
 
@@ -19,6 +19,7 @@ runs with the defaults.
 | `.view` | The canvas, an `e.gfx.ViewPolicy`. [Canvas units](text.md#canvas-units) explains its fields. | A base of 1280 by 720, `.expand`, `.fractional` |
 | `.start_scene` | The scene the runner loads first, relative to the project folder. With none, the game owns its world. | None |
 | `.actions` | The bindings of the input actions, by action name. | None |
+| `.collisions` | The collision layers that touch, by layer name. | None: no two layers touch |
 
 `--start-scene=<file>` starts one run on another scene, and
 `Harness.initScene` does the same for a test of one level. Both are for a game
@@ -56,6 +57,32 @@ A binding is one of four:
 
 An action takes at most 8 bindings.
 
+## Collision layers
+
+The layer names stay in code, as the enum the game makes its colliders with,
+so `.layer = .pikup` in a scene file is an error when the scene loads. The
+file says which layers touch. A row of `.collisions` is a layer and the layers
+it touches:
+
+```zig
+{{#include ../../snippets/collisions.zon}}
+```
+
+Two layers touch when either row names the other, so the player and the enemy
+of this file touch. Layers that no row puts together pass through each other
+and raise no events. The game asks the file for the matrix when it installs
+the physics:
+
+```zig
+{{#include ../../snippets/project_settings.zig:collisions}}
+```
+
+`collisionMatrix` gives the same matrix type to `physics3d.install`. A game
+whose file has `.collisions` while its physics runs with another matrix, or
+with none, logs a warning with the file and the line when it starts.
+[2D physics](physics-2d.md) and [3D physics](physics-3d.md) describe bodies,
+colliders and the events of a touch.
+
 ## Errors
 
 A file that is wrong stops the start. The message has the file, the line, the
@@ -63,11 +90,13 @@ column and the reason:
 
 ```text
 project.zon:8:10: error: the game has no action .jmp (its actions are: left, right, jump, fire)
-project.zon:2:3: error: unknown field .title (a project file has: version, window, view, start_scene, actions)
+project.zon:2:3: error: unknown field .title (a project file has: version, window, view, start_scene, actions, collisions)
+project.zon:14:9: error: the game has no collision layer .pikup (its layers are: world, player, enemy, pickup)
 ```
 
 The first is an action in the file that no `input.ActionMap` field of the game
-type has.
+type has. The third is a layer in the file that the enum given to
+`collisionMatrix` lacks.
 
 ## In the editor
 
@@ -79,8 +108,11 @@ the two lists beside it add a mouse button or a gamepad button. Reset takes an
 action out of the file, so it has the bindings of the game's code again. An
 axis binding is written in the file by hand, and the panel keeps it.
 
-The window, the start scene and the actions take effect the next time the
-game starts.
+The panel does not show `.collisions`. They are written in the file by hand,
+and the panel keeps them.
+
+The window, the start scene, the actions and the collisions take effect the
+next time the game starts.
 
 ## Reading the file in a tool
 

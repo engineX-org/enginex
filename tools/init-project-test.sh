@@ -2,8 +2,8 @@
 set -eu
 
 # Usage, in a generated game's folder after `zig build`: init-project-test.sh <executable>
-# Fails unless the game reads src/project.zon when it starts, with no rebuild: a start scene and an
-# action changed in the file change what the built executable does.
+# Fails unless the game reads src/project.zon when it starts, with no rebuild: a start scene, an
+# action and a collision layer changed in the file change what the built executable does.
 
 exe=$1
 file=src/project.zon
@@ -12,6 +12,7 @@ file=src/project.zon
 grep -q "$file" README.md || { echo "init-project: README.md does not name $file" >&2; exit 1; }
 grep -q 'start_scene = "scenes/main.scene"' "$file" || { echo "init-project: $file does not name scenes/main.scene as the start scene" >&2; exit 1; }
 grep -q '\.quit = ' "$file" || { echo "init-project: $file does not bind the quit action" >&2; exit 1; }
+grep -q '\.player = .*\.pickup' "$file" || { echo "init-project: $file does not let the player touch a pickup" >&2; exit 1; }
 
 "$exe" --headless --frames=5 || { echo "init-project: the game does not run with the generated $file" >&2; exit 1; }
 
@@ -39,5 +40,12 @@ if "$exe" --headless --frames=5 >init-project.log 2>&1; then
     exit 1
 fi
 grep -q "project.zon:[0-9]*:[0-9]*: error: the game has no action .leave" init-project.log || { cat init-project.log >&2; echo "init-project: the error does not name the file, the line and the action" >&2; exit 1; }
+
+sed 's|\.pickup }|.pikup }|' project.zon.keep >"$file"
+if "$exe" --headless --frames=5 >init-project.log 2>&1; then
+    echo "init-project: the game ran with a collision layer it does not have" >&2
+    exit 1
+fi
+grep -q "project.zon:[0-9]*:[0-9]*: error: the game has no collision layer .pikup (its layers are: world, player, enemy, pickup)" init-project.log || { cat init-project.log >&2; echo "init-project: the error does not name the file, the line and the layer" >&2; exit 1; }
 
 if [ "${ENGINEX_VERBOSITY:-error}" = debug ]; then echo "init-project: $exe reads $file when it starts"; fi
