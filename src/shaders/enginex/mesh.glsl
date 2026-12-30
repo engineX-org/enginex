@@ -12,6 +12,7 @@
 @include enginex/fog.glsl
 @include enginex/shadow_filter.glsl
 @include enginex/fade.glsl
+@include enginex/uv.glsl
 
 @block enginex_vs
 layout(binding=0) uniform sys_vs_frame {
@@ -27,11 +28,13 @@ layout(location=3) in vec2 uv0;
 layout(location=4) in vec4 inst0;
 layout(location=5) in vec4 inst1;
 layout(location=6) in vec4 inst2;
+layout(location=7) in vec2 uv1;
+layout(location=8) in vec4 color;
 #ifdef ENGINEX_VELOCITY
-layout(location=7) in vec4 prev0;
-layout(location=8) in vec4 prev1;
-layout(location=9) in vec4 prev2;
-layout(location=10) in vec3 ppos;
+layout(location=9) in vec4 prev0;
+layout(location=10) in vec4 prev1;
+layout(location=11) in vec4 prev2;
+layout(location=12) in vec3 ppos;
 out vec3 v_cur;
 out vec3 v_prev;
 #elif !defined(ENGINEX_DEPTH)
@@ -39,6 +42,8 @@ out vec3 v_pos;
 out vec3 v_nor;
 out vec4 v_tan;
 out vec2 v_uv;
+out vec2 v_uv1;
+out vec4 v_color;
 #endif
 
 // The rows of a 3x4 world matrix applied to a point.
@@ -66,6 +71,8 @@ void enginex_emit(vec3 wp, vec3 n, vec4 t) {
     v_nor = n;
     v_tan = t;
     v_uv = uv0;
+    v_uv1 = uv1;
+    v_color = color;
     gl_Position = view_proj * vec4(wp, 1.0);
 }
 #endif
@@ -168,6 +175,7 @@ layout(binding=2) uniform sys_fs_frame {
 layout(binding=4) uniform sys_fs_draw {
     vec4 draw;             // alpha cutoff (<0: opaque), dim (0 none, 1 grey and dark), 1 to take SDFGI light, share drawn in a fade (0: all)
     vec4 draw_b;           // layers of the mesh, 0, 0, 0
+    vec4 uv_map[8];        // per material texture (base colour, normal, orm, emissive), two rows: see `enginex_uv`
 };
 
 layout(binding=4) uniform texture2D sys_light_tex;
@@ -198,6 +206,15 @@ in vec3 v_pos;
 in vec3 v_nor;
 in vec4 v_tan;
 in vec2 v_uv;
+in vec2 v_uv1;
+in vec4 v_color;
+@include_block enginex_uv
+
+// The texture coordinates of material texture `k` (0 base colour, 1 normal, 2 orm, 3 emissive): its set of
+// coordinates and its transform.
+vec2 enginex_uv(int k) {
+    return enginex_map_uv(uv_map[2 * k], uv_map[2 * k + 1], v_uv, v_uv1);
+}
 
 const float PI = 3.14159265;
 const int GX = 16;

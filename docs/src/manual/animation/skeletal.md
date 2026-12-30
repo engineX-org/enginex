@@ -23,6 +23,24 @@ first one is the joint that the node's animation drives, and each other one
 follows it as its child, so clips, IK and attachments move every mesh on the
 node.
 
+A clip can also move nodes that no skin names, as a file of rigid parts does:
+a door on a hinge, or a box that rises out of another. Each such node becomes
+a joint, and so does each mesh node below it that has no skin. The mesh is
+skinned to its node's joint alone, so `Animator3D` plays the clip on it as on
+a character. A mesh that no clip moves stays where the file puts it. A clip
+that moves a node above a skin's joints, such as the armature node, makes it
+a joint too, the parent of the skin's root, and the skin follows it. That node
+is then the character's root joint.
+
+`root_motion` locks only a character's root joint, the root of a skin's
+armature. A clip on a prop, such as a door or a moving platform, slides it as
+authored. To lock a prop, name its joint in `root`.
+
+A clip without a name takes the file's name, such as `BoxAnimated` for
+`BoxAnimated.glb`, when it is the file's only clip. In a file with several
+clips it takes `<file>_<index>`, its place among the file's clips, or the next
+free index when a named clip already has that name.
+
 ## Joint names
 
 A joint has the name of its node. A component that names a joint, such as a

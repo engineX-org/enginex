@@ -61,7 +61,7 @@ Only in 3D games.
 | `speed` | f32 | `1` | Multiplies the rate at which the clips play: 1 is as authored, 2 is twice as fast, 0 holds the pose. |
 | `paused` | bool | `false` | Holds the clips at their current time. A crossfade that has begun still finishes. |
 | `root_motion` | RootMotion (`.off`, `.extract`, `.apply`) | `.off` | What happens to the horizontal movement of the root joint. `.off` locks it so the clip plays in place. `.extract` keeps it in the pose and reports it in `root_delta`. `.apply` also moves the entity's `Transform3D` by it. |
-| `root` | string | `""` | The joint whose horizontal movement `root_motion` locks, keeps or applies, by a name `Model.jointIndex` takes. Empty is the root of the model's first skin, as is a name the model has no joint for. |
+| `root` | string | `""` | The joint whose horizontal movement `root_motion` locks, keeps or applies, by a name `Model.jointIndex` takes. Empty is the character's root joint, the root of the armature of the model's first skin, as is a name the model has no joint for. A model without skins, whose joints are nodes that clips move, has no such root: its clips play as authored unless this names a joint. |
 | `lod_bias` | f32 | `1` | How long the entity keeps its full animation rate as it gets smaller on the screen (`anim_lod.of`): 2 holds the rate twice as long, 0.5 drops it twice as soon. Only has an effect when update rate LOD is on. |
 | `lod_pin` | bool | `false` | Evaluates the pose every tick at full detail, whatever the distance, the budget or what the camera sees. |
 

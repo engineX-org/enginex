@@ -29,13 +29,20 @@ pub const anim_margin: f32 = 0.1;
 
 pub const runtime_prefix = "runtime:";
 
-/// Static mesh vertex, 48 bytes. `tangent.w` is the bitangent sign.
+/// Static mesh vertex, 64 bytes. `tangent.w` is the bitangent sign. `uv1` is the second set of texture
+/// coordinates (`TEXCOORD_1`), and `color` the vertex colour (`COLOR_0`, linear, multiplies the base colour).
 pub const Vertex = extern struct {
     pos: [3]f32,
     normal: [3]f32,
     tangent: [4]f32,
     uv: [2]f32,
+    uv1: [2]f32 = .{ 0, 0 },
+    color: [4]u16 = @splat(65535),
 };
+
+comptime {
+    std.debug.assert(@sizeOf(Vertex) == 64);
+}
 
 /// Second stream of a skinned mesh, 8 bytes: joint indices and weights (normalised, sum to 255).
 pub const SkinVertex = extern struct {
@@ -124,6 +131,33 @@ pub const Mesh = struct {
 
 pub const AlphaMode = enum { opaque_, mask, blend };
 
+/// A glTF sampler. The default, for a texture without one, repeats and filters linearly with linear mips.
+pub const TexSampler = struct {
+    wrap_u: Wrap = .repeat,
+    wrap_v: Wrap = .repeat,
+    mag: Filter = .linear,
+    min: Filter = .linear,
+    /// How the mips blend, null to read the full-size image alone.
+    mip: ?Filter = .linear,
+
+    pub const Wrap = enum { repeat, clamp, mirror };
+    pub const Filter = enum { nearest, linear };
+};
+
+/// How a material reads one of its textures: the set of texture coordinates (0 is `uv`, 1 is `uv1`), the
+/// transform of `KHR_texture_transform`, as the two rows of a 2x3 matrix that takes the coordinates to the
+/// texture's, and the file's sampler.
+pub const TexMap = struct {
+    set: u8 = 0,
+    rows: [2][3]f32 = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 } },
+    sampler: TexSampler = .{},
+
+    /// The two rows as the shaders take them (`enginex/uv.glsl`): the matrix rows, the set in the first one's w.
+    pub fn shaderRows(t: TexMap) [2][4]f32 {
+        return .{ .{ t.rows[0][0], t.rows[0][1], t.rows[0][2], @floatFromInt(t.set) }, .{ t.rows[1][0], t.rows[1][1], t.rows[1][2], 0 } };
+    }
+};
+
 /// Index into `Model.images`, or `none`.
 pub const none: u32 = std.math.maxInt(u32);
 
@@ -150,6 +184,10 @@ pub const Material = struct {
     orm_image: u32 = none,
     normal_image: u32 = none,
     emissive_image: u32 = none,
+    base_color_map: TexMap = .{},
+    orm_map: TexMap = .{},
+    normal_map: TexMap = .{},
+    emissive_map: TexMap = .{},
     /// The base colour, metallic and roughness a draw without a material of its own takes in place of
     /// the factors above, and a sign that those factors are neutral: a material's parameters then are
     /// the surface's own, and a missing emissive texture is white, so that `emissive` shows. Null for
@@ -279,8 +317,12 @@ pub const Model = struct {
     /// For each root joint of a skinned model, the box around the poses its clips make with that joint locked or
     /// none, bind pose included (see `animBounds`).
     root_bounds: []const RootBounds = &.{},
-    /// Joint index of the skeleton's root joint: the root of the first skin's armature.
+    /// Joint index of the skeleton's root joint: the root of the first skin's armature, the node above it that a
+    /// clip moves when there is one. In a file without skins, the first joint without a parent joint.
     root_joint: u32 = 0,
+    /// True when `root_joint` is a character's root, the root of a skin's armature, which `Animator3D` locks by
+    /// default. False for a skeleton made only of nodes that clips move, such as the parts of a door.
+    character_root: bool = false,
     /// The name of each joint: the name of its node, or `<root joint>/<joint>` when joints of more than one
     /// armature have that name. A node with several joints gives each the same name.
     joint_names: []const []const u8 = &.{},
@@ -380,9 +422,10 @@ pub const Model = struct {
     }
 
     /// The box around every pose the clips make when `root` is the root joint that root motion locks, or none is:
-    /// the entry of `root_bounds` for it, else `anim_bounds`.
-    pub fn animBounds(md: *const Model, root: usize) Aabb {
-        for (md.root_bounds) |rb| if (rb.joint == root) return rb.box;
+    /// the entry of `root_bounds` for it, else (and for a null `root`) `anim_bounds`.
+    pub fn animBounds(md: *const Model, root: ?usize) Aabb {
+        const r = root orelse return md.anim_bounds;
+        for (md.root_bounds) |rb| if (rb.joint == r) return rb.box;
         return md.anim_bounds;
     }
 
@@ -488,7 +531,11 @@ pub const Model = struct {
                 mt.roughness = p.roughness_factor;
                 mt.base_color_image = imageOf(args.g, p.base_color_texture.texture);
                 mt.orm_image = imageOf(args.g, p.metallic_roughness_texture.texture);
+                mt.base_color_map = texMap(args.rel, &p.base_color_texture);
+                mt.orm_map = texMap(args.rel, &p.metallic_roughness_texture);
             }
+            mt.normal_map = texMap(args.rel, &src.normal_texture);
+            mt.emissive_map = texMap(args.rel, &src.emissive_texture);
             mt.normal_image = imageOf(args.g, src.normal_texture.texture);
             mt.normal_scale = if (src.normal_texture.texture != null) src.normal_texture.scale else 1;
             mt.emissive_image = imageOf(args.g, src.emissive_texture.texture);
@@ -553,13 +600,22 @@ pub const Model = struct {
             if (n != md.nodes.len) return error.Invalid;
         }
 
-        const skin_maps = try args.a.alloc(SkinMap, args.g.skins_count);
-        if (args.g.skins_count > 0) {
-            var joints: std.ArrayList(u32) = .empty;
-            var ibm: std.ArrayList(Mat4) = .empty;
-            const joint_of = try args.a.alloc(i32, md.nodes.len);
-            @memset(joint_of, -1);
-            for (skin_maps, 0..) |*sm, si| {
+        const world = try args.a.alloc(Mat4, md.nodes.len);
+        for (md.order) |ni| {
+            const nd = md.nodes[ni];
+            const local = Mat4.compose(nd.t, nd.r, nd.s);
+            world[ni] = if (nd.parent >= 0) world[@intCast(nd.parent)].mul(local) else local;
+        }
+
+        const skins_count = args.g.skins_count;
+        var maps: std.ArrayList(SkinMap) = .empty;
+        try maps.resize(args.a, skins_count);
+        var joints: std.ArrayList(u32) = .empty;
+        var ibm: std.ArrayList(Mat4) = .empty;
+        const joint_of = try args.a.alloc(i32, md.nodes.len);
+        @memset(joint_of, -1);
+        if (skins_count > 0) {
+            for (maps.items, 0..) |*sm, si| {
                 const src = &args.g.skins[si];
                 const local = try args.a.alloc(Mat4, src.joints_count);
                 @memset(local, Mat4.identity);
@@ -592,60 +648,80 @@ pub const Model = struct {
                     try ibm.append(args.a, want);
                 }
             }
+        }
+
+        const skin_joints = joints.items.len;
+        const map_of = try args.a.alloc(i32, md.nodes.len);
+        for (md.nodes, map_of) |nd, *mo| mo.* = nd.skin;
+        try md.promoteAnimatedNodes(.{ .a = args.a, .g = args.g, .world = world, .joint_of = joint_of, .joints = &joints, .ibm = &ibm, .maps = &maps, .map_of = map_of });
+        if (joints.items.len > 0) {
             if (joints.items.len > max_joints) {
                 problem(args.diag, "model: {s}: {d} joints, at most {d}\n", .{ args.rel, joints.items.len, max_joints });
                 return error.Unsupported;
             }
-            md.skin = .{ .name = try dupeZ(args.a, args.g.skins[0].name), .joints = joints.items, .inverse_bind = ibm.items };
-            for (joints.items, 0..) |jn, ji| {
+            if (md.nodes.len > max_nodes) {
+                problem(args.diag, "model: {s}: {d} nodes, a file with joints may have at most {d}\n", .{ args.rel, md.nodes.len, max_nodes });
+                return error.Unsupported;
+            }
+            md.skin = .{ .name = if (skins_count > 0) try dupeZ(args.a, args.g.skins[0].name) else "", .joints = joints.items, .inverse_bind = ibm.items };
+            const searched = if (skin_joints > 0) skin_joints else joints.items.len;
+            for (joints.items[0..searched], 0..) |jn, ji| {
                 const par = md.nodes[jn].parent;
                 if (joint_of[jn] == ji and (par < 0 or joint_of[@intCast(par)] < 0)) {
                     md.root_joint = @intCast(ji);
                     break;
                 }
+            } else {
+                for (joints.items[0..searched], 0..) |jn, ji| if (joint_of[jn] == ji) {
+                    md.root_joint = @intCast(ji);
+                    break;
+                };
+                var par = md.nodes[joints.items[md.root_joint]].parent;
+                while (par >= 0) : (par = md.nodes[@intCast(par)].parent) {
+                    if (joint_of[@intCast(par)] >= 0) md.root_joint = @intCast(joint_of[@intCast(par)]);
+                }
             }
+            md.character_root = skins_count > 0;
         }
 
         var mesh_src: std.ArrayList(u32) = .empty;
         var mesh_skins: std.ArrayList(i32) = .empty;
+        const static_users = try args.a.alloc(u32, args.g.meshes_count);
+        @memset(static_users, 0);
+        for (md.nodes, map_of) |nd, mo| if (nd.mesh >= 0 and mo < 0) {
+            static_users[@intCast(nd.mesh)] += 1;
+        };
         for (0..args.g.meshes_count) |mi| {
             try mesh_src.append(args.a, @intCast(mi));
             try mesh_skins.append(args.a, -1);
         }
-        for (md.nodes) |*nd| {
-            if (nd.mesh < 0 or nd.skin < 0) continue;
+        for (md.nodes, map_of) |*nd, mo| {
+            if (nd.mesh < 0 or mo < 0) continue;
             const m: usize = @intCast(nd.mesh);
-            const y = skin_maps[@intCast(nd.skin)];
+            const y = maps.items[@intCast(mo)];
             const same: ?usize = for (mesh_src.items, mesh_skins.items, 0..) |src_m, ms, k| {
                 if (src_m != mesh_src.items[m] or ms < 0) continue;
-                const x = skin_maps[@intCast(ms)];
+                const x = maps.items[@intCast(ms)];
                 const same_bind = if (x.bind) |xb| (if (y.bind) |yb| nearMat(xb, yb) else false) else y.bind == null;
                 if (same_bind and std.mem.eql(u16, x.joints, y.joints)) break k;
             } else null;
             if (same) |k| {
                 nd.mesh = @intCast(k);
-            } else if (mesh_skins.items[m] < 0) {
-                mesh_skins.items[m] = nd.skin;
+            } else if (mesh_skins.items[m] < 0 and (mo < skins_count or static_users[m] == 0)) {
+                mesh_skins.items[m] = mo;
             } else {
                 nd.mesh = @intCast(mesh_src.items.len);
                 try mesh_src.append(args.a, mesh_src.items[m]);
-                try mesh_skins.append(args.a, nd.skin);
+                try mesh_skins.append(args.a, mo);
             }
         }
         md.meshes = try args.a.alloc(Mesh, mesh_src.items.len);
         var warned_influences = false;
         for (md.meshes, mesh_src.items, mesh_skins.items) |*mesh, src_m, ms| {
-            const skin: ?SkinMap = if (ms >= 0) skin_maps[@intCast(ms)] else if (skin_maps.len > 0) skin_maps[0] else null;
-            try buildMesh(.{ .a = args.a, .src = &args.g.meshes[src_m], .g = args.g, .rel = args.rel, .skin = skin, .out = mesh, .warned_influences = &warned_influences, .diag = args.diag });
+            const skin: ?SkinMap = if (ms >= 0) maps.items[@intCast(ms)] else if (skins_count > 0) maps.items[0] else null;
+            try buildMesh(.{ .a = args.a, .src = &args.g.meshes[src_m], .g = args.g, .rel = args.rel, .skin = skin, .rigid_to_node_joint = ms >= skins_count, .out = mesh, .warned_influences = &warned_influences, .diag = args.diag });
         }
 
-        // Rest-pose world matrices, then the instances of the scene.
-        const world = try args.a.alloc(Mat4, md.nodes.len);
-        for (md.order) |ni| {
-            const nd = md.nodes[ni];
-            const local = Mat4.compose(nd.t, nd.r, nd.s);
-            world[ni] = if (nd.parent >= 0) world[@intCast(nd.parent)].mul(local) else local;
-        }
         try md.buildSkeleton(args.a, world);
         const lod_node = try args.a.alloc(bool, md.nodes.len);
         @memset(lod_node, false);
@@ -700,8 +776,45 @@ pub const Model = struct {
         // Animations.
         md.clips = try args.a.alloc(Clip, args.g.animations_count);
         for (md.clips, 0..) |*clip, i| try buildClip(.{ .a = args.a, .md = md, .src = &args.g.animations[i], .g = args.g, .out = clip, .keep_raw = args.keep_raw });
+        const clip_names = try args.a.alloc([]const u8, md.clips.len);
+        for (clip_names, md.clips) |*n, clip| n.* = clip.name;
+        try nameClips(.{ .a = args.a, .path = args.rel, .names = clip_names });
+        for (clip_names, md.clips) |n, *clip| clip.name = n;
         for (md.clips) |clip| md.morph_clips = md.morph_clips or clip.morph != null;
         try md.buildAnimBounds(args.a);
+    }
+
+    fn promoteAnimatedNodes(md: *const Model, o: struct { a: std.mem.Allocator, g: *c.cgltf_data, world: []const Mat4, joint_of: []i32, joints: *std.ArrayList(u32), ibm: *std.ArrayList(Mat4), maps: *std.ArrayList(SkinMap), map_of: []i32 }) LoadError!void {
+        const animated = try o.a.alloc(bool, md.nodes.len);
+        @memset(animated, false);
+        for (0..o.g.animations_count) |ai| {
+            const an = &o.g.animations[ai];
+            for (0..an.channels_count) |ci| {
+                const ch = &an.channels[ci];
+                const node = ch.target_node orelse continue;
+                switch (ch.target_path) {
+                    c.cgltf_animation_path_type_translation, c.cgltf_animation_path_type_rotation, c.cgltf_animation_path_type_scale => {},
+                    else => continue,
+                }
+                const ni = c.cgltf_node_index(o.g, node);
+                if (o.joint_of[ni] < 0) animated[ni] = true;
+            }
+        }
+        const moved = try o.a.alloc(bool, md.nodes.len);
+        for (md.order) |ni| {
+            const nd = md.nodes[ni];
+            moved[ni] = animated[ni] or (nd.parent >= 0 and moved[@intCast(nd.parent)]);
+            const rigid_mesh = moved[ni] and nd.mesh >= 0 and nd.skin < 0;
+            if (!animated[ni] and !rigid_mesh) continue;
+            o.joint_of[ni] = @intCast(o.joints.items.len);
+            try o.joints.append(o.a, ni);
+            try o.ibm.append(o.a, o.world[ni].inverseAffine());
+            if (!rigid_mesh) continue;
+            const table = try o.a.alloc(u16, 1);
+            table[0] = @intCast(o.joint_of[ni]);
+            o.map_of[ni] = @intCast(o.maps.items.len);
+            try o.maps.append(o.a, .{ .joints = table, .bind = if (nearMat(o.world[ni], Mat4.identity)) null else o.world[ni] });
+        }
     }
 
     fn buildAnimBounds(md: *Model, a: std.mem.Allocator) LoadError!void {
@@ -851,7 +964,7 @@ pub const Model = struct {
                 others += 1;
                 earlier = earlier or k < j;
             }
-            if (others == 0) {
+            if (others == 0 or name.len == 0) {
                 out.* = name;
                 continue;
             }
@@ -1016,6 +1129,48 @@ fn dupeZ(a: std.mem.Allocator, s: ?[*:0]const u8) ![]const u8 {
     return if (s) |p| try a.dupe(u8, std.mem.span(p)) else "";
 }
 
+fn texMap(rel: []const u8, view: *allowzero const c.cgltf_texture_view) TexMap {
+    var set = view.texcoord;
+    var out: TexMap = .{};
+    if (view.texture != null) if (view.texture.*.sampler) |sm| {
+        out.sampler = .{
+            .wrap_u = gltfWrap(sm.*.wrap_s),
+            .wrap_v = gltfWrap(sm.*.wrap_t),
+            .mag = if (sm.*.mag_filter == c.cgltf_filter_type_nearest) .nearest else .linear,
+            .min = switch (sm.*.min_filter) {
+                c.cgltf_filter_type_nearest, c.cgltf_filter_type_nearest_mipmap_nearest, c.cgltf_filter_type_nearest_mipmap_linear => .nearest,
+                else => .linear,
+            },
+            .mip = switch (sm.*.min_filter) {
+                c.cgltf_filter_type_nearest, c.cgltf_filter_type_linear => null,
+                c.cgltf_filter_type_nearest_mipmap_nearest, c.cgltf_filter_type_linear_mipmap_nearest => .nearest,
+                else => .linear,
+            },
+        };
+    };
+    if (view.has_transform != 0) {
+        const t = view.transform;
+        const cr = @cos(t.rotation);
+        const sr = @sin(t.rotation);
+        out.rows = .{ .{ cr * t.scale[0], sr * t.scale[1], t.offset[0] }, .{ -sr * t.scale[0], cr * t.scale[1], t.offset[1] } };
+        if (t.has_texcoord != 0) set = t.texcoord;
+    }
+    if (set > 1) {
+        log.warn("model: {s}: a texture reads TEXCOORD_{d}, the engine reads TEXCOORD_0 and TEXCOORD_1: it reads TEXCOORD_0\n", .{ rel, set });
+        set = 0;
+    }
+    out.set = @intCast(@max(set, 0));
+    return out;
+}
+
+fn gltfWrap(w: c.cgltf_wrap_mode) TexSampler.Wrap {
+    return switch (w) {
+        c.cgltf_wrap_mode_clamp_to_edge => .clamp,
+        c.cgltf_wrap_mode_mirrored_repeat => .mirror,
+        else => .repeat,
+    };
+}
+
 fn imageOf(g: *c.cgltf_data, tex: ?*c.cgltf_texture) u32 {
     const t = tex orelse return none;
     const im = t.image orelse return none;
@@ -1056,7 +1211,7 @@ fn quantiseWeights(w: []const f32) [8]u8 {
     return q;
 }
 
-fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, skin: ?SkinMap, out: *Mesh, warned_influences: *bool, diag: ?*Diag }) LoadError!void {
+fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: *c.cgltf_data, rel: []const u8, skin: ?SkinMap, rigid_to_node_joint: bool = false, out: *Mesh, warned_influences: *bool, diag: ?*Diag }) LoadError!void {
     var verts: std.ArrayList(Vertex) = .empty;
     var skin_verts: std.ArrayList(SkinVertex) = .empty;
     var skin_verts1: std.ArrayList(SkinVertex) = .empty;
@@ -1078,18 +1233,22 @@ fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: 
         var nor_acc: ?*c.cgltf_accessor = null;
         var tan_acc: ?*c.cgltf_accessor = null;
         var uv_acc: ?*c.cgltf_accessor = null;
+        var uv1_acc: ?*c.cgltf_accessor = null;
+        var color_acc: ?*c.cgltf_accessor = null;
         var joint_accs: [max_sets]?*c.cgltf_accessor = @splat(null);
         var weight_accs: [max_sets]?*c.cgltf_accessor = @splat(null);
         for (0..p.attributes_count) |ai| {
             const at = &p.attributes[ai];
             if (at.type == c.cgltf_attribute_type_joints and at.index < max_sets) joint_accs[@intCast(at.index)] = at.data;
             if (at.type == c.cgltf_attribute_type_weights and at.index < max_sets) weight_accs[@intCast(at.index)] = at.data;
+            if (at.type == c.cgltf_attribute_type_texcoord and at.index == 1) uv1_acc = at.data;
             if (at.index != 0) continue;
             switch (at.type) {
                 c.cgltf_attribute_type_position => pos_acc = at.data,
                 c.cgltf_attribute_type_normal => nor_acc = at.data,
                 c.cgltf_attribute_type_tangent => tan_acc = at.data,
                 c.cgltf_attribute_type_texcoord => uv_acc = at.data,
+                c.cgltf_attribute_type_color => color_acc = at.data,
                 else => {},
             }
         }
@@ -1113,6 +1272,21 @@ fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: 
         if (uv_acc) |ua| {
             _ = c.cgltf_accessor_unpack_floats(ua, tmp.ptr, n * 2);
             for (vs, 0..) |*v, i| v.uv = .{ tmp[i * 2], tmp[i * 2 + 1] };
+        }
+        for (vs) |*v| {
+            v.uv1 = v.uv;
+            v.color = @splat(65535);
+        }
+        if (uv1_acc) |ua| {
+            _ = c.cgltf_accessor_unpack_floats(ua, tmp.ptr, n * 2);
+            for (vs, 0..) |*v, i| v.uv1 = .{ tmp[i * 2], tmp[i * 2 + 1] };
+        }
+        if (color_acc) |ca| {
+            const comps: usize = if (ca.type == c.cgltf_type_vec3) 3 else 4;
+            _ = c.cgltf_accessor_unpack_floats(ca, tmp.ptr, n * comps);
+            for (vs, 0..) |*v, i| for (0..comps) |k| {
+                v.color[k] = @intFromFloat(@round(std.math.clamp(tmp[i * comps + k], 0, 1) * 65535));
+            };
         }
         if (tan_acc) |ta| {
             _ = c.cgltf_accessor_unpack_floats(ta, tmp.ptr, n * 4);
@@ -1218,6 +1392,11 @@ fn buildMesh(o: struct { a: std.mem.Allocator, src: *allowzero c.cgltf_mesh, g: 
                 s.* = .{ .joints = jq[0..4].*, .weights = q[0..4].* };
                 if (wide) sv1[i] = .{ .joints = jq[4..8].*, .weights = q[4..8].* };
             }
+        } else if (o.rigid_to_node_joint) {
+            any_skin = true;
+            try skin_verts.resize(o.a, base + n);
+            const j: u8 = @intCast(o.skin.?.joints[0]);
+            @memset(skin_verts.items[base..], .{ .joints = .{ j, 0, 0, 0 }, .weights = .{ 255, 0, 0, 0 } });
         } else {
             all_skin = false;
         }
@@ -1496,6 +1675,30 @@ const RankCtx = struct {
     }
 };
 
+/// Names each empty name of `names`, the clips of the file at `path`: the file's name without its extension when it
+/// has one clip, else `<name>_<index>` with the clip's index, or the next index no other clip's name takes.
+pub fn nameClips(o: struct { a: std.mem.Allocator, path: []const u8, names: [][]const u8 }) !void {
+    const file_name = std.Io.Dir.path.basename(o.path);
+    const base = file_name[0 .. std.mem.findScalarLast(u8, file_name, '.') orelse file_name.len];
+    for (o.names, 0..) |*name, i| {
+        if (name.len > 0) continue;
+        if (o.names.len == 1) {
+            name.* = base;
+            continue;
+        }
+        var k = i;
+        while (true) : (k += 1) {
+            const candidate = try o.a.print("{s}_{d}", .{ base, k });
+            const taken = for (o.names) |other| {
+                if (std.mem.eql(u8, other, candidate)) break true;
+            } else false;
+            if (taken) continue;
+            name.* = candidate;
+            break;
+        }
+    }
+}
+
 pub const ClipSource = struct {
     name: []const u8,
     duration: f32,
@@ -1620,6 +1823,143 @@ fn loadCheckModel(name: []const u8) !Model {
     const p = std.mem.printSentinel(&buf, "assets/3d/checks/{s}", .{name}, 0) catch @panic("print buffer too small");
     const data = fileio.readFile(p) orelse return error.SkipZigTest;
     return Model.loadBytes(.{ .gpa = testing.allocator, .path = name, .data = data });
+}
+
+fn loadCheckFile(name: []const u8) !Model {
+    var files: fileio.AssetFiles = .{};
+    files.setRoot("assets/3d/checks");
+    return Model.load(.{ .gpa = testing.allocator, .files = &files, .path = name });
+}
+
+fn materialNamed(md: *const Model, name: []const u8) !*const Material {
+    for (md.materials) |*mt| if (std.mem.eql(u8, mt.name, name)) return mt;
+    return error.TestUnexpectedResult;
+}
+
+fn expectRows(want: [2][3]f32, got: TexMap) !void {
+    for (want, got.rows) |wr, gr| for (wr, gr) |w, g| try testing.expectApproxEqAbs(w, g, 1e-6);
+}
+
+test "gltf: TEXCOORD_1, a VEC3 COLOR_0 of normalised bytes, and textures that read the second set by texCoord or by their transform load" {
+    var md = try loadCheckFile("uv1_quads.glb");
+    defer md.deinit();
+    try testing.expectEqual(@as(usize, 2), md.meshes.len);
+    const left = &md.meshes[0];
+    const want_uv1 = [4][2]f32{ .{ 0.55, 0.95 }, .{ 0.95, 0.95 }, .{ 0.95, 0.05 }, .{ 0.55, 0.05 } };
+    for (left.vertices, want_uv1) |v, w| {
+        try testing.expectApproxEqAbs(w[0], v.uv1[0], 1e-6);
+        try testing.expectApproxEqAbs(w[1], v.uv1[1], 1e-6);
+        try testing.expectEqual([4]u16{ 32896, 65535, 65535, 65535 }, v.color);
+    }
+    for (md.meshes[1].vertices) |v| try testing.expectEqual([4]u16{ 65535, 65535, 65535, 65535 }, v.color);
+    for ([_][]const u8{ "SecondSet", "SecondSetByTransform" }) |name| {
+        const mt = try materialNamed(&md, name);
+        try testing.expectEqual(@as(u8, 1), mt.base_color_map.set);
+        try expectRows(.{ .{ 1, 0, 0 }, .{ 0, 1, 0 } }, mt.base_color_map);
+    }
+}
+
+test "gltf: the offset, rotation and scale of KHR_texture_transform become the rows of each texture's map" {
+    var md = try loadCheckFile("TextureTransformTest/TextureTransformTest.gltf");
+    defer md.deinit();
+    try expectRows(.{ .{ 1, 0, 0.5 }, .{ 0, 1, 0 } }, (try materialNamed(&md, "Offset U")).base_color_map);
+    try expectRows(.{ .{ 1, 0, 0.5 }, .{ 0, 1, 0.5 } }, (try materialNamed(&md, "Offset UV")).base_color_map);
+    const r: f32 = 0.39269908169872414;
+    try expectRows(.{ .{ @cos(r), @sin(r), 0 }, .{ -@sin(r), @cos(r), 0 } }, (try materialNamed(&md, "Rotation")).base_color_map);
+    try expectRows(.{ .{ 1.5, 0, 0 }, .{ 0, 1.5, 0 } }, (try materialNamed(&md, "Scale")).base_color_map);
+    const a: f32 = 0.3;
+    try expectRows(.{ .{ 1.5 * @cos(a), 1.5 * @sin(a), -0.2 }, .{ -1.5 * @sin(a), 1.5 * @cos(a), -0.1 } }, (try materialNamed(&md, "All")).base_color_map);
+    try expectRows(.{ .{ 1, 0, 0 }, .{ 0, 1, 0 } }, (try materialNamed(&md, "Correct")).base_color_map);
+    for (md.materials) |mt| try testing.expectEqual(@as(u8, 0), mt.base_color_map.set);
+    const arrow = (try materialNamed(&md, "Scale")).base_color_map.sampler;
+    try testing.expectEqual(TexSampler{ .wrap_u = .clamp, .wrap_v = .clamp, .mag = .linear, .min = .linear, .mip = null }, arrow);
+    try testing.expectEqual(TexSampler{}, (try materialNamed(&md, "Correct")).base_color_map.sampler);
+}
+
+test "gltf: the checks of VertexColorTest carry red, green and blue vertex colours" {
+    var md = try loadCheckFile("VertexColorTest.glb");
+    defer md.deinit();
+    var seen = [3]bool{ false, false, false };
+    for (md.meshes) |mesh| for (mesh.vertices) |v| {
+        for (0..3) |k| {
+            var only = v.color[k] == 65535;
+            for (0..3) |o| if (o != k) {
+                only = only and v.color[o] == 0;
+            };
+            seen[k] = seen[k] or only;
+        }
+    };
+    try testing.expectEqual([3]bool{ true, true, true }, seen);
+}
+
+test "gltf: the KHR_mesh_quantization AnimatedMorphCube has the shape, morph targets and clip of the float one" {
+    var q = try loadCheckFile("AnimatedMorphCubeQuantized/AnimatedMorphCube.gltf");
+    defer q.deinit();
+    var f = try loadCheckFile("AnimatedMorphCube.glb");
+    defer f.deinit();
+    const size = f.bounds.extents().length();
+    try testing.expect(q.bounds.min.approx(f.bounds.min, 1e-3 * size));
+    try testing.expect(q.bounds.max.approx(f.bounds.max, 1e-3 * size));
+    try testing.expectEqual(f.morph_reach.len, q.morph_reach.len);
+    const fc = &f.clips[f.clipIndex("Square").?];
+    const qc = &q.clips[q.clipIndex("Square").?];
+    try testing.expectApproxEqAbs(fc.duration, qc.duration, 1e-5);
+    const ft = fc.morph.?;
+    const qt = qc.morph.?;
+    try testing.expectEqual(ft.values.len, qt.values.len);
+    for (ft.values, qt.values) |a, b| try testing.expectApproxEqAbs(a, b, 1.0 / 255.0);
+}
+
+fn posedRange(md: *const Model, mesh: *const Mesh, t: f32) [2]Vec3 {
+    const sk = &md.skeleton.?;
+    var arena: anim_pose.PoseArena = undefined;
+    arena.reset();
+    const pose = arena.pose(sk);
+    md.clips[0].baked.sample(pose, t);
+    var rows: [max_joints]anim_pose.Rows = undefined;
+    sk.palette(pose, rows[0..sk.joints]);
+    var box = Aabb{};
+    for (mesh.vertices, mesh.skin_vertices) |v, sv| {
+        const r = rows[sv.joints[0]];
+        box.grow(.{
+            .x = r[0] * v.pos[0] + r[1] * v.pos[1] + r[2] * v.pos[2] + r[3],
+            .y = r[4] * v.pos[0] + r[5] * v.pos[1] + r[6] * v.pos[2] + r[7],
+            .z = r[8] * v.pos[0] + r[9] * v.pos[1] + r[10] * v.pos[2] + r[11],
+        });
+    }
+    return .{ box.min, box.max };
+}
+
+test "gltf: a clip on nodes without a skin moves the meshes below them (BoxAnimated), and a mesh no clip moves stays as it is; the file's one unnamed clip takes the file's name" {
+    var md = try loadCheckFile("BoxAnimated.glb");
+    defer md.deinit();
+    try testing.expectEqual(@as(u16, 2), md.skeleton.?.joints);
+    try testing.expectEqual(@as(usize, 1), md.clips.len);
+    try testing.expectEqualStrings("BoxAnimated", md.clips[0].name);
+    try testing.expect(!md.character_root);
+    try testing.expectEqual(@as(usize, 2), md.instances.len);
+    var inner: ?*const Mesh = null;
+    for (md.instances) |inst| {
+        const mesh = &md.meshes[inst.mesh];
+        if (std.mem.eql(u8, mesh.name, "inner_box")) {
+            try testing.expect(mesh.skinned());
+            inner = mesh;
+        } else {
+            try testing.expectEqualStrings("outer_box", mesh.name);
+            try testing.expect(!mesh.skinned());
+        }
+    }
+    const rest = posedRange(&md, inner.?, 0);
+    try testing.expectApproxEqAbs(@as(f32, -0.5), rest[0].y, 1e-4);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), rest[1].y, 1e-4);
+    const up = posedRange(&md, inner.?, 1.25);
+    try testing.expectApproxEqAbs(@as(f32, 2.02), up[0].y, 1e-3);
+    try testing.expectApproxEqAbs(@as(f32, 3.02), up[1].y, 1e-3);
+    const turned = posedRange(&md, inner.?, 1.875);
+    try testing.expectApproxEqAbs(@as(f32, 0.67008), turned[1].y - turned[0].y, 1e-3);
+    try testing.expectApproxEqAbs(@as(f32, 1), turned[1].z - turned[0].z, 1e-3);
+    try testing.expect(md.anim_bounds.max.y > 3.0);
+    try testing.expectEqual(@as(usize, 0), md.joint_name_warning.len);
 }
 
 test "gltf: a file with JOINTS_1 loads with 8 influences per vertex, weights summing to 255, and the animation bounds follow all 8" {

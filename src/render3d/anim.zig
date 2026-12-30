@@ -278,7 +278,9 @@ pub const Animator3D = struct {
     /// `Transform3D` by it.
     root_motion: RootMotion = .off,
     /// The joint whose horizontal movement `root_motion` locks, keeps or applies, by a name `Model.jointIndex`
-    /// takes. Empty is the root of the model's first skin, as is a name the model has no joint for.
+    /// takes. Empty is the character's root joint, the root of the armature of the model's first skin, as is a name
+    /// the model has no joint for. A model without skins, whose joints are nodes that clips move, has no such root:
+    /// its clips play as authored unless this names a joint.
     root: []const u8 = "",
     /// How long the entity keeps its full animation rate as it gets smaller on the screen (`anim_lod.of`): 2
     /// holds the rate twice as long, 0.5 drops it twice as soon. Only has an effect when update rate LOD is on.
@@ -356,11 +358,12 @@ pub const Animator3D = struct {
         return if (a.cur.clip >= 0 and a.cur.clip < clips.len) clips[@intCast(a.cur.clip)].name else "";
     }
 
-    /// The joint index `root` names, or the model's root joint.
-    pub fn rootJoint(a: *const Animator3D, md: *const Model) usize {
-        const sk = if (md.skeleton) |*s| s else return 0;
-        if (a.root.len == 0) return sk.root_joint;
-        return md.jointIndex(a.root) orelse sk.root_joint;
+    /// The joint index `root` names, else the model's character root (`Model.character_root`). Null for a
+    /// model whose skeleton is made only of nodes that clips move, when `root` names none of them.
+    pub fn rootJoint(a: *const Animator3D, md: *const Model) ?usize {
+        const sk = if (md.skeleton) |*s| s else return null;
+        if (a.root.len > 0) if (md.jointIndex(a.root)) |j| return j;
+        return if (md.character_root) sk.root_joint else null;
     }
 
     pub fn sceneNotes(a: *const Animator3D, w: *ecs.World, e: ecs.Entity, out: *scene.Notes) void {
@@ -429,9 +432,8 @@ pub const Animator3D = struct {
         }
 
         a.root_delta = .{};
-        if (a.root_motion != .off and a.cur.clip >= 0 and step_dt > 0) {
+        if (a.root_motion != .off and a.cur.clip >= 0 and step_dt > 0) if (a.rootJoint(md)) |rj| {
             const clip = &clips[@intCast(a.cur.clip)];
-            const rj = a.rootJoint(md);
             const now = rootTranslation(.{ .md = md, .clip = clip, .time = a.cur.time, .joint = rj });
             const was = rootTranslation(.{ .md = md, .clip = clip, .time = before, .joint = rj });
             var d = now.sub(was);
@@ -445,7 +447,7 @@ pub const Animator3D = struct {
             if (a.root_motion == .apply) if (xf) |t| {
                 t.pos = t.pos.add(t.rot.rotate(d.mul(t.scale)));
             };
-        }
+        };
     }
 
     /// Writes the palette (`md.skin.?.joints.len` rows) of the state `step` left in `a`. Reads nothing but `a`
@@ -775,6 +777,36 @@ test "anim: an animator's root names the joint that root motion locks or reports
 
     const first = playToEnd(.{ .md = &md, .clip = "Wave", .pal = pal[0..nj], .a = .{ .root_motion = .extract } });
     try testing.expectEqual(Vec3.zero, first);
+}
+
+test "anim: unnamed clips take the file's name and an index, a clip on the node above a skin moves the skin, and a clip on a rigid prop plays its slide unless the animator names the prop as its root" {
+    var md = model_mod.loadTestFile("node_clips.glb") orelse return error.TestUnexpectedResult;
+    defer md.deinit();
+    try testing.expectEqual(@as(usize, 3), md.clips.len);
+    try testing.expectEqualStrings("node_clips_1", md.clips[0].name);
+    try testing.expectEqualStrings("node_clips_0", md.clips[1].name);
+    try testing.expectEqualStrings("node_clips_2", md.clips[2].name);
+    const armature = md.jointIndex("Armature") orelse return error.TestUnexpectedResult;
+    try testing.expect(md.character_root);
+    try testing.expectEqual(@as(u32, @intCast(armature)), md.root_joint);
+    try testing.expectEqual(@as(usize, 0), md.joint_name_warning.len);
+    var body: ?*const model_mod.Mesh = null;
+    var door: ?*const model_mod.Mesh = null;
+    for (md.meshes) |*mesh| {
+        if (std.mem.eql(u8, mesh.name, "body")) body = mesh;
+        if (std.mem.eql(u8, mesh.name, "door")) door = mesh;
+    }
+    try testing.expect(door.?.skinned());
+    const nj = md.skeleton.?.joints;
+    var pal: [max_joints]Rows = undefined;
+
+    _ = playToEnd(.{ .md = &md, .clip = "node_clips_1", .pal = pal[0..nj] });
+    try testing.expect(skinnedAt(body.?, pal[0..nj], 0).approx(Vec3.v(0, 1, 0), 1e-4));
+    try testing.expect(skinnedAt(door.?, pal[0..nj], 0).approx(Vec3.v(5, 0, 0), 1e-4));
+
+    _ = playToEnd(.{ .md = &md, .clip = "node_clips_1", .pal = pal[0..nj], .a = .{ .root = "door" } });
+    try testing.expect(skinnedAt(body.?, pal[0..nj], 0).approx(Vec3.v(0, 1, 0), 1e-4));
+    try testing.expect(skinnedAt(door.?, pal[0..nj], 0).approx(Vec3.v(3, 0, 0), 1e-4));
 }
 
 test "anim: the animation bounds of an animator hold the poses its root joint makes when locked, in a file with two armatures" {

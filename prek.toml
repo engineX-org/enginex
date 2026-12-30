@@ -6,8 +6,8 @@ default_stages = ["pre-commit"]
 repo = "builtin"
 hooks = [
   { id = "check-commit-trailers", stages = ["commit-msg"], args = ["--require=Signed-off-by", '--deny=Co-authored-by=(?i)claude|anthropic'] },
-  { id = "trailing-whitespace" },
-  { id = "end-of-file-fixer" },
+  { id = "trailing-whitespace", exclude = '^(examples/[^/]+/assets|assets)/' },
+  { id = "end-of-file-fixer", exclude = '^(examples/[^/]+/assets|assets)/' },
   { id = "mixed-line-ending" },
   { id = "check-merge-conflict" },
   { id = "check-added-large-files", exclude = '^(examples/[^/]+/assets|assets)/' },

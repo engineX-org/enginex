@@ -7,6 +7,7 @@ const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
 const log = @import("../log.zig");
 const m3 = @import("../math3d.zig");
+const math = @import("../math.zig");
 const render = @import("render.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
@@ -82,6 +83,18 @@ test "render3d: a model from fromVertices draws through a Mesh3D, and new vertic
     r.frame();
     try testing.expectEqual(@as(u32, 1), r.gx.r3d.stats.visible);
     try testing.expectEqual(@as(usize, 6), md.meshes[0].indices.len);
+
+    const uvs = [_]math.Vec2{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = 1 } };
+    const uvs1 = [_]math.Vec2{ .{ .x = 0.5, .y = 0.25 }, .{ .x = 0.75, .y = 0.5 }, .{ .x = 1, .y = 1 } };
+    _ = try models.fromVertices(.{ .name = "runtime:sail", .positions = &front, .uvs = &uvs, .uvs1 = &uvs1, .colors = &.{ .{ 1, 0, 0, 1 }, .{ 0, 1, 0, 0.5 }, .{ 0, 0, 1, 0 } }, .indices = &tri_indices });
+    r.frame();
+    try testing.expectEqual(@as(u32, 1), r.gx.r3d.stats.visible);
+    const v = md.meshes[0].vertices;
+    try testing.expectEqual([2]f32{ 0.75, 0.5 }, v[1].uv1);
+    try testing.expectEqual([4]u16{ 0, 65535, 0, 32768 }, v[1].color);
+    _ = try models.fromVertices(.{ .name = "runtime:sail", .positions = &front, .uvs = &uvs, .indices = &tri_indices });
+    try testing.expectEqual([2]f32{ 1, 0 }, md.meshes[0].vertices[1].uv1);
+    try testing.expectEqual([4]u16{ 65535, 65535, 65535, 65535 }, md.meshes[0].vertices[1].color);
 }
 
 test "render3d: fromVertices refuses a name without the prefix and triangles that do not fit their positions" {
@@ -94,7 +107,9 @@ test "render3d: fromVertices refuses a name without the prefix and triangles tha
     try testing.expectError(error.Invalid, models.fromVertices(.{ .name = "runtime:sail", .positions = &tri, .indices = &.{ 0, 1, 3 } }));
     try testing.expectError(error.Invalid, models.fromVertices(.{ .name = "runtime:sail", .positions = &tri, .indices = &.{ 0, 1 } }));
     try testing.expectError(error.Invalid, models.fromVertices(.{ .name = "runtime:sail", .positions = &tri, .normals = &.{Vec3.up}, .indices = &tri_indices }));
-    try testing.expectEqual(@as(u32, 4), log.expectedErrCount());
+    try testing.expectError(error.Invalid, models.fromVertices(.{ .name = "runtime:sail", .positions = &tri, .uvs1 = &.{.{ .x = 0, .y = 0 }}, .indices = &tri_indices }));
+    try testing.expectError(error.Invalid, models.fromVertices(.{ .name = "runtime:sail", .positions = &tri, .colors = &.{.{ 1, 0, 0, 1 }}, .indices = &tri_indices }));
+    try testing.expectEqual(@as(u32, 6), log.expectedErrCount());
     _ = log.endExpectedErr();
     try testing.expect(models.find("runtime:sail") == null);
 }

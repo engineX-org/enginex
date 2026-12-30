@@ -13,6 +13,7 @@
 
 @include enginex/fog.glsl
 @include enginex/fade.glsl
+@include enginex/uv.glsl
 
 @vs vs_g_static
 @glsl_options fixup_clipspace
@@ -24,10 +25,14 @@ layout(location=3) in vec2 uv0;
 layout(location=4) in vec4 inst0;
 layout(location=5) in vec4 inst1;
 layout(location=6) in vec4 inst2;
+layout(location=7) in vec2 uv1;
+layout(location=8) in vec4 color;
 out vec3 v_pos;
 out vec3 v_nor;
 out vec4 v_tan;
 out vec2 v_uv;
+out vec2 v_uv1;
+out vec4 v_color;
 void main() {
     vec4 p = vec4(pos, 1.0);
     vec3 wp = vec3(dot(inst0, p), dot(inst1, p), dot(inst2, p));
@@ -35,6 +40,8 @@ void main() {
     v_nor = vec3(dot(inst0.xyz, normal), dot(inst1.xyz, normal), dot(inst2.xyz, normal));
     v_tan = vec4(dot(inst0.xyz, tangent.xyz), dot(inst1.xyz, tangent.xyz), dot(inst2.xyz, tangent.xyz), tangent.w);
     v_uv = uv0;
+    v_uv1 = uv1;
+    v_color = color;
     gl_Position = view_proj * vec4(wp, 1.0);
 }
 @end
@@ -61,6 +68,7 @@ layout(binding=3) uniform fs_material {
 };
 layout(binding=4) uniform ssr_g_draw {
     vec4 draw;             // alpha cutoff (<0: opaque), 0, 0, share drawn in a fade (0: all)
+    vec4 uv_map[8];        // as in enginex/mesh.glsl's sys_fs_draw
 };
 layout(binding=0) uniform texture2D base_tex;
 layout(binding=1) uniform texture2D normal_tex;
@@ -69,6 +77,8 @@ layout(binding=3) uniform texture2D g_brdf_tex;
 layout(binding=4) uniform texture2D g_ao_tex;
 layout(binding=5) uniform texture2D g_vf_tex;
 layout(binding=0) uniform sampler smp;
+layout(binding=3) uniform sampler normal_smp;
+layout(binding=4) uniform sampler orm_smp;
 layout(binding=1) uniform sampler g_lut_smp;
 layout(binding=2) uniform sampler g_vf_smp;
 
@@ -76,6 +86,8 @@ in vec3 v_pos;
 in vec3 v_nor;
 in vec4 v_tan;
 in vec2 v_uv;
+in vec2 v_uv1;
+in vec4 v_color;
 layout(location=0) out vec4 out_nr;
 layout(location=1) out vec4 out_w;
 
@@ -109,12 +121,13 @@ float vf_transmittance(vec2 uv, float depth) {
 }
 
 @include_block enginex_dither
+@include_block enginex_uv
 
 void main() {
     if (draw.w > 0.0 && draw.w <= fade_threshold(gl_FragCoord.xy)) discard;
-    vec4 bc = texture(sampler2D(base_tex, smp), v_uv) * base_color;
+    vec4 bc = texture(sampler2D(base_tex, smp), enginex_map_uv(uv_map[0], uv_map[1], v_uv, v_uv1)) * base_color * v_color;
     if (draw.x >= 0.0 && bc.a < draw.x) discard;
-    vec3 orm = texture(sampler2D(orm_tex, smp), v_uv).rgb;
+    vec3 orm = texture(sampler2D(orm_tex, orm_smp), enginex_map_uv(uv_map[4], uv_map[5], v_uv, v_uv1)).rgb;
     float occl = mix(1.0, orm.r, occlusion);
     float ao = 1.0;
     if (ao_params.x > 0.5) ao = texture(sampler2D(g_ao_tex, g_lut_smp), gl_FragCoord.xy * viewport.zw).r;
@@ -124,7 +137,7 @@ void main() {
     vec3 N = normalize(v_nor);
     vec3 T = normalize(v_tan.xyz - N * dot(N, v_tan.xyz));
     vec3 B = cross(N, T) * v_tan.w;
-    vec3 nt = texture(sampler2D(normal_tex, smp), v_uv).xyz * 2.0 - 1.0;
+    vec3 nt = texture(sampler2D(normal_tex, normal_smp), enginex_map_uv(uv_map[2], uv_map[3], v_uv, v_uv1)).xyz * 2.0 - 1.0;
     nt.xy *= normal_scale;
     N = normalize(mat3(T, B, N) * nt);
     if (!gl_FrontFacing) N = -N;

@@ -764,6 +764,10 @@ fn build(a: std.mem.Allocator, g: *c.cgltf_data, into: *Library) !void {
     into.node_bone = bone;
     const srcs = try a.alloc(model_mod.ClipSource, g.animations_count);
     for (srcs, 0..) |*s, i| s.* = try model_mod.readClip(a, &g.animations[i], g);
+    const clip_names = try a.alloc([]const u8, srcs.len);
+    for (clip_names, srcs) |*n, s| n.* = s.name;
+    try model_mod.nameClips(.{ .a = a, .path = into.path, .names = clip_names });
+    for (clip_names, srcs) |n, *s| s.name = n;
     into.sources = srcs;
     var morph_names: []const []const u8 = &.{};
     for (0..g.meshes_count) |mi| {

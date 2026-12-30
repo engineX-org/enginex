@@ -33,7 +33,7 @@ target, or on a mesh the model's image.
 | ------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
 | `fullscreen`  | any     | One triangle over the target. The shader has no vertex inputs.                                                    |
 | `quad`        | 2D      | A quad over a canvas, drawn with `Canvas.effect`. The shader has the vertex inputs `pos` and `uv0`. A material no pass names loads with `Gfx.ensureMaterial`. |
-| `static_mesh` | 3D      | The meshes of the 3D renderer, skinned ones too. The shader has `pos`, `normal`, `tangent`, `uv0` and `inst0` to `inst2`. |
+| `static_mesh` | 3D      | The meshes of the 3D renderer, skinned ones too. The shader has `pos`, `normal`, `tangent`, `uv0`, `uv1`, `color` and `inst0` to `inst2`. |
 
 A `static_mesh` material on a game's program is checked against the engine's
 bindings in `enginex/mesh.glsl`. Each of these is an error:
@@ -100,9 +100,13 @@ vec3 c = texture(sampler2D(colour, lin_smp), uv).rgb;
 
 Textures that the code reads with one sampler share its settings, so the
 entries that give one must agree. A shader's sampler that no entry sets takes
-the layout's: linear and clamping in a fullscreen material, and in a mesh
-material the sampler of the model's textures, linear between texels and mip
-levels, repeating and anisotropic. Samplers of the same settings are made once
+the layout's: linear and clamping in a fullscreen material. In a mesh
+material, a sampler that reads one of the model's textures (`base_tex`,
+`normal_tex`, `orm_tex` or `emissive_tex`) and no other texture takes the
+sampler that the model's file gives that texture. Any other one takes the
+sampler of the model's textures, linear between texels and mip levels,
+repeating and anisotropic, which is also what a file without samplers gets.
+Samplers of the same settings are made once
 and shared. The engine also checks a sampler against its `@sampler_type`:
 
 - A `nonfiltering` sampler, which a depth or other unfilterable texture needs,

@@ -5,7 +5,8 @@
 // Members and resources named sys_* are filled by the engine every frame; the others are
 // material parameters (`fs_material`, multiplied into what the glTF file gives) and the material's
 // textures (base_tex is sRGB, the others are linear: normal_tex in OpenGL convention, orm_tex has
-// occlusion in R, roughness in G, metalness in B).
+// occlusion in R, roughness in G, metalness in B), each with its sampler, which the model's file gives. The
+// vertex colour multiplies the base colour.
 @include enginex/mesh.glsl
 
 @block pbr_material
@@ -23,15 +24,18 @@ layout(binding=0) uniform texture2D base_tex;
 layout(binding=1) uniform texture2D normal_tex;
 layout(binding=2) uniform texture2D orm_tex;
 layout(binding=3) uniform texture2D emissive_tex;
-layout(binding=0) uniform sampler smp;
+layout(binding=0) uniform sampler base_smp;
+layout(binding=7) uniform sampler normal_smp;
+layout(binding=8) uniform sampler orm_smp;
+layout(binding=9) uniform sampler emissive_smp;
 
 out vec4 frag_color;
 
 void main() {
     enginex_fade();
-    vec4 bc = texture(sampler2D(base_tex, smp), v_uv) * base_color;
+    vec4 bc = texture(sampler2D(base_tex, base_smp), enginex_uv(0)) * base_color * v_color;
     if (draw.x >= 0.0 && bc.a < draw.x) discard;
-    vec3 orm = texture(sampler2D(orm_tex, smp), v_uv).rgb;
+    vec3 orm = texture(sampler2D(orm_tex, orm_smp), enginex_uv(2)).rgb;
     EnginexShade s;
     s.pos = v_pos;
     s.occlusion = mix(1.0, orm.r, occlusion);
@@ -42,7 +46,7 @@ void main() {
     vec3 N = normalize(v_nor);
     vec3 T = normalize(v_tan.xyz - N * dot(N, v_tan.xyz));
     vec3 B = cross(N, T) * v_tan.w;
-    vec3 nt = texture(sampler2D(normal_tex, smp), v_uv).xyz * 2.0 - 1.0;
+    vec3 nt = texture(sampler2D(normal_tex, normal_smp), enginex_uv(1)).xyz * 2.0 - 1.0;
     nt.xy *= normal_scale;
     N = normalize(mat3(T, B, N) * nt);
     if (!gl_FrontFacing) N = -N;
@@ -67,7 +71,7 @@ void main() {
     EnginexLit lit = enginex_light(s, px);
     vec3 color = lit.color;
 
-    vec3 em = texture(sampler2D(emissive_tex, smp), v_uv).rgb * emissive * emissive_strength;
+    vec3 em = texture(sampler2D(emissive_tex, emissive_smp), enginex_uv(3)).rgb * emissive * emissive_strength;
     color += em + decal_em;
     color = enginex_fog(color, v_pos, px);
     frag_color = vec4(enginex_finish(color, s, px, lit), bc.a);

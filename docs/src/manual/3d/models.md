@@ -10,13 +10,20 @@ materials](../materials-and-shaders.md#mesh-materials)).
 
 The engine reads a file with cgltf and takes from it:
 
-- the meshes, with their normals and tangents;
-- its skins and animation clips ([Skeletal
-  animation](../animation/skeletal.md));
+- the meshes, with their normals, tangents, two sets of texture coordinates
+  (`TEXCOORD_0` and `TEXCOORD_1`) and vertex colours (`COLOR_0`, which
+  multiply the base colour);
+- its skins and animation clips, including clips that move nodes without a
+  skin ([Skeletal animation](../animation/skeletal.md));
 - morph targets ([Morph targets](../animation/morph-targets.md));
 - metal-roughness materials: the base colour, metallic, roughness, emissive,
-  alpha mode and double-sided flags, and their textures;
+  alpha mode and double-sided flags, and their textures, each with the set of
+  texture coordinates it names, its `KHR_texture_transform` and its sampler;
+- quantized attributes (`KHR_mesh_quantization`);
 - textures embedded in a `.glb` or in files next to the `.gltf`.
+
+A texture that names a set of texture coordinates above 1 reads `TEXCOORD_0`,
+and the load prints a warning.
 
 The metallic-roughness texture holds the occlusion in its red channel, the
 roughness in green and the metalness in blue. The normal map is in the OpenGL
@@ -26,8 +33,8 @@ cutoff, and one with `BLEND` draws in the transparent pass.
 A file that breaks a limit fails to load with an error that names it:
 
 - triangle lists only;
-- at most 256 joints over all skins;
-- at most 1024 nodes in a skinned file.
+- at most 256 joints over all skins and the nodes that clips move;
+- at most 1024 nodes in a file with joints.
 
 A vertex keeps up to 8 joint weights from `JOINTS_0` and `JOINTS_1`. A file
 with more sets keeps the 8 largest weights of each vertex.
@@ -48,9 +55,10 @@ them means what it says.
 `ctx.assets.models.fromVertices` makes a model from positions and triangle
 indices. Its name starts with `runtime:`, and a `Mesh3D` names it in `mesh`
 the way it names a file. A `Mesh3D` whose model the game has not made yet
-draws nothing and shows the model once it exists. Normals and uvs are
-optional: without normals each vertex takes the normals of its triangles,
-weighted by their areas. `material` sets the colour, metallic, roughness,
+draws nothing and shows the model once it exists. Normals, uvs, a second
+set of uvs (`uvs1`) and vertex colours (`colors`, linear RGBA that
+multiplies the base colour) are optional: without normals each vertex takes
+the normals of its triangles, weighted by their areas. `material` sets the colour, metallic, roughness,
 emission and whether both sides are drawn.
 
 This flag is a 2 x 2 m cloth of 3 x 3 points that waves every tick. A
@@ -98,8 +106,11 @@ over time ([3D particles and trails](particles-and-trails.md)).
 
 ## Textures
 
-A texture gets a full mip chain when it loads. The renderer samples it
-trilinear, with 8x anisotropic filtering. A texture larger than
+A texture gets a full mip chain when it loads. The renderer samples it as the
+file's sampler says: repeating, clamped or mirrored on each axis, and with
+nearest or linear filters and mips. A texture without a sampler repeats and
+is sampled trilinear, with 8x anisotropic filtering, and so is one whose
+sampler is linear throughout. A texture larger than
 `app.Options.max_texture_size`, 2048 by default, is halved until it fits.
 
 The images of the models that load together decode in parallel on the worker

@@ -64,7 +64,8 @@ class Gltf:
             f.write(struct.pack("<4sII", b"glTF", 2, total))
             f.write(struct.pack("<II", len(js), 0x4E4F534A) + js)
             f.write(struct.pack("<II", len(self.blob), 0x004E4942) + bytes(self.blob))
-        print("%s: %d bytes" % (path, total))
+        if os.environ.get("ENGINEX_VERBOSITY", "error") == "debug":
+            print("%s: %d bytes" % (path, total))
 
     def ribbon(self, pos, jts, wts, tangents=False):
         nor = [(0.0, 0.0, 1.0)] * len(pos)

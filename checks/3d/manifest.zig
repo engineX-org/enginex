@@ -275,6 +275,11 @@ pub const checks = [_]Check{
         .about = "Rendered check of a model made at run time and changed over frames: it grows, moves and changes colour (window and GPU)",
     },
     .{
+        .name = "gltfimport",
+        .scene = "scenes/gltfimport.scene",
+        .about = "Rendered check of glTF files with KHR_texture_transform, vertex colours, a second set of texture coordinates and KHR_mesh_quantization, against the Khronos samples' reference images (window and GPU)",
+    },
+    .{
         .name = "line3d",
         .scene = "scenes/line3d.scene",
         .msaa = false,
