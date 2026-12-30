@@ -205,7 +205,47 @@ pub const AssetIo = struct {
     read: *const fn (ctx: ?*anyopaque, rel: []const u8) ?[]u8,
     /// The size of the file in bytes, without reading it.
     size: *const fn (ctx: ?*anyopaque, rel: []const u8) ?u64,
+    /// Opens the file for ranged reads and returns a handle for `readAt` and `close`, or null when it cannot be
+    /// opened. A stream opens its file on the game thread, then calls `readAt` from the audio thread as it plays.
+    open: *const fn (ctx: ?*anyopaque, rel: []const u8) ?*anyopaque,
+    /// Copies the bytes of an open file from `offset` into `out` and returns how many it copied: `out.len`, fewer
+    /// only at the end of the file. Two handles may be read at once.
+    readAt: *const fn (ctx: ?*anyopaque, file: *anyopaque, offset: u64, out: []u8) usize,
+    /// Releases a handle that `open` returned. Null for files held in memory, which have nothing to release.
+    close: ?*const fn (ctx: ?*anyopaque, file: *anyopaque) void = null,
 };
+
+/// A file open for ranged reads: `AssetFiles.open` makes one and `close` ends it.
+pub const File = struct {
+    source: union(enum) { disk: *FILE, io: struct { io: AssetIo, handle: *anyopaque } },
+
+    /// Reads up to `out.len` bytes from byte `offset`. The count is `out.len` unless the file ends first.
+    pub fn readAt(f: *const File, offset: u64, out: []u8) usize {
+        switch (f.source) {
+            .disk => |file| {
+                if (fseek(file, @intCast(offset), 0) != 0) return 0;
+                return fread(out.ptr, 1, out.len, file);
+            },
+            .io => |o| return o.io.readAt(o.io.ctx, o.handle, offset, out),
+        }
+    }
+
+    pub fn close(f: *File) void {
+        switch (f.source) {
+            .disk => |file| _ = fclose(file),
+            .io => |o| if (o.io.close) |release| release(o.io.ctx, o.handle),
+        }
+    }
+};
+
+/// The part of `bytes` from `offset` that fits in `out`, copied into it, and its length. A `readAt` over
+/// files held in memory is this.
+pub fn copyAt(bytes: []const u8, offset: u64, out: []u8) usize {
+    if (offset >= bytes.len) return 0;
+    const n = @min(out.len, bytes.len - @as(usize, @intCast(offset)));
+    @memcpy(out[0..n], bytes[@intCast(offset)..][0..n]);
+    return n;
+}
 
 pub const AssetFiles = struct {
     root_buf: [1024]u8 = undefined,
@@ -269,6 +309,13 @@ pub const AssetFiles = struct {
         if (f.io) |io| return io.read(io.ctx, rel);
         var buf: [1024]u8 = undefined;
         return readFile(f.path(&buf, rel));
+    }
+
+    /// Opens the asset `rel` for ranged reads, through `io` when it is set. Null when it cannot be opened.
+    pub fn open(f: *const AssetFiles, rel: []const u8) ?File {
+        if (f.io) |io| return .{ .source = .{ .io = .{ .io = io, .handle = io.open(io.ctx, rel) orelse return null } } };
+        var buf: [1024]u8 = undefined;
+        return .{ .source = .{ .disk = fopen(f.path(&buf, rel).ptr, "rb") orelse return null } };
     }
 
     pub fn size(f: *const AssetFiles, rel: []const u8) ?u64 {
@@ -454,8 +501,14 @@ test "fileio: with an AssetIo, has, read and size agree on packed files that are
         fn size(_: ?*anyopaque, rel: []const u8) ?u64 {
             return (find(rel) orelse return null).len;
         }
+        fn open(_: ?*anyopaque, rel: []const u8) ?*anyopaque {
+            return @ptrCast(@constCast((find(rel) orelse return null).ptr));
+        }
+        fn readAt(_: ?*anyopaque, file: *anyopaque, offset: u64, out: []u8) usize {
+            return copyAt(@as([*]const u8, @ptrCast(file))[0..4], offset, out);
+        }
     };
-    var files: AssetFiles = .{ .io = .{ .read = Pack.read, .size = Pack.size } };
+    var files: AssetFiles = .{ .io = .{ .read = Pack.read, .size = Pack.size, .open = Pack.open, .readAt = Pack.readAt } };
     files.setRoot("/nonexistent-enginex-root");
     try std.testing.expect(files.has("packed/level.txt"));
     try std.testing.expect(!files.has("packed/missing.txt"));
@@ -463,6 +516,13 @@ test "fileio: with an AssetIo, has, read and size agree on packed files that are
     defer alloc.free(bytes);
     try std.testing.expectEqualStrings("#..#", bytes);
     try std.testing.expectEqual(@as(?u64, 4), files.size("packed/level.txt"));
+    var tail: [8]u8 = undefined;
+    var file = files.open("packed/level.txt").?;
+    defer file.close();
+    try std.testing.expectEqual(@as(usize, 2), file.readAt(2, &tail));
+    try std.testing.expectEqualStrings(".#", tail[0..2]);
+    try std.testing.expectEqual(@as(usize, 0), file.readAt(4, &tail));
+    try std.testing.expect(files.open("packed/missing.txt") == null);
     try std.testing.expectEqual(@as(?[]u8, null), files.read("packed/missing.txt"));
     try std.testing.expectEqual(@as(?u64, null), files.size("packed/missing.txt"));
     try std.testing.expectEqual(@as(i96, 0), files.modified("packed/level.txt"));

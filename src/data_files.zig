@@ -22,7 +22,7 @@ pub fn isEmbedded(path: []const u8) bool {
 }
 
 pub const images = [_][]const u8{ ".png", ".jpg", ".jpeg", ".hdr" };
-pub const sounds = [_][]const u8{ ".wav", ".mp3" };
+pub const sounds = [_][]const u8{ ".wav", ".mp3", ".ogg" };
 pub const fonts = [_][]const u8{".ttf"};
 pub const models = [_][]const u8{ ".glb", ".gltf" };
 /// Data files the engine reads from the asset folder.

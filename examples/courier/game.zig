@@ -1091,7 +1091,7 @@ pub const Game = struct {
             while (i < 16) : (i += 1) {
                 var buf: [96]u8 = undefined;
                 const rel = std.mem.print(&buf, "audio/sfx/{s}_{d}.wav", .{ n, i }) catch @panic("print buffer too small");
-                if (e.audio.Sound.load(&g.session.ctx.assets.files, rel)) |s| list.append(alloc, s) catch @panic("oom") else if (i > 0) break;
+                if (e.audio.Sound.load(&g.session.ctx.assets.files, rel)) |s| list.append(alloc, s) catch @panic("oom") else |_| if (i > 0) break;
             }
             if (list.items.len > 0) g.sounds.put(alloc, n, list) catch @panic("oom");
         }
@@ -1112,7 +1112,7 @@ pub const Game = struct {
         if (g.music_streams.get(which)) |s| return s;
         var buf: [96]u8 = undefined;
         const rel = std.mem.print(&buf, "audio/music/{s}.mp3", .{which}) catch return null;
-        const s = audio.StreamData.load(&g.session.ctx.assets.files, rel) orelse return null;
+        const s = audio.StreamData.load(&g.session.ctx.assets.files, rel) catch return null;
         const name = alloc.dupe(u8, which) catch {
             s.destroy();
             return null;

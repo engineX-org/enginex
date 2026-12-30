@@ -1,6 +1,6 @@
 # Audio
 
-`enginex.audio` mixes WAV sounds and MP3 streams on three buses: `music`,
+`enginex.audio` mixes WAV, MP3 and OGG Vorbis sounds and streams on three buses: `music`,
 `ambience` and `sfx`. The runner owns the `audio.Mixer` of a run, and a game
 gets it as `ctx.audio`. Its asset files are `ctx.assets.files`.
 
@@ -8,9 +8,19 @@ gets it as `ctx.audio`. Its asset files are `ctx.assets.files`.
 {{#include ../../snippets/audio.zig:play}}
 ```
 
-- `Sound.load` reads a 16-bit `.wav` file. `StreamData.load` reads an `.mp3`
-  file, which a stream decodes as it plays. Both return null when the file
-  cannot be read.
+- `Sound.load` decodes a `.wav`, `.mp3` or `.ogg` file whole. A WAV may be
+  8, 16, 24 or 32-bit integer or 32 or 64-bit float, and every file has one or
+  two channels. `StreamData.load` opens a file that a stream decodes in chunks
+  as it plays. Both return an error that says why a file did not load:
+  `FileNotFound`, `UnsupportedFormat`, `UnsupportedWavEncoding`,
+  `UnsupportedChannels` or `Corrupt`.
+- A file plays at its own sample rate. The mixer runs at the rate of the audio
+  device, `mixer.sample_rate`, and resamples each sound and stream to it by
+  linear interpolation, so a 22.05 kHz or 48 kHz file keeps its speed and
+  pitch.
+- A stream opens a WAV or an MP3 once and reads it a chunk at a time through
+  the asset store's `readAt`, so it never holds the file. It closes the file
+  when the voice ends. An OGG holds its compressed file while it plays.
 - `play` takes `volume_db`, `pitch`, `loop`, `bus` and `effects`, and plays on
   `sfx` by default. `stream` takes `volume_db`, `loop`, `bus` and `effects`,
   and loops on `music` by default.
@@ -74,13 +84,14 @@ before its bus:
 The mixer copies the effects when the voice starts. Each voice has its own
 reverb state. The game thread frees that state once the voice ends, in
 `stop` or in the next `advance`. A voice whose chain has a reverb or a custom
-effect plays on after its sound ends, until its tail falls silent, and
-`isPlaying` stays true until then. `stop` ends the voice and its tail at once.
+effect plays on after its sound ends, until its output has been silent for
+longer than the effects can stay quiet, and `isPlaying` stays true until then.
+A reverb's time is its longest delay and a custom effect's is its `tailFrames`. `stop` ends the voice and its tail at once.
 
 ## Audio in a scene
 
 An `AudioSource` component plays a sound or a stream from a scene file. The
-file name decides which: an `.mp3` streams and a `.wav` plays as a sound. It
+size of the file decides which: a file over `audio.stream_threshold_bytes`, 1 MiB, streams and a smaller one plays as a sound. It
 has no position, so the sound is heard the same everywhere. Its `mixer.effects`
 is its chain: four slots, each an `Effect`, run before the bus.
 
@@ -121,8 +132,9 @@ fields. An edit is saved with the scene and can be undone like any other.
 ## Custom effects
 
 A custom effect is a struct with a `process` function. `process` changes a
-block of interleaved samples in place. A block is at most 1024 frames of 2
-channels:
+block of interleaved samples in place and is told the channel count, always 2,
+and the mixer's sample rate, so an effect that depends on time stays in tune on
+any device. A block is at most 1024 frames:
 
 ```zig
 {{#include ../../snippets/audio.zig:custom}}
@@ -131,6 +143,20 @@ channels:
 `Tremolo` moves the level up and down `rate_hz` times a second. With `depth`
 0 the sound passes unchanged. With 1 the level falls to silence once per
 cycle.
+
+An effect that goes on sounding after its input falls silent, as an echo does,
+also declares how long it can stay quiet. Its optional `tailFrames` returns the
+most frames of silence before it sounds again, and a voice lives until its
+output has been silent that long. Without `tailFrames` an effect gets one block,
+1024 frames:
+
+```zig
+{{#include ../../snippets/audio.zig:tail}}
+```
+
+`Slapback` repeats the sound once, `seconds` later at `level`, so its tail is
+the delay. The first echo of a short sound comes after the voice's sound has
+ended, and the voice stays alive until it has played.
 
 - Its fields are its parameters. Scene files save them and the Inspector
   shows them, with `scene_hints` as for a component.

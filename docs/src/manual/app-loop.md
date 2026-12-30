@@ -170,8 +170,8 @@ process, which the runner also does, and is safe to call from any thread:
 {{#include ../../snippets/app-loop.zig:time}}
 ```
 
-`enginex.c` is four C headers of the engine: stb_image, stb_image_write,
-stb_truetype and dr_mp3. A tool that writes images calls them
+`enginex.c` is five C libraries of the engine: stb_image, stb_image_write,
+stb_truetype, stb_vorbis and dr_mp3. A tool that writes images calls them
 directly:
 
 ```zig

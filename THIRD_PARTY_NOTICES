@@ -61,8 +61,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-stb_image, stb_image_write and stb_truetype
-Vendored in `third_party/stb/`. In every build.
+stb_image, stb_image_write, stb_truetype and stb_vorbis
+Vendored in `third_party/stb/`. In every build. stb_vorbis is v1.25 from
+nothings/stb at commit 033efa1bcb750136ac98e997d53833b758e0089b, unchanged.
 ==============================================================================
 
 This software is available under 2 licenses -- choose whichever you prefer.

@@ -964,11 +964,11 @@ What an `SteerAgent` wants: go to, run from or wander. The target is `target` wh
 
 ## AudioSource
 
-A sound or a stream that a scene file starts. The file name decides which: `.mp3` streams, `.wav` plays as a sound. It has no position: the sound is heard the same everywhere. A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again), to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop ends. The system that applies it runs in the `.update` phase of a world that `Mixer.install` was called on. Changing `volume_db` or the parameters of `mixer` while it plays takes effect on the next tick; `asset`, `loop` and `bus` apply when the voice starts. Destroying the entity or removing the component stops the voice.
+A sound or a stream that a scene file starts. The size of the file decides which: a file over `stream_threshold_bytes` streams and a smaller one plays as a sound. It has no position: the sound is heard the same everywhere. A game starts and stops it through `playing`: set it to true to play (a sound that ended plays again), to false to stop. It starts as `play_on_start` (or true, when the game set it before the first tick), and goes false by itself when a sound that does not loop ends. The system that applies it runs in the `.update` phase of a world that `Mixer.install` was called on. Changing `volume_db` or the parameters of `mixer` while it plays takes effect on the next tick; `asset`, `loop` and `bus` apply when the voice starts. Destroying the entity or removing the component stops the voice.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `asset` | string | `""` | A `.wav` or `.mp3` file below the asset root. |
+| `asset` | string | `""` | A `.wav`, `.mp3` or `.ogg` file below the asset root. |
 | `volume_db` | f32 | `0` | Volume in dB. 0 plays the file at its own level and negative values are quieter. The Inspector allows -80 to 12. |
 | `loop` | bool | `false` | Play again from the start when the file ends. A looping source keeps `playing` true. |
 | `play_on_start` | bool | `true` | Start playing on the first tick. False waits for the game to set `playing`. |

@@ -22,11 +22,11 @@ const Tone = struct {
 
     pub const scene_skip = .{"low"};
 
-    pub fn process(t: *Tone, block: []f32, channels: u32) void {
-        const k = 1 - @exp(-2 * std.math.pi * t.cutoff_hz / audio.rate);
+    pub fn process(t: *Tone, block: []f32, o: audio.ProcessOptions) void {
+        const k = 1 - @exp(-2 * std.math.pi * t.cutoff_hz / @as(f32, @floatFromInt(o.sample_rate)));
         var f: usize = 0;
-        while (f + channels <= block.len) : (f += channels) {
-            for (0..@min(channels, 2)) |ch| {
+        while (f + o.channels <= block.len) : (f += o.channels) {
+            for (0..@min(o.channels, 2)) |ch| {
                 t.low[ch] += (block[f + ch] - t.low[ch]) * k;
                 block[f + ch] = t.low[ch];
             }
@@ -43,16 +43,16 @@ fn run(o: struct { files: *const e.fileio.AssetFiles, name: []const u8, chains: 
     const own: []const audio.Effect = &.{ audio.Effect.of(Tone, &tone), .{ .reverb = .{} }, .{ .compressor = .{} } };
     for (sounds, 0..) |name, i| {
         var buf: [96]u8 = undefined;
-        const snd = audio.Sound.load(o.files, try std.mem.print(&buf, "audio/sfx/{s}.wav", .{name})) orelse return error.MissingSound;
+        const snd = try audio.Sound.load(o.files, try std.mem.print(&buf, "audio/sfx/{s}.wav", .{name}));
         const effects: []const audio.Effect = if (!o.chains) &.{} else if (i < 4) own else own[0..1];
         _ = mx.play(snd, .{ .loop = true, .volume_db = -12, .bus = if (i < 10) .sfx else .ambience, .effects = effects }) orelse return error.NoVoice;
     }
     for ([_][]const u8{ "audio/music/title.mp3", "audio/music/amb_mine.mp3" }) |rel| {
-        _ = mx.stream(audio.StreamData.load(o.files, rel) orelse return error.MissingStream, .{ .volume_db = -6 }) orelse return error.NoVoice;
+        _ = mx.stream(try audio.StreamData.load(o.files, rel), .{ .volume_db = -6 }) orelse return error.NoVoice;
     }
     var out: [block_frames * 2]f32 = undefined;
-    const blocks = seconds * audio.rate / block_frames;
-    for (0..audio.rate / block_frames) |_| mx.mix(&out, 2);
+    const blocks = seconds * audio.default_sample_rate / block_frames;
+    for (0..audio.default_sample_rate / block_frames) |_| mx.mix(&out, 2);
     const t0 = stm.now();
     var peak: f32 = 0;
     for (0..blocks) |_| {
