@@ -75,7 +75,8 @@ more. A code point that was not baked, such as one above 255 or above the
 font has no glyph for draws the font's missing glyph, which is often an empty
 box or nothing. A run with no graphics device,
 such as `--headless` or a test, bakes nothing and draws nothing, and
-`FontVar.measure` then gives half the size for each byte.
+`FontVar.measure` then gives half the size for each byte and
+`text.lineHeight` gives the size.
 
 ## Drawing
 

@@ -6,8 +6,6 @@
 const e = @import("enginex");
 const std = @import("std");
 
-const m = e.math;
-const text = e.text;
 const render3d = e.render3d;
 const Transform3D = e.transform.Transform3D;
 
@@ -29,7 +27,6 @@ pub const Game = struct {
     pub const components = .{ Mover, e.physics3d.Layers(Layer).Collider3D };
 
     map: e.input.ActionMap(Act) = .{},
-    font: text.FontVar,
     gpa: std.mem.Allocator,
 
     pub fn install(ctx: *e.app.Ctx) !void {
@@ -41,7 +38,7 @@ pub const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .font = .{ .font = o.ctx.assets.fonts.loadUpTo("fonts/Cinzel.ttf", 126) }, .gpa = o.gpa };
+        g.* = .{ .gpa = o.gpa };
         return g;
     }
 
@@ -58,11 +55,6 @@ pub const Game = struct {
         g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) ctx.quit(0);
         push(ctx.world, dt, .{ .x = g.map.axis(.left, .right), .z = g.map.axis(.forward, .back) });
-    }
-
-    pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
-        const style: text.Style = .{ .font = &g.font, .size = 24, .color = m.Color.hex("d8d3c4"), .outline_size = 4, .outline_color = m.Color.rgba(0, 0, 0, 0.8) };
-        _ = text.drawLine(ctx.gfx.layer("hud"), style, m.v2(20, 16), "Arrow keys or WASD move the cube", null);
     }
 };
 

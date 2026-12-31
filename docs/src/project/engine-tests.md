@@ -42,6 +42,7 @@ request.
 | `test-hero3d-live` | Check of the loading frame and a real-time run of hero3d (window and GPU) |
 | `test-hero3d-render` | Rendered check of hero3d: the drawn run gives the pinned hashes, and a real-time run loads (window and GPU) |
 | `test-hero3d-shadow-bias` | Rendered check of shadow bias in metres (offscreen by default) |
+| `test-hud` | Rendered check of the UI at three window sizes, each with fractional and integer scale: anchored panels and a nested one cover their rectangles, labels sit in their text boxes at their alignment, an image, a nine-slice panel and a border (window and GPU) |
 | `test-ik` | Only the IK tests (solvers on a skeleton, constraints on animated entities, foot placement on physics ground) |
 | `test-init` | Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU) |
 | `test-install` | Install the CLI, run `enginex init`, run the game: only enginex is installed and no 3D library is built (needs the network) |
@@ -75,6 +76,7 @@ request.
 | `test-steering` | Only the steering tests (neighbour grid, ORCA avoidance, goals, a door with nav paths) |
 | `test-steering2d` | Headless check of the steering example with 0 and 4 workers |
 | `test-tiles2d` | Rendered check of tile maps: every cell shows its tile of the atlas, a zoomed view records only the cells it sees, painted cells, draw order with sprites, and the lit and plain paths (window and GPU) |
+| `test-ui` | Only the UI tests (anchors, element sizes, draw order, pause, scene files) |
 
 ## Rendered 3D checks
 
@@ -153,6 +155,7 @@ request.
 | `courier-check` | Run the checks, benches and probes of courier: zig build courier-check -- &lt;flags&gt; |
 | `culling2d-check` | Run the checks, benches and probes of culling2d: zig build culling2d-check -- &lt;flags&gt; |
 | `docs-check` | Fail, naming the page, when a generated guide page in docs/src differs from what docs-gen writes |
+| `hud-check` | Run the checks, benches and probes of hud: zig build hud-check -- &lt;flags&gt; |
 | `lights2d-check` | Run the checks, benches and probes of lights2d: zig build lights2d-check -- &lt;flags&gt; |
 | `mesh2d-check` | Run the checks, benches and probes of mesh2d: zig build mesh2d-check -- &lt;flags&gt; |
 | `nav2d-check` | Run the checks, benches and probes of nav2d: zig build nav2d-check -- &lt;flags&gt; |
@@ -201,6 +204,7 @@ request.
 | `hero3d` | Run the 3D example (window) |
 | `hero3d-hash` | Print the hero3d autopilot hash and state hash (seeds 1 and 7) to compare machines |
 | `hero3d-nav-bake` | Bake hero3d's level to assets/3d/hero3d.navmesh |
+| `hud` | Run the UI example: a HUD of anchored panels, images and labels (window) |
 | `init` | Write a new game: zig build init -- --2d &lt;dir&gt; \| --3d &lt;dir&gt; [--engine-path &lt;dir&gt;] [--force] |
 | `install` | Copy build artifacts to prefix path |
 | `install-examples` | Build and install every example and tool into zig-out/bin (slow: Jolt, Recast, FSR2) |

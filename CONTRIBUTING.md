@@ -138,6 +138,7 @@ Each feature has one example that shows the current way to use it.
 | `Parallax2D`, `SpriteAnimator2D` on a packed atlas, tweens, timers, unscaled time | courier                  |
 | 2D lights                                                            | lights2d                              |
 | `TileMap2D`, tile sets                                               | tiles2d                               |
+| `UiNode`, `Panel`, `Image`, `Label`                                  | hud                                   |
 | `GpuParticles2D`                                                     | particles2d                           |
 | 2D meshes, SMAA in 2D                                                | mesh2d                                |
 | 2D culling                                                           | culling2d                             |

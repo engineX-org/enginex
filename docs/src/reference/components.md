@@ -1078,3 +1078,54 @@ Rules that each run their actions after a wait, once or again and again. Each ru
 | `rules` | list of at most 4 Rule | `.{}` | Each waits on its own. |
 | `timers` | [4]u32 | `.{ 0, 0, 0, 0 }` | The id of the timer of each rule, 0 before it starts. A scene saved while the game runs holds it. |
 | `runs` | [4]u32 | `.{ 0, 0, 0, 0 }` | How many times each rule has run. A scene saved while the game runs holds it, so a loaded rule runs only the times it has left. |
+
+## UiNode
+
+Places an element. The element's `anchor` point sits on the same point of the parent's rectangle, moved by `offset`: a `bottom_right` element with an offset of -16, -16 has its bottom right corner 16 units in from the parent's. The parent's rectangle is that of the `UiNode` the entity's `ChildOf` names, or the canvas when it names none. A `Panel`, `Image` or `Label` on an entity without a `UiNode` is placed as a `UiNode` with its defaults.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `anchor` | Anchor (`.top_left`, `.top`, `.top_right`, `.left`, `.center`, `.right`, `.bottom_left`, `.bottom`, `.bottom_right`) | `.top_left` | The point of the element that sits on the same point of the parent's rectangle. |
+| `offset` | Vec2 | `.{ 0, 0 }` | Canvas units from the anchor point, y down. |
+| `size` | Vec2 | `.{ 0, 0 }` | Width and height in canvas units. 0 on an axis takes the size of what the entity draws on it: the lines of its `Label` or the texels of its `Image` (its `region`, else the whole texture), whichever is larger. |
+| `layer` | string | `"hud"` | The render graph layer the element draws into, a screen-space layer such as the `hud` of the `enginex init` templates. A name the graph lacks logs a warning and draws nothing. |
+| `visible` | bool | `true` | false hides the element and every element under it. |
+
+## Panel
+
+A filled rectangle over the element, with a border inside its edge. With a `texture` it draws the texture instead of the plain colour, cut in nine by `slice`: the corners keep their size in canvas units (one texel to one unit), the edges stretch along their length and the middle both ways.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `color` | Color | `.{ 0.08, 0.09, 0.12, 0.85 }` | The fill, or the tint of `texture`. |
+| `border` | f32 | `0` | Canvas units of the border, drawn inside the element's rectangle. 0 draws none. |
+| `border_color` | Color | `.{ 1, 1, 1 }` | The colour of `border`. |
+| `texture` | string | `""` | An image under the asset root; empty fills with `color`. |
+| `slice` | Slice | `.{ .left = 0, .top = 0, .right = 0, .bottom = 0 }` | The edges of `texture` that do not stretch. All 0 stretches the whole texture. |
+| `filter` | Filter (`.nearest`, `.linear`) | `.nearest` | `nearest` reads whole texels, for sharp pixel art; `linear` blends them. |
+
+## Image
+
+A texture over the element's rectangle, stretched to fill it.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `texture` | string | `""` | An image under the asset root. An empty path draws nothing. |
+| `region` | Rect | `.{ 0, 0, 0, 0 }` | The part of the texture to draw, in texels from its top left. A rect with no area is the whole texture. Its size is the element's size on an axis whose `UiNode.size` is 0. |
+| `color` | Color | `.{ 1, 1, 1 }` | Multiplies the colour of the texels. |
+| `filter` | Filter (`.nearest`, `.linear`) | `.nearest` | `nearest` reads whole texels, for sharp pixel art; `linear` blends them. |
+
+## Label
+
+Text in the element's rectangle. Lines split at `\n`; each is aligned on its own by `halign`, and the block of lines by `valign`. The text is not wrapped or cut: a long line runs past the rectangle.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `text` | string | `""` | The lines to draw, split at `\n`. Code changes it with `setText` or `print`, which give the label its own copy. |
+| `font` | string | `""` | A `.ttf` file under the asset root. Without one the label draws nothing. |
+| `size` | f32 | `24` | The height of a letter's em in canvas units. |
+| `color` | Color | `.{ 1, 1, 1 }` | The colour of the glyphs. |
+| `halign` | Align (`.left`, `.center`, `.right`) | `.left` | Where each line sits from left to right in the element. |
+| `valign` | VAlign (`.top`, `.center`, `.bottom`) | `.top` | Where the block of lines sits from top to bottom in the element. |
+| `outline_size` | f32 | `0` | Canvas units of an outline around the glyphs. 0 draws none. |
+| `outline_color` | Color | `.{ 0, 0, 0 }` | The colour of the outline. |

@@ -40,6 +40,7 @@ pub const examples = struct {
     pub const sprite2d: Example = .{ .name = "sprite2d", .check = true, .dir = "sprite2d", .profile = .@"2d" };
     pub const skel2d: Example = .{ .name = "skel2d", .check = true, .dir = "skel2d", .profile = .@"2d" };
     pub const tiles2d: Example = .{ .name = "tiles2d", .check = true, .dir = "tiles2d", .profile = .@"2d" };
+    pub const hud: Example = .{ .name = "hud", .check = true, .dir = "hud", .profile = .@"2d" };
 };
 
 /// One example through the same helper a user's game calls. The repository root is the working

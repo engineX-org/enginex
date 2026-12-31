@@ -1,0 +1,23 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "score box",
+            .components = .{
+                .UiNode = .{ .anchor = .top_right, .offset = .{ -16, 16 }, .size = .{ 220, 56 } },
+                .Panel = .{ .color = "10141cd9", .border = 2, .border_color = "e8e3d6" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "score",
+            .components = .{
+                .ChildOf = .{ .parent = 1 },
+                .UiNode = .{ .anchor = .center },
+                .Label = .{ .text = "Score 0", .font = "fonts/Cinzel.ttf", .size = 28, .halign = .center },
+                .ScoreText = .{},
+            },
+        },
+    },
+}

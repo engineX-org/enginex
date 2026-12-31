@@ -33,6 +33,7 @@ pub const sprite2d = @import("sprite2d.zig");
 pub const text = @import("text.zig");
 pub const tilemap2d = @import("tilemap2d.zig");
 pub const timer = @import("timer.zig");
+pub const ui = @import("ui/ui.zig");
 pub const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else @compileError("enginex.physics3d needs `.profile = .@\"3d\"` in build.zig");
 pub const nav3d = if (profile.has3d) @import("nav3d/nav3d.zig") else @compileError("enginex.nav3d needs `.profile = .@\"3d\"` in build.zig");
 pub const anim = @import("anim/anim.zig");
@@ -50,12 +51,13 @@ pub const camera3d = if (profile.has3d) @import("camera3d.zig") else @compileErr
 pub const app = @import("app.zig");
 pub const scene = @import("scene/scene.zig");
 
-/// Installs the modules every game of the build's profile has and that need no settings: `timer.install` in every
-/// build, and `transform.install2D`, `camera2d.install` and `sprite2d.install` in a `2d` build or
+/// Installs the modules every game of the build's profile has and that need no settings: `timer.install` and
+/// `ui.install` in every build, and `transform.install2D`, `camera2d.install` and `sprite2d.install` in a `2d` build or
 /// `transform.install3D`, `camera3d.install` and `render3d.install` in a `3d` build. Physics, navigation, steering, animation and audio take settings
 /// or are not in every game, so a game installs them itself. The order of the calls does not matter.
 pub fn installDefaults(w: *ecs.World) void {
     timer.install(w);
+    ui.install(w);
     if (comptime profile.has3d) {
         transform.install3D(w);
         camera3d.install(w);
@@ -93,6 +95,7 @@ test {
     _ = @import("skel2d_tests.zig");
     _ = @import("sprite2d_tests.zig");
     _ = @import("tilemap2d_tests.zig");
+    _ = @import("ui/tests.zig");
     _ = @import("install_order_tests.zig");
     if (profile.has3d) _ = @import("install_order_tests3d.zig");
     _ = @import("particles2d_tests.zig");
