@@ -1,7 +1,8 @@
 //! Rules a scene file holds as components, so the editor writes them and changing one needs no rebuild. A rule
-//! is a trigger with a list of actions. `OnTouch` runs its actions when another entity starts to touch its own.
-//! `OnAction` and `OnAnimEvent` each hold a list of rules: one of `OnAction` runs when its input action is
-//! pressed, and one of `OnAnimEvent` when an animation of the entity sends its event.
+//! is a trigger with a list of actions, and each component holds a list of rules. One of `OnTouch` runs when
+//! another entity starts or stops touching its own, one of `OnAction` when its input action is pressed, one
+//! of `OnAnimEvent` when an animation of the entity sends its event, one of `OnStart` when the entity is
+//! loaded or spawned, and one of `OnTimer` after a wait.
 //!
 //!     behaviour.install(world, .{ .prefabs = ctx.prefabs });
 //!
@@ -9,32 +10,33 @@
 //!         Transform2D{ .pos = at },
 //!         physics2d.Body2D{ .kind = .static },
 //!         L.Collider2D{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
-//!         behaviour.OnTouch{ .other_has = scene.nameOf(Player), .actions = .init(&.{.{ .destroy = .{} }}) },
+//!         behaviour.OnTouch{ .rules = .init(&.{.{ .other_has = scene.nameOf(Player), .actions = .init(&.{.{ .destroy = .{} }}) }}) },
 //!     });
 //!
 //! In a scene or prefab file the same rule is
-//! `.OnTouch = .{ .other_has = "Player", .actions = .{ .{ .destroy = .{} } } }`.
+//! `.OnTouch = .{ .rules = .{ .{ .other_has = "Player", .actions = .{ .{ .destroy = .{} } } } } }`.
 //!
 //! Every action but `change_scene` names its entity: the entity of the rule, which is the default, the other
 //! one or an entity of the scene. An action can also change a field, play a timeline or play a sprite clip.
 //! Those go through `anim`, so the game calls `anim.install`:
 //!
-//!     behaviour.OnTouch{ .actions = .init(&.{
+//!     behaviour.OnTouch{ .rules = .init(&.{.{ .actions = .init(&.{
 //!         .{ .tween = .{ .target = .entity, .entity = door, .path = "Transform2D.pos.y", .to = .of(-64), .seconds = 0.5, .ease = .out_quad } },
 //!         .{ .play_clip = .{ .clip = "pressed" } },
-//!     }) }
+//!     }) }}) }
 //!
 //! `spawn` makes a prefab where its entity is, `play_sound` plays a sound file once and `change_scene` changes
 //! to another scene file once the tick is over:
 //!
-//!     behaviour.OnTouch{ .actions = .init(&.{
+//!     behaviour.OnTouch{ .rules = .init(&.{.{ .actions = .init(&.{
 //!         .{ .spawn = .{ .prefab = "prefabs/puff.scene" } },
 //!         .{ .play_sound = .{ .sound = "sfx/goal.wav" } },
 //!         .{ .change_scene = .{ .scene = "scenes/level2.scene" } },
-//!     }) }
+//!     }) }}) }
 //!
 //! The physics raises the touch: the entity needs a body and a collider, and its layer has to touch the
-//! other's. `physics2d.Event` and `physics3d.Event` say which pairs raise events.
+//! other's. `physics2d.Event` and `physics3d.Event` say which pairs raise events. A rule with `.on = .exit`
+//! runs when the touch ends.
 //!
 //! A door that opens when the player stands at it and presses `use`, and a step sound on a frame of a clip:
 //!
@@ -43,6 +45,13 @@
 //!
 //! `OnAction` reads the `input.Actions` of the world, which the game runner fills from the `input.ActionMap`
 //! fields of the game. `OnAnimEvent` reads the events of `anim`.
+//!
+//! A spawner that makes a prefab when its scene starts and then one every two seconds of game time:
+//!
+//!     behaviour.OnStart{ .rules = .init(&.{.{ .actions = .init(&.{.{ .spawn = .{ .prefab = "prefabs/bat.scene" } }}) }}) }
+//!     behaviour.OnTimer{ .rules = .init(&.{.{ .seconds = 2, .times = 0, .actions = .init(&.{.{ .spawn = .{ .prefab = "prefabs/bat.scene" } }}) }}) }
+//!
+//! `OnTimer` waits with the timers of `timer`, which `install` installs.
 const anim = @import("anim/anim.zig");
 const audio = @import("audio.zig");
 const ecs = @import("ecs/ecs.zig");
@@ -55,13 +64,15 @@ const registry = @import("scene/registry.zig");
 const report = @import("report.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
+const timer = @import("timer.zig");
 const transform = @import("transform.zig");
 
 const Entity = ecs.Entity;
 
 /// The entity an action changes: the entity of the rule, the other entity of its trigger, or the entity the
 /// action's `entity` field holds. The other entity is the one that touches the rule's. A rule of `OnAnimEvent`,
-/// and one of `OnAction` without `touching`, have none, and an action that names it is reported and does nothing.
+/// `OnStart` or `OnTimer`, and one of `OnAction` without `touching`, have none, and an action that names it is
+/// reported and does nothing.
 pub const Target = enum { self, other, entity };
 
 /// Destroys the target at the end of the phase.
@@ -416,36 +427,62 @@ const Run = struct {
     }
 };
 
-/// Runs its actions when another entity starts to touch this one: a trigger enter or a collision enter, in
-/// 2D or 3D. The entity needs a body and a collider.
+/// Rules that each run their actions when another entity starts to touch this one, or stops: a trigger or a
+/// collision, in 2D or 3D. The entity needs a body and a collider.
 pub const OnTouch = struct {
     pub const scene_group = "Behaviour";
     pub const scene_needs = .{ .install = @import("behaviour.zig"), .call = "behaviour.install" };
-    pub const scene_hints = .{ .other_has = .{ .pick = .component } };
 
-    /// The touch counts only when the other entity has the component of this name. Empty: any entity.
-    other_has: []const u8 = "",
-    /// Run in order.
-    actions: reflect.BoundedList(Action, 4) = .{},
+    pub const On = enum {
+        /// The tick the touch starts.
+        enter,
+        /// The tick the touch ends, once per touch.
+        exit,
+    };
+
+    pub const Rule = struct {
+        pub const scene_hints = .{ .other_has = .{ .pick = .component } };
+
+        on: On = .enter,
+        /// The touch counts only when the other entity has the component of this name. Empty: any entity.
+        other_has: []const u8 = "",
+        /// Run in order.
+        actions: reflect.BoundedList(Action, 4) = .{},
+    };
+
+    /// Each runs on its own touch, in order. Several can have the same `on`.
+    rules: reflect.BoundedList(Rule, 4) = .{},
 
     pub fn onTriggerEnter(t: *OnTouch, go: ecs.GameObject, other: ecs.GameObject) void {
-        t.touched(go, other);
+        t.touched(.{ .go = go, .other = other, .on = .enter });
+    }
+
+    pub fn onTriggerExit(t: *OnTouch, go: ecs.GameObject, other: ecs.GameObject) void {
+        t.touched(.{ .go = go, .other = other, .on = .exit });
     }
 
     pub fn onCollisionEnter(t: *OnTouch, go: ecs.GameObject, other: ecs.GameObject) void {
-        t.touched(go, other);
+        t.touched(.{ .go = go, .other = other, .on = .enter });
     }
 
-    fn touched(t: *const OnTouch, go: ecs.GameObject, other: ecs.GameObject) void {
-        const w = go.world();
+    pub fn onCollisionExit(t: *OnTouch, go: ecs.GameObject, other: ecs.GameObject) void {
+        t.touched(.{ .go = go, .other = other, .on = .exit });
+    }
+
+    fn touched(t: *const OnTouch, o: struct { go: ecs.GameObject, other: ecs.GameObject, on: On }) void {
+        const w = o.go.world();
         const b = w.resource(Behaviour) orelse return;
-        if (!b.otherFits(.{ .w = w, .trigger = "OnTouch", .other_has = t.other_has, .other = other.entity() })) return;
-        var run: Run = .{ .w = w, .b = b, .trigger = "OnTouch", .self = go.entity(), .other = other.entity() };
-        run.actions(t.actions.slice());
+        for (t.rules.slice()) |*rule| {
+            if (rule.on != o.on) continue;
+            if (!b.otherFits(.{ .w = w, .trigger = "OnTouch", .other_has = rule.other_has, .other = o.other.entity() })) continue;
+            var run: Run = .{ .w = w, .b = b, .trigger = "OnTouch", .self = o.go.entity(), .other = o.other.entity() };
+            run.actions(rule.actions.slice());
+        }
     }
 
     pub fn sceneNotes(t: *const OnTouch, w: *ecs.World, e: Entity, out: *registry.Notes) void {
-        Action.notes(.{ .list = t.actions.slice(), .w = w, .e = e, .out = out, .other = true });
+        if (t.rules.len == 0) out.problem("no rules: the component does nothing", .{});
+        for (t.rules.slice(), 0..) |*rule, i| Action.notes(.{ .list = rule.actions.slice(), .w = w, .e = e, .out = out, .other = true, .rule = i });
         const b = w.resource(Behaviour) orelse return;
         b.noteBodies(w, e, out);
     }
@@ -613,8 +650,123 @@ pub const OnAnimEvent = struct {
     }
 };
 
+/// Rules that each run their actions once, when the entity is loaded with its scene or spawned: in the first
+/// update of the world that has the entity, after the systems of `.update`. A rule has no other entity.
+pub const OnStart = struct {
+    pub const scene_group = "Behaviour";
+    pub const scene_needs = .{ .install = @import("behaviour.zig"), .call = "behaviour.install" };
+    pub const scene_hints = .{ .ran = .{ .hidden = true } };
+
+    pub const Rule = struct {
+        /// Run in order.
+        actions: reflect.BoundedList(Action, 4) = .{},
+    };
+
+    /// Run in order.
+    rules: reflect.BoundedList(Rule, 4) = .{},
+    /// The rules have run. A scene saved after that holds it, so `scene.reload` and a load of that file do
+    /// not run them again.
+    ran: bool = false,
+
+    pub fn start(t: *OnStart, go: ecs.GameObject) void {
+        const w = go.world();
+        const b = w.resource(Behaviour) orelse return;
+        if (t.ran) return;
+        t.ran = true;
+        for (t.rules.slice()) |*rule| {
+            var run: Run = .{ .w = w, .b = b, .trigger = "OnStart", .self = go.entity() };
+            run.actions(rule.actions.slice());
+        }
+    }
+
+    pub fn sceneNotes(t: *const OnStart, w: *ecs.World, e: Entity, out: *registry.Notes) void {
+        if (t.rules.len == 0) out.problem("no rules: the component does nothing", .{});
+        for (t.rules.slice(), 0..) |*rule, i| Action.notes(.{ .list = rule.actions.slice(), .w = w, .e = e, .out = out, .other = false, .rule = i });
+    }
+};
+
+/// Rules that each run their actions after a wait, once or again and again. Each rule has a `timer.Timer` of
+/// its own, which starts in the first update of the world that has the entity and ends with the entity or
+/// the component. A rule runs in the tick its timer fires, in `.update`, in the set `.time`, and has no
+/// other entity. The timers send no `timer.Fired`.
+pub const OnTimer = struct {
+    pub const scene_group = "Behaviour";
+    pub const scene_needs = .{ .install = @import("behaviour.zig"), .call = "behaviour.install" };
+    pub const scene_hints = .{ .timers = .{ .hidden = true }, .runs = .{ .hidden = true } };
+
+    pub const Rule = struct {
+        pub const scene_hints = .{ .seconds = .{ .min = 0, .step = 0.1 } };
+
+        /// Seconds before the first run, and between two runs. 0 runs on every tick that has time to step.
+        seconds: f32 = 0,
+        /// How many times the rule runs. 0 runs until the entity or the component goes.
+        times: u32 = 1,
+        /// `.scaled` waits in game time, which `time_scale` slows and a pause stops. `.unscaled` waits in
+        /// real time, through both.
+        clock: timer.Clock = .scaled,
+        /// Run in order.
+        actions: reflect.BoundedList(Action, 4) = .{},
+    };
+
+    /// Each waits on its own.
+    rules: reflect.BoundedList(Rule, max_rules) = .{},
+    /// The id of the timer of each rule, 0 before it starts. A scene saved while the game runs holds it.
+    timers: [max_rules]u32 = @splat(0),
+    /// How many times each rule has run. A scene saved while the game runs holds it, so a loaded rule runs
+    /// only the times it has left.
+    runs: [max_rules]u32 = @splat(0),
+
+    const max_rules = 4;
+
+    fn runDue(w: *ecs.World) void {
+        const b = w.resource(Behaviour) orelse return;
+        const timers = w.resource(timer.Timers).?;
+        b.waiting.clearRetainingCapacity();
+        var it = w.query(.{*OnTimer}).chunks();
+        while (it.next()) |ch| for (ch.entities(), ch.slice(OnTimer)) |e, *on| {
+            for (on.rules.slice(), 0..) |*rule, i| {
+                if (rule.times != 0 and on.runs[i] >= rule.times) continue;
+                if (on.timers[i] == 0 or std.sort.binarySearch(Behaviour.RuleTimer, b.rule_timers.items, on.timers[i], Behaviour.RuleTimer.order) == null) {
+                    on.timers[i] = timers.after(.{ .seconds = rule.seconds, .times = if (rule.times == 0) 0 else rule.times - on.runs[i], .clock = rule.clock, .send = false });
+                    b.rule_timers.append(std.heap.c_allocator, .{ .id = on.timers[i], .ran_before = on.runs[i] }) catch @panic("behaviour: out of memory");
+                }
+                b.waiting.append(std.heap.c_allocator, .{ .id = on.timers[i], .entity = e, .rule = i }) catch @panic("behaviour: out of memory");
+            }
+        };
+        std.mem.sort(Behaviour.Waiting, b.waiting.items, {}, Behaviour.Waiting.before);
+        var kept: usize = 0;
+        for (b.rule_timers.items) |made| {
+            const found = std.sort.binarySearch(Behaviour.Waiting, b.waiting.items, made.id, Behaviour.Waiting.order) orelse {
+                timers.cancel(made.id);
+                continue;
+            };
+            const at = b.waiting.items[found];
+            const on = w.get(OnTimer, at.entity).?;
+            const rule = &on.rules.buf[at.rule];
+            const due = made.ran_before + (timers.firedCount(made.id) orelse 0);
+            while (on.runs[at.rule] < due) {
+                on.runs[at.rule] += 1;
+                var run: Run = .{ .w = w, .b = b, .trigger = "OnTimer", .self = at.entity };
+                run.actions(rule.actions.slice());
+            }
+            if (rule.times != 0 and on.runs[at.rule] >= rule.times) continue;
+            b.rule_timers.items[kept] = made;
+            kept += 1;
+        }
+        b.rule_timers.shrinkRetainingCapacity(kept);
+    }
+
+    pub fn sceneNotes(t: *const OnTimer, w: *ecs.World, e: Entity, out: *registry.Notes) void {
+        if (t.rules.len == 0) out.problem("no rules: the component does nothing", .{});
+        for (t.rules.slice(), 0..) |*rule, i| {
+            if (rule.seconds < 0) out.problem("rules[{d}]: seconds is below 0: the rule runs on every tick", .{i});
+            Action.notes(.{ .list = rule.actions.slice(), .w = w, .e = e, .out = out, .other = false, .rule = i });
+        }
+    }
+};
+
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{ OnTouch, OnAction, OnAnimEvent };
+pub const components = .{ OnTouch, OnAction, OnAnimEvent, OnStart, OnTimer };
 
 const Behaviour = struct {
     reg: *const registry.Registry,
@@ -625,15 +777,42 @@ const Behaviour = struct {
     touching: std.ArrayList(Pair) = .empty,
     seen_updates: std.ArrayList(u64) = .empty,
     sent: std.ArrayList(Sent) = .empty,
+    rule_timers: std.ArrayList(RuleTimer) = .empty,
+    waiting: std.ArrayList(Waiting) = .empty,
 
     const Pair = struct { self: Entity, other: Entity };
 
     const Sent = struct { entity: Entity, name: []const u8 };
 
+    const RuleTimer = struct {
+        id: u32,
+        ran_before: u32,
+
+        fn order(id: u32, item: RuleTimer) std.math.Order {
+            return std.math.order(id, item.id);
+        }
+    };
+
+    const Waiting = struct {
+        id: u32,
+        entity: Entity,
+        rule: usize,
+
+        fn before(_: void, a: Waiting, b: Waiting) bool {
+            return a.id < b.id;
+        }
+
+        fn order(id: u32, item: Waiting) std.math.Order {
+            return std.math.order(id, item.id);
+        }
+    };
+
     pub fn deinit(b: *Behaviour) void {
         b.touching.deinit(std.heap.c_allocator);
         b.seen_updates.deinit(std.heap.c_allocator);
         b.sent.deinit(std.heap.c_allocator);
+        b.rule_timers.deinit(std.heap.c_allocator);
+        b.waiting.deinit(std.heap.c_allocator);
         b.reported.deinit(std.heap.c_allocator);
         b.next_scene.deinit(std.heap.c_allocator);
         b.next_rule.deinit(std.heap.c_allocator);
@@ -688,12 +867,15 @@ const Behaviour = struct {
 
 /// Makes the rules of `w` run. `prefabs` are the ones the scenes of the world load with; they must outlive
 /// the world. A `spawn` action reads its file through them, and `other_has` names a component of their
-/// registry. The `OnAction` rules run in `.update` with the game's systems, and the `OnAnimEvent` rules in
-/// the set `.react`, after the animation step. Calling it again does nothing.
+/// registry. The `OnAction` rules run in `.update` with the game's systems, the `OnAnimEvent` rules in the set
+/// `.react`, after the animation step, and the `OnTimer` rules in the set `.time`, after the timer step of
+/// `timer.install`, which this calls. `OnTouch` and `OnStart` are scripts. Calling it again does nothing.
 pub fn install(w: *ecs.World, o: struct { prefabs: *scene.Prefabs }) void {
     if (!w.firstInstall(@This())) return;
     w.insertResource(Behaviour{ .reg = o.prefabs.reg, .prefabs = o.prefabs });
     w.addEvents(anim.Event);
+    timer.install(w);
+    w.addSystemIn(.update, .time, "behaviour_timers", OnTimer.runDue);
     w.addSystemIn(.update, .game, "behaviour_actions", OnAction.runPressed);
     w.addSystemIn(.update, .react, "behaviour_anim_events", OnAnimEvent.runSent);
     const picks = pick.Table.of(w);

@@ -50,6 +50,9 @@ pub const Timer = struct {
     clock: Clock = .scaled,
     /// A number of the game's, handed back in `Fired`.
     tag: u32 = 0,
+    /// False keeps the firings out of `ecs.Events(Fired)`: the code that made the timer asks `Timers.firedCount`.
+    /// The timers of the `behaviour.OnTimer` rules are made so, and a game's readers never see them.
+    send: bool = true,
     /// What `Timers.cancel` takes. `Timers.after` sets it. A timer from a scene without one gets the next free id,
     /// in the order the timers were made, when the step first sees it; read it back from the component.
     id: u32 = 0,
@@ -74,7 +77,15 @@ pub const Fired = struct {
 };
 
 const Cancel = struct { id: u32, tries: u8 = 0 };
-const Item = struct { e: Entity, t: *Timer, ended: bool = false };
+const Item = struct {
+    e: Entity,
+    t: *Timer,
+    ended: bool = false,
+
+    fn order(id: u32, item: Item) std.math.Order {
+        return std.math.order(id, item.t.id);
+    }
+};
 
 /// The resource `install` adds: it makes and cancels timers.
 pub const Timers = struct {
@@ -96,12 +107,20 @@ pub const Timers = struct {
 
     /// Makes a timer on an entity of its own, which exists after the next sync point. Its time counts from the
     /// tick it was made in. The result is what `cancel` takes.
-    pub fn after(t: *Timers, o: struct { seconds: f32, tag: u32 = 0, times: u32 = 1, clock: Clock = .scaled }) u32 {
+    pub fn after(t: *Timers, o: struct { seconds: f32, tag: u32 = 0, times: u32 = 1, clock: Clock = .scaled, send: bool = true }) u32 {
         const id = t.next_id;
         t.next_id += 1;
         var cmd = t.world.commands();
-        cmd.spawn(.{Timer{ .seconds = o.seconds, .times = o.times, .clock = o.clock, .tag = o.tag, .id = id, .own_entity = true, .born = t.steps - @intFromBool(t.stepped) + 1 }});
+        cmd.spawn(.{Timer{ .seconds = o.seconds, .times = o.times, .clock = o.clock, .tag = o.tag, .send = o.send, .id = id, .own_entity = true, .born = t.steps - @intFromBool(t.stepped) + 1 }});
         return id;
+    }
+
+    /// How many times the timer `id` has fired, the firings of this tick's step among them. Null before the
+    /// step of the tick has run, for a timer the step has not seen yet and for one that ended in an earlier tick.
+    pub fn firedCount(t: *const Timers, id: u32) ?u32 {
+        if (!t.stepped) return null;
+        const at = std.sort.binarySearch(Item, t.items.items, id, Item.order) orelse return null;
+        return t.items.items[at].t.fired;
     }
 
     /// Ends the timer `id` (what `after` returned, or the `id` of a `Timer`) when the step next runs, without a
@@ -202,7 +221,7 @@ fn step(w: *ecs.World) void {
         while (tm.elapsed + eps >= tm.seconds) {
             tm.fired += 1;
             const last = tm.times != 0 and tm.fired >= tm.times;
-            events.send(.{ .entity = it.e, .id = tm.id, .tag = tm.tag, .count = tm.fired, .last = last });
+            if (tm.send) events.send(.{ .entity = it.e, .id = tm.id, .tag = tm.tag, .count = tm.fired, .last = last });
             if (last) {
                 end(w, it);
                 break;

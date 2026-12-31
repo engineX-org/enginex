@@ -15,3 +15,7 @@ test "behaviour: 3D: a rule that names a component the game lacks never runs and
 test "behaviour: 3D: a touch spawns a prefab at the rule's entity plus the offset and another where the other entity is; they have no parent, join the scene of the rule, are not saved and go when the scene changes" {
     try Rules(.@"3d").spawning();
 }
+
+test "behaviour: 3D: an exit rule runs once when the player stops touching the seed, after the enter rule, with the player as its other entity; an entity without the component runs neither" {
+    try Rules(.@"3d").leaving();
+}

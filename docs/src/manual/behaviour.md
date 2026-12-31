@@ -2,11 +2,13 @@
 
 A rule is a component that makes something happen in the game with no code of
 its own. It has a trigger and a list of actions, and runs the actions when the
-trigger happens. `enginex.behaviour` has three components: `OnTouch` is a rule
-that runs when another entity starts to touch its entity. `OnAction` holds
-rules that run when an input action is pressed, and `OnAnimEvent` rules that
-run when an animation of the entity sends an event. A rule lives in a scene or
-prefab file, so the editor writes it and a change to it needs no rebuild.
+trigger happens. `enginex.behaviour` has five components, and each holds a list
+of rules. The rules of `OnTouch` run when another entity starts or stops
+touching its entity. Those of `OnAction` run when an input action is pressed,
+and those of `OnAnimEvent` when an animation of the entity sends an event. Those
+of `OnStart` run when the entity is loaded or spawned, and those of `OnTimer`
+after a wait. A rule lives in a scene or prefab file, so the editor writes it
+and a change to it needs no rebuild.
 
 ## A touch rule in a scene
 
@@ -14,10 +16,12 @@ prefab file, so the editor writes it and a change to it needs no rebuild.
 {{#include ../../snippets/behaviour.scene}}
 ```
 
-The seed goes when an entity with a `Player` component touches it.
+The seed goes when an entity with a `Player` component touches it. Each rule of
+`.rules` has these fields:
 
 | Field | What it holds |
 | --- | --- |
+| `.on` | `.enter`, the default, runs the rule when the touch starts. `.exit` runs it when the touch ends. |
 | `.other_has` | The name of a component, as scene files write it. The rule runs only when the other entity has it. Empty: any entity. |
 | `.actions` | Up to four actions, run in order. |
 
@@ -34,23 +38,38 @@ The physics raises the touch, so three things have to be there:
   that is not static. [2D physics](physics-2d.md) and [3D
   physics](physics-3d.md) list the pairs.
 
-A rule on a prefab reaches every instance, and an instance overrides `.actions`
-or `.other_has` as it overrides any field.
+A rule on a prefab reaches every instance. An instance overrides `.rules` as it
+overrides any field, and then holds the whole list.
 
 ## Triggers
 
 | Component | A rule runs its actions when | The other entity |
 | --- | --- | --- |
-| `OnTouch` | Another entity starts to touch this one. | The entity that touched it. |
+| `OnTouch` | Another entity starts to touch this one, or stops. | The entity that touched it. |
 | `OnAction` | Its input action is pressed. | With `.touching`, the entity that touches this one. Without it, none. |
 | `OnAnimEvent` | An animation of this entity sends its event. | None. |
+| `OnStart` | This entity is loaded or spawned. | None. |
+| `OnTimer` | Its wait is over. | None. |
 
-`OnTouch` is one rule. `OnAction` and `OnAnimEvent` hold up to four in `.rules`,
-each with its own name and its own `.actions`, so one entity reacts to several
-input actions and several events. Rules run in the order of the list, and two
-rules can have the same name. Every rule runs its `.actions` the same way, and
+Each component holds up to four rules in `.rules`, each with its own trigger
+fields and its own `.actions`, so one entity reacts to several input actions,
+events or waits. Rules run in the order of the list, and two rules can have the
+same trigger. Every rule runs its `.actions` the same way, and
 [Actions](#actions) describes them. An action whose `.target` is `.other` in a
 rule with no other entity does nothing and is reported once.
+
+### The end of a touch
+
+This pad opens a door while the player stands on it. Its first rule runs when
+the player starts to touch it, and its second when the player leaves:
+
+```zig
+{{#include ../../snippets/behaviour_time.scene:pad}}
+```
+
+An `.exit` rule runs once for each touch that ends, in the tick the physics
+reports the end. The entity that left is the `.other` of its actions.
+`.other_has` is checked when the touch ends.
 
 ### An input action
 
@@ -115,6 +134,62 @@ entity:
 A rule runs once for each event, in the tick in which the animation sends
 it, after the animation step. A looping clip sends its event on every pass, so
 the rule runs on every pass. The game calls `anim.install`.
+
+### The start of an entity and a timer
+
+This spawner makes a puff when its scene starts and one every half second. After
+two seconds it destroys itself, which ends both waits:
+
+```zig
+{{#include ../../snippets/behaviour_time.scene:spawner}}
+```
+
+A rule of `OnStart` has only `.actions`. The rules run once for each entity, in
+the first update of the world that has the entity, after the systems of
+`.update`, where scripts run:
+
+- An entity of a scene runs them in the first tick after the scene loads. A
+  scene that loads again, as `ctx.scenes.change` and `ctx.reloadScene` load it,
+  makes new entities, and they run them again.
+- An entity made from a prefab runs them in the first update after it is made,
+  whether code or a `.spawn` action made it. Each instance runs them once.
+- `e.scene.reload` keeps what the entities of a scene hold, so they do not run
+  the rules again. The component saves that its rules ran in `.ran`, and a
+  scene file saved while the game runs holds it.
+- The editor does not tick the game while it edits, so no rule runs there.
+  Play builds the game from the scene, and the rules run in the first tick of
+  Play.
+- While the set `.game` is paused the rules wait, as scripts do.
+
+Each rule of an `OnTimer` has these fields:
+
+| Field | What it holds |
+| --- | --- |
+| `.seconds` | The wait before the first run, and between two runs. |
+| `.times` | How many times the rule runs, 1 by default. 0 runs it until the entity or the component goes. |
+| `.clock` | `.scaled`, the default, waits in game time. `.unscaled` waits in real time. |
+| `.actions` | Up to four actions, run in order. |
+
+Each rule waits with a timer of its own, as [Time, timers and
+pause](time.md#timers) describes:
+
+- The wait starts in the first update of the world that has the entity. At 60
+  ticks a second a rule of 0.5 s on an entity of the start scene runs in tick
+  30, and a repeating one again every 30 ticks.
+- A rule runs in the tick its timer fires, in `.update`, in the set `.time`,
+  after the timer step and before `.game`.
+- A `.scaled` rule waits in game time. `time_scale` slows it, and it stops
+  while the world is paused, whatever sets the pause names.
+- An `.unscaled` rule goes on through a time scale and a pause, and runs its
+  actions in the pause.
+- A pause that names the set `.time` stops every timer, so no rule runs. The
+  waits go on from where they were when the pause ends.
+- The timers end with the entity or the component. `e.scene.reload` keeps
+  them, and a rule runs on the tick it would have.
+
+The timer of a rule is an `e.timer.Timer` on an entity of its own, made with
+`.send = false`. It sends no `e.timer.Fired`, so a system of the game that
+reads those events sees only the timers the game made.
 
 ## Actions
 
@@ -275,20 +350,33 @@ player is:
 {{#include ../../snippets/behaviour.zig:lever}}
 ```
 
-`OnTouch` is a script with the hooks `onTriggerEnter` and `onCollisionEnter`.
+A spawner whose timer rule waits in real time:
+
+```zig
+{{#include ../../snippets/behaviour.zig:spawner}}
+```
+
+`OnTouch` is a script with the hooks `onTriggerEnter`, `onTriggerExit`,
+`onCollisionEnter` and `onCollisionExit`, and `OnStart` one with `start`.
 A game that needs more than the actions offer writes its own component with
 those hooks, as [2D physics](physics-2d.md) shows. An entity can have both. In
-the same way a system that reads the action map or `ecs.EventReader(anim.Event)`
-does what `OnAction` and `OnAnimEvent` cannot.
+the same way a system that reads the action map, `ecs.EventReader(anim.Event)`
+or the `ecs.EventReader(timer.Fired)` of its own timers does what `OnAction`,
+`OnAnimEvent` and `OnTimer` cannot.
 
 ## In the editor
 
-Add component lists `OnTouch`, `OnAction` and `OnAnimEvent` under Behaviour.
+Add component lists `OnTouch`, `OnAction`, `OnAnimEvent`, `OnStart` and
+`OnTimer` under Behaviour.
 
-- `rules` of an `OnAction` and of an `OnAnimEvent` is a list, edited as
-  `actions` is: add a row for each rule, then fill its fields.
+- `rules` is a list, edited as `actions` is: add a row for each rule, then
+  fill its fields. The first row starts with the defaults of a rule, and each
+  later row as a copy of the row above it.
+- `on` of a rule of an `OnTouch` is a list of `enter` and `exit`.
 - `other_has` is picked from the components of the game, its own first. In a
   rule of an `OnAction` it shows while `touching` is on.
+- `seconds`, `times` and `clock` of a rule of an `OnTimer` are two numbers and
+  a list of `scaled` and `unscaled`.
 - `action` of a rule of an `OnAction` lists the input actions of the game.
 - `event` of a rule of an `OnAnimEvent` lists the events of the entity's
   animations: the event keys of the timeline of its `TimelinePlayer`, the frame
@@ -319,7 +407,8 @@ The Inspector notes what stops the rule from running:
 
 - The entity of an `OnTouch`, or of an `OnAction` with a `touching` rule, has
   no body or no collider.
-- An `OnAction` or an `OnAnimEvent` has no rules.
+- A component has no rules.
+- A rule of an `OnTimer` has `seconds` below 0.
 - A rule of an `OnAction` has no action, or one the game does not have.
 - A rule of an `OnAnimEvent` has no event, or one the animations of the entity
   do not send.
@@ -342,8 +431,7 @@ that rule never runs.
 
 ## What it does not do yet
 
-- There is no rule for the end of a touch, a timer, the start of a scene or the
-  release of an input action.
+- There is no rule for the release of an input action.
 - The condition is one component of the other entity.
 - A rule cannot send an event to game code.
 - Rules hold no game state such as a score.

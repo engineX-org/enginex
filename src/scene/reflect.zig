@@ -214,6 +214,8 @@ pub const Field = struct {
     un: ?*const UnionOps = null,
     dyn: ?*const DynamicOps = null,
     list: ?*const ListOps = null,
+    /// Structs: writes a value with every field at its declared default into `bytes`, the memory of the struct.
+    fresh: ?*const fn (bytes: []u8) void = null,
 
     /// How many items an array, slice or list holds in `bytes`, the memory of the field. 0 for other kinds.
     pub fn itemCount(f: *const Field, bytes: []const u8) usize {
@@ -1439,6 +1441,15 @@ fn defaultValue(T: type) T {
     return v;
 }
 
+fn freshOf(T: type) *const fn (bytes: []u8) void {
+    return struct {
+        fn set(bytes: []u8) void {
+            const v = defaultValue(T);
+            @memcpy(bytes[0..@sizeOf(T)], std.mem.asBytes(&v));
+        }
+    }.set;
+}
+
 fn listOps(T: type) *const ListOps {
     const S = struct {
         fn len(bytes: []const u8) usize {
@@ -1572,6 +1583,7 @@ pub fn describe(T: type, comptime name: []const u8, comptime hint: Hint) Field {
                 }
                 const fin = fs;
                 f.fields = &fin;
+                f.fresh = freshOf(T);
             },
             .@"union" => {
                 const info = @typeInfo(T).@"union";
