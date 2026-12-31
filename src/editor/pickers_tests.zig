@@ -136,10 +136,22 @@ const scene_text =
     \\        .{ .id = 7, .name = "dusk", .components = .{ .CanvasModulate = .{} } },
     \\        .{ .id = 8, .name = "walker", .components = .{ .Transform2D = .{ .pos = .{ 40, 40 } }, .NavAgent2D = .{} } },
     \\        .{ .id = 9, .name = "drone", .components = .{ .AudioSource = .{ .asset = "sfx/drone.wav", .mixer = .{ .effects = .{ .{ .reverb = .{ .on = true, .room = 0.55, .damping = 0.6, .wet = 0.08, .dry = 1 } }, .{ .custom = .{ .on = true, .effect = .{ .Echo = .{ .feedback = 0.4 } } } }, .none, .none } } } } },
+    \\        .{ .id = 10, .name = "pit", .components = .{ .OnStart = .{ .rules = .{ .{ .actions = .{ .{ .game = .{ .Fall = .{ .depth = 3, .into = "lava" } } } } } } } } },
     \\    },
     \\}
     \\
 ;
+
+const GivePoints = struct {
+    pub const scene_hints = .{ .from = .{ .pick = .component } };
+
+    points: u32 = 1,
+    from: []const u8 = "",
+
+    pub fn run(a: *const GivePoints, r: *behaviour.Run) void {
+        if (a.points == 0) r.fail("GivePoints", "it gives no points");
+    }
+};
 
 const Game = struct {
     world: ecs.World,
@@ -193,6 +205,7 @@ const Rig = struct {
 
     fn open() !*Rig {
         audio.registerEffect(Echo);
+        behaviour.registerAction(GivePoints);
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
         r.scratch = try Scratch.init();
@@ -1759,7 +1772,7 @@ test "editor: New component... finds the components tuple in a root file of any 
         .{ .source = "const components = .{A};\npub const parts = .{A};\npub const components = scene_types;", .want = null },
     };
     for (cases) |case| {
-        const got = try NewComponent.register(alloc, case.source, "X");
+        const got = try NewComponent.register(alloc, .{ .source = case.source, .list = "components", .entry = "X" });
         defer if (got) |text| alloc.free(text);
         if (case.want) |want| try expectEqualStrings(want, got.?) else try expect(got == null);
     }
@@ -1826,6 +1839,105 @@ test "editor: an OnTouch added in the Inspector takes a rule that picks its comp
     try expect(problem(&n, "no Collider2D: the body has no shape, so nothing touches this entity"));
     try expectEqual(@as(usize, 2), problems(&n));
     try expect(r.has("missing:OnTouch.rules[0].other_has"));
+}
+
+test "editor: a game action added to a rule in the Inspector is picked by the name of its type, shows its fields with a number and a pick, and is saved; an action the build lacks shows its name and its text, takes no edit, is noted, and is saved as the file had it after a copy of its entity" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    try doc.addComponent(.{ .ids = &.{4}, .comp = "OnTouch" });
+    r.select(4);
+    try r.click("list:OnTouch.rules");
+    try r.click("add:OnTouch.rules");
+    try r.click("list:OnTouch.rules[0].actions");
+    try r.click("add:OnTouch.rules[0].actions");
+    try r.click("variant:OnTouch.rules[0].actions[0]");
+    try expect(r.has("opt:send") and r.has("opt:game"));
+    try r.click("opt:game");
+    r.settle();
+    try expect(problem(&r.notes(4, "OnTouch"), "rules[0].actions[0]: no action: pick the one of the game the rule runs"));
+    try r.click("type:OnTouch.rules[0].actions[0]");
+    try expect(r.has("opt:none") and r.has("opt:GivePoints"));
+    try r.click("opt:GivePoints");
+    r.settle();
+    try expect(!problem(&r.notes(4, "OnTouch"), "rules[0].actions[0]: no action: pick the one of the game the rule runs"));
+    try r.typeInto("num:OnTouch.rules[0].actions[0].GivePoints.points", "5");
+    try r.click("pick:OnTouch.rules[0].actions[0].GivePoints.from");
+    try expect(r.has("opt:Lamp") and r.has("opt:Transform2D"));
+    try r.click("opt:Lamp");
+    r.settle();
+    const held = actionOf(r, 0).game.as(GivePoints).?;
+    try expectEqual(@as(u32, 5), held.points);
+    try expectEqualStrings("Lamp", held.from);
+
+    r.select(10);
+    try r.click("list:OnStart.rules");
+    try r.click("list:OnStart.rules[0].actions");
+    r.settle();
+    try expect(r.has("type:OnStart.rules[0].actions[0]") and r.has("unread:OnStart.rules[0].actions[0]"));
+    try expect(!r.has("num:OnStart.rules[0].actions[0].Fall.depth"));
+    try expect(problem(&r.notes(10, "OnStart"), "rules[0].actions[0]: this build has no action 'Fall': it is kept as the file has it and does not run"));
+    try doc.duplicateEntities(.{ .ids = &.{10} });
+    try doc.save();
+    const saved = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.find(u8, saved, ".actions = .{ .{ .game = .{ .GivePoints = .{ .points = 5, .from = \"Lamp\" } } } }") != null);
+    try expectEqual(@as(usize, 2), std.mem.count(u8, saved, ".actions = .{ .{ .game = .{ .Fall = .{ .depth = 3, .into = \"lava\" } } } }"));
+}
+
+test "editor: New action... writes a stub with a run next to the root source file, gives the game an actions tuple after its components and adds the next action to it, and refuses a name a registered action has" {
+    const r = try Rig.open();
+    defer r.close();
+    try r.scratch.write("src/main.zig", game_main);
+    var root_buf: [512]u8 = undefined;
+    r.ed.opts.game_root = try r.scratch.pathOf(&root_buf, "src/main.zig");
+    const nc = &r.ed.new_component;
+
+    try r.clickMenu("File");
+    try r.clickMenu("New action...");
+    try r.clickIn(&nc.marks, "name");
+    r.typeText("GivePoints");
+    try r.clickIn(&nc.marks, "create");
+    try expect(nc.shown);
+    try expectEqualStrings("the game has an action called GivePoints already", std.mem.sliceTo(&nc.message, 0));
+    try r.clickIn(&nc.marks, "cancel");
+
+    try r.clickMenu("File");
+    try r.clickMenu("New action...");
+    try r.clickIn(&nc.marks, "name");
+    r.typeText("LoseLife");
+    try r.clickIn(&nc.marks, "create");
+    try expect(!nc.shown);
+    try r.scratch.expectFile("src/lose_life.zig",
+        \\//! LoseLife, a rule action of the game. The editor lists it in the `game` action of a rule and shows its
+        \\//! fields in the Inspector, each with its `///` comment as the tooltip.
+        \\const enginex = @import("enginex");
+        \\
+        \\pub const LoseLife = struct {
+        \\    /// Replace this field with the action's own.
+        \\    value: f32 = 0,
+        \\
+        \\    /// Runs when a rule that holds the action does. `r.w` is the world, `r.self` the entity of the rule
+        \\    /// and `r.other` the other entity of its trigger.
+        \\    pub fn run(a: *const LoseLife, r: *enginex.behaviour.Run) void {
+        \\        _ = a;
+        \\        _ = r;
+        \\    }
+        \\};
+        \\
+    );
+    const with_one = "    pub const components = .{Mover};\n    pub const actions = .{@import(\"lose_life.zig\").LoseLife};";
+    try r.scratch.expectReplaced(.{ .rel = "src/main.zig", .original = game_main, .old = "    pub const components = .{Mover};", .new = with_one, .expected_count = 1 });
+    try expect(consoleHas(r.ed, "new action: wrote lose_life.zig and added LoseLife to the actions in main.zig"));
+
+    nc.kind = .action;
+    try expect(nc.make(r.ed, "Heal"));
+    try r.scratch.expectReplaced(.{ .rel = "src/main.zig", .original = game_main, .old = "    pub const components = .{Mover};", .new = "    pub const components = .{Mover};\n    pub const actions = .{ @import(\"lose_life.zig\").LoseLife, @import(\"heal.zig\").Heal };", .expected_count = 1 });
+
+    try r.scratch.write("src/main.zig", "pub const Game = struct {};\n");
+    try expect(nc.make(r.ed, "Door"));
+    try r.scratch.expectFile("src/main.zig", "pub const Game = struct {};\n");
+    try expect(consoleHas(r.ed, "add @import(\"door.zig\").Door to the game's actions by hand"));
 }
 
 test "editor: a tween action added to an OnTouch in the Inspector picks its entity, its path and its ease from lists, takes typed numbers, is saved and reloads; a play_clip action lists the clips of its entity" {

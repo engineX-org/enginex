@@ -275,7 +275,24 @@ const PoolCopy = struct {
             },
             .dynamic => {
                 const ops = f.dyn.?;
-                const i = ops.index(bytes) orelse return;
+                const i = ops.index(bytes) orelse {
+                    const old = (ops.kept orelse return)(bytes) orelse return;
+                    const kept = s.pool.create(scene.DynamicOps.Kept) catch {
+                        s.failed = true;
+                        return;
+                    };
+                    kept.* = .{
+                        .name = s.pool.dupe(u8, old.name) catch {
+                            s.failed = true;
+                            return;
+                        },
+                        .text = s.pool.dupe(u8, old.text) catch {
+                            s.failed = true;
+                            return;
+                        },
+                    };
+                    return ops.keep.?(bytes, kept);
+                };
                 const held = ops.payload(bytes);
                 const mem = (s.pool.rawAlloc(held.len, ops.alignment(i), @returnAddress()) orelse {
                     s.failed = true;

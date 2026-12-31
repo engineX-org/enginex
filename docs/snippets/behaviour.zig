@@ -133,6 +133,44 @@ fn spawnScoringSeed(world: *e.ecs.World, at: e.math.Vec2) e.ecs.Entity {
 }
 // ANCHOR_END: send
 
+// ANCHOR: own_action
+pub const AddPoints = struct {
+    /// How many points the rule gives.
+    points: u32 = 1,
+
+    pub fn run(a: *const AddPoints, r: *behaviour.Run) void {
+        if (r.other.isNull()) return r.fail("AddPoints", "the rule has no other entity to give the points to");
+        r.w.resource(Arcade).?.score += a.points;
+    }
+};
+
+pub const Arcade = struct {
+    pub const components = .{ Collider2D, Player };
+    pub const actions = .{AddPoints};
+
+    score: u32 = 0,
+
+    pub fn install(ctx: *e.app.Ctx) !void {
+        physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer), .gravity = e.math.v2(0, 0) });
+        behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
+    }
+};
+// ANCHOR_END: own_action
+
+// ANCHOR: own_action_code
+fn spawnCoin(world: *e.ecs.World, at: e.math.Vec2) e.ecs.Entity {
+    return world.spawn(.{
+        Transform2D{ .pos = at },
+        physics2d.Body2D{ .kind = .static },
+        Collider2D{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
+        behaviour.OnTouch{ .rules = .init(&.{.{
+            .other_has = e.scene.nameOf(Player),
+            .actions = .init(&.{ .{ .game = .of(AddPoints, .{ .points = 2 }) }, .{ .destroy = .{} } }),
+        }}) },
+    });
+}
+// ANCHOR_END: own_action_code
+
 // ANCHOR: own_world
 fn update(world: *e.ecs.World, scenes: *e.scene.Scenes, dt: f32) void {
     world.update(dt);
@@ -353,4 +391,27 @@ test "rules: the seed of the page's scene sends seed_eaten when the player eats 
     h.tick(10);
     try std.testing.expectEqual([2]u32{ 7, 2 }, [2]u32{ h.game.score, h.game.eaten });
     try std.testing.expectEqual(@as(usize, 0), e.report.of(w).total);
+}
+
+const arcade_files = [_]e.scene.EmbeddedFile{
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/points.scene\", .collisions = .{ .player = .{ .world, .pickup } } }" },
+    .{ .path = "scenes/points.scene", .bytes = @embedFile("behaviour_points.scene") },
+};
+
+test "rules: the coin of the page's scene gives its five points through the game's own action and goes; a coin spawned in code gives two, and a start rule with the action is reported, since it has no other entity" {
+    var h = try e.app.Harness(Arcade).init(gpa, .{ .name = "arcade", .files = &arcade_files, .assets = false, .audio = false });
+    defer h.deinit();
+    const w = h.ctx.world;
+    const coin = h.ctx.scenes.first().?.find(1).?;
+    h.tick(10);
+    try std.testing.expectEqual(@as(u32, 5), h.game.score);
+    try std.testing.expect(!w.isAlive(coin));
+    _ = spawnCoin(w, e.math.v2(30, 0));
+    h.tick(10);
+    try std.testing.expectEqual(@as(u32, 7), h.game.score);
+    try std.testing.expectEqual(@as(usize, 0), e.report.of(w).total);
+    _ = w.spawn(.{behaviour.OnStart{ .rules = .init(&.{.{ .actions = .init(&.{.{ .game = .of(AddPoints, .{}) }}) }}) }});
+    h.tick(2);
+    try std.testing.expectEqual(@as(u32, 7), h.game.score);
+    try std.testing.expect(std.mem.endsWith(u8, h.ctx.lastReport().?, "the AddPoints action does nothing: the rule has no other entity to give the points to"));
 }
