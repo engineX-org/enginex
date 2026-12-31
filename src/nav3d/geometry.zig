@@ -6,6 +6,7 @@ const model_collider = @import("../render3d/collider.zig");
 const p3 = @import("../physics3d/physics3d.zig");
 const render3d_comps = @import("../render3d/components.zig");
 const std = @import("std");
+const terrain = @import("../render3d/terrain.zig");
 const tr = @import("../transform.zig");
 
 const Vec3 = m3.Vec3;
@@ -120,8 +121,8 @@ pub const Geometry = struct {
 /// Adds the triangles of every static body that has a `Collider3D(Layer)` and is not a trigger:
 /// boxes, spheres, capsules, cylinders, and the meshes and hulls (a hull contributes its source
 /// triangles, hollows included) that `physics3d.addMesh` registered, which is what a `ModelCollider`
-/// makes once the world has updated. Run one `update` after loading a scene, so the model colliders
-/// exist. Colliders under a parent use their world transform; scale does not change a shape's size
+/// makes once the world has updated, and the triangles of each `Terrain3D` whose `collision_layer` is a tag of
+/// `Layer`. Run one `update` after loading a scene, so the model colliders exist. Colliders under a parent use their world transform; scale does not change a shape's size
 /// (as in physics) but is already part of a mesh. A game that needs another selection adds the shapes
 /// to a `Geometry` itself.
 pub fn collectStatic(w: *ecs.World, Layer: type, g: *Geometry) Geometry.Error!void {
@@ -148,6 +149,28 @@ pub fn collectStatic(w: *ecs.World, Layer: type, g: *Geometry) Geometry.Error!vo
             }
         }
     }
+    var tit = w.query(.{terrain.Terrain3D}).chunks();
+    var terrains: std.ArrayList(ecs.Entity) = .empty;
+    defer terrains.deinit(g.gpa);
+    while (tit.next()) |ch| try terrains.appendSlice(g.gpa, ch.entities());
+    for (terrains.items) |ent| {
+        const t = terrainOf(w, Layer, ent) orelse continue;
+        const n = t.data.samples;
+        for (0..n - 1) |j| for (0..n - 1) |i| {
+            const a = t.samplePos(@intCast(i), @intCast(j));
+            const b = t.samplePos(@intCast(i + 1), @intCast(j));
+            const cc = t.samplePos(@intCast(i), @intCast(j + 1));
+            const d = t.samplePos(@intCast(i + 1), @intCast(j + 1));
+            try g.addTriangle(a, cc, d);
+            try g.addTriangle(a, d, b);
+        };
+    }
+}
+
+fn terrainOf(w: *ecs.World, Layer: type, ent: ecs.Entity) ?terrain.Terrain {
+    const t = w.get(terrain.Terrain3D, ent) orelse return null;
+    if (std.meta.stringToEnum(Layer, t.collision_layer) == null) return null;
+    return terrain.Terrain.of(w, ent);
 }
 
 const Fnv = struct {
@@ -233,6 +256,21 @@ pub fn sourceHash(w: *ecs.World, Layer: type, settings: BakeSettings) u64 {
             }
             sum +%= f.mixed();
         }
+    }
+
+    var tit = w.query(.{terrain.Terrain3D}).chunks();
+    var terrains: std.ArrayList(ecs.Entity) = .empty;
+    defer terrains.deinit(std.heap.c_allocator);
+    while (tit.next()) |ch| terrains.appendSlice(std.heap.c_allocator, ch.entities()) catch @panic("nav3d: out of memory");
+    for (terrains.items) |ent| {
+        const t = terrainOf(w, Layer, ent) orelse continue;
+        var f: Fnv = .{};
+        f.int(3);
+        const at = t.at;
+        f.floats(&.{ at.pos.x, at.pos.y, at.pos.z, at.rot.x, at.rot.y, at.rot.z, at.rot.w, at.scale.x, at.scale.y, at.scale.z, t.terrain.size.x, t.terrain.size.y });
+        f.int(t.data.samples);
+        f.floats(t.data.heights);
+        sum +%= f.mixed();
     }
 
     var f: Fnv = .{ .h = sum };

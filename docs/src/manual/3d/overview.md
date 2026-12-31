@@ -42,6 +42,7 @@ numbers, `.pos = .{ x, y, z }`. A rotation is written in degrees as
 | `FogVolume`                                   | A box or an ellipsoid of local fog.                             | [Volumetric fog](volumetric-fog.md)                  |
 | `Decal`                                       | Projects textures onto the surfaces in its box.                 | [Decals](decals.md)                                  |
 | `ReflectionProbe3D`                           | Captures the scene for the reflections of the surfaces in its box. | [Reflection probes](reflection-probes.md)         |
+| `Terrain3D`                                   | Ground from a height grid, with splat layers and a collider.     | [Terrain](terrain.md)                                |
 | `Line3D`                                      | A ribbon through a list of points: a rope or a cable.           | [Models](models.md#lines)                            |
 | `GpuParticles3D`, `ParticleCollider`, `Trail3D` | Particles, what they bounce off, and trails.                  | [3D particles and trails](particles-and-trails.md)   |
 | `Animator3D`                                  | Plays the clips of a skinned model.                             | [Skeletal animation](../animation/skeletal.md)       |

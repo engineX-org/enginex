@@ -55,6 +55,8 @@ const sdfgi = @import("sdfgi.zig");
 const shadow = @import("shadow.zig");
 const ssil = @import("ssil.zig");
 const ssr = @import("ssr.zig");
+const terrain = @import("terrain.zig");
+const terrain_draw = @import("terrain_draw.zig");
 const tr = @import("../transform.zig");
 const trail = @import("trail.zig");
 const volfog = @import("volfog.zig");
@@ -68,6 +70,7 @@ const shd_pbr = @import("shd_pbr");
 const shd_scene_copy = @import("shd_scene_copy");
 const shd_skin = @import("shd_skin");
 const shd_ssr = @import("shd_ssr");
+const shd_terrain = @import("shd_terrain");
 const shd_velocity = @import("shd_velocity");
 
 const Vec3 = m3.Vec3;
@@ -178,7 +181,11 @@ const Item = struct {
     lod: u8 = 0,
     morph: u32 = no_morph,
     skin: u32 = no_morph,
+    terrain: u16 = no_terrain,
+    first_vertex: u32 = 0,
 };
+
+const no_terrain = terrain_draw.no_terrain;
 
 const no_morph = std.math.maxInt(u32);
 
@@ -258,6 +265,8 @@ const EntityDraw = struct {
     lod: u8 = 0,
     shadow_lod: u8 = 0,
     morph: ?*const morph.MorphWeights = null,
+    terrain: u16 = no_terrain,
+    first_vertex: u32 = 0,
 };
 
 pub const Sun = struct {
@@ -911,7 +920,7 @@ comptime {
 // ------------------------------------------------------------------------------ pipelines
 
 const PipeKey = struct {
-    kind: enum { depth, depth_mesh, pbr, velocity, velocity_mesh, velocity_sky, ssr_gbuf },
+    kind: enum { depth, depth_mesh, pbr, velocity, velocity_mesh, velocity_sky, ssr_gbuf, terrain, terrain_depth, terrain_velocity },
     effect: u16 = 0,
     skinned: bool = false,
     cull: fxm.Cull,
@@ -1114,6 +1123,9 @@ pub const Render3d = struct {
     /// Test hook of the rendered checks: the most influences per vertex the skinning shaders read. At 4 a mesh with 8 is drawn
     /// with its first four.
     skin_influence_cap: u8 = 8,
+    /// Test hook of the rendered checks: off, the vertices of a terrain do not slide between its levels of detail, so
+    /// a chunk pops when it changes level and gaps open where it meets a coarser one.
+    terrain_geomorph: bool = true,
     morph_jobs: std.ArrayList(MorphJob) = .empty,
     morph_index: std.AutoHashMapUnmanaged([2]usize, u32) = .empty,
     morph_vertices: u32 = 0,
@@ -1230,6 +1242,13 @@ pub const Render3d = struct {
     dof: dof.Pass = .{},
     exposure: exposure.Pass = .{},
     sdfgi: sdfgi.Pass = .{},
+    terrains: terrain_draw.Set = .{},
+    terrain_frame: u64 = 0,
+    shader_terrain: sg.Shader = .{},
+    shader_terrain_depth: sg.Shader = .{},
+    shader_terrain_velocity: sg.Shader = .{},
+    smp_terrain_layer: sg.Sampler = .{},
+    smp_terrain_grid: sg.Sampler = .{},
 
     fn skinJob(self: *Render3d, e: *const EntityDraw, mesh_i: u16, morph_job: u32, want_prev: bool) u32 {
         const key = [2]usize{ @intFromPtr(e), mesh_i };
@@ -1370,6 +1389,8 @@ pub const Render3d = struct {
                     .lod = level,
                     .morph = job,
                     .skin = skin,
+                    .terrain = e.terrain,
+                    .first_vertex = e.first_vertex,
                 }) catch @panic("oom");
             }
         }
@@ -1393,7 +1414,7 @@ pub const Render3d = struct {
         while (i < n) {
             const it = &items[i];
             var j = i + 1;
-            if (!it.skinned and !o.transparent and it.fade >= 1 and it.morph == no_morph) {
+            if (!it.skinned and !o.transparent and it.fade >= 1 and it.morph == no_morph and it.terrain == no_terrain) {
                 while (j < n and items[j].key == it.key and items[j].layers == it.layers) j += 1;
             }
             if (inst_rows.items.len + (j - i) > max_instances) {
@@ -1649,6 +1670,42 @@ pub const Render3d = struct {
                 self.probe_masks.append(alloc, mask) catch @panic("oom");
             }
         }
+        var tit = self.terrains.of(w);
+        while (tit.next()) |t| {
+            const en = t.entry;
+            const tc = en.terrain;
+            const wm = en.at.matrix();
+            const eye = self.frame.view.pos;
+            for (en.chunks) |ch| {
+                const b = ch.bounds.transformed(wm);
+                var mask: u8 = 0;
+                if (tc.visible) for (captures, 0..) |j, k| {
+                    if ((tc.render_layers & j.mask) != 0 and sphereReaches(j.pos, j.far, b)) mask |= @as(u8, 1) << @intCast(k);
+                };
+                const cast = tc.cast_shadows and shadowed;
+                if (mask == 0 and !cast) continue;
+                const level = en.levelOf(eye, b);
+                self.probe_ents.append(alloc, .{
+                    .asset = en.model,
+                    .material = no_effect,
+                    .id = en.entity.index,
+                    .gen = en.entity.generation,
+                    .world = wm,
+                    .bounds = b,
+                    .dist2 = b.center().sub(captures[if (mask == 0) 0 else @ctz(mask)].pos).lengthSq(),
+                    .anim = null,
+                    .cast = cast,
+                    .visible = mask != 0,
+                    .prev_world = wm,
+                    .layers = tc.render_layers,
+                    .lod = level,
+                    .shadow_lod = level,
+                    .terrain = t.index,
+                    .first_vertex = ch.first_vertex,
+                }) catch @panic("oom");
+                self.probe_masks.append(alloc, mask) catch @panic("oom");
+            }
+        }
         for (self.probe_ents.items, self.probe_masks.items) |*e, mask| {
             for (0..captures.len) |k| {
                 if (mask & (@as(u8, 1) << @intCast(k)) != 0) self.addEntity(&self.probe_lists[k], e, .probe, null);
@@ -1835,7 +1892,10 @@ pub const Render3d = struct {
         const view = o.view;
         const alpha = o.alpha;
         const q = w.query(.{ *Mesh3D, tr.GlobalTransform3D, ?tr.PrevTransform3D, ?*Animator3D, ?morph.MorphWeights });
-        const total: usize = q.count();
+        var chunk_count: usize = 0;
+        var tit = self.terrains.of(w);
+        while (tit.next()) |t| chunk_count += t.entry.chunks.len;
+        const total: usize = q.count() + chunk_count;
         if (buf.len < total) {
             if (buf.len > 0) alloc.free(buf.*);
             buf.* = alloc.alloc(EntityDraw, @max(total * 2, 64)) catch @panic("oom");
@@ -1848,7 +1908,7 @@ pub const Render3d = struct {
         const lod_ortho = view.ortho;
         const lod_px = if (lod_ortho) fb_h / (2 * view.ortho_half_h) else fb_h / (2 * @tan(view.fov * 0.5));
         q.parEachCtx(CullCtx{ .tight_bounds = anim_lod.Settings.of(w).skip_hidden, .lod_px = lod_px, .lod_ortho = lod_ortho, .out = buf.ptr, .cap = @intCast(buf.len), .n = &counts.ents, .fr = self.frame.frustum, .eye = view.pos, .alpha = alpha, .world = w, .range_culled = &counts.range_culled, .shadow_culled = &counts.shadow_culled, .models = self.frame.models, .lod = &self.frame.lod }, cullOne);
-        const n: u32 = @min(counts.ents.load(.monotonic), @as(u32, @intCast(buf.len)));
+        const n: u32 = self.addTerrainDraws(.{ .w = w, .buf = buf.*, .n = @min(counts.ents.load(.monotonic), @as(u32, @intCast(buf.len))), .eye = view.pos });
         self.stats.range_culled += counts.range_culled.load(.monotonic);
         self.stats.shadow_culled += counts.shadow_culled.load(.monotonic);
         self.extract_order.resize(alloc, n) catch @panic("oom");
@@ -1870,6 +1930,44 @@ pub const Render3d = struct {
             drawn[at] = first;
         }
         return .{ .all = total, .drawn = n };
+    }
+
+    fn addTerrainDraws(self: *Render3d, o: struct { w: *ecs.World, buf: []EntityDraw, n: u32, eye: Vec3 }) u32 {
+        var n = o.n;
+        var it = self.terrains.of(o.w);
+        while (it.next()) |t| {
+            const en = t.entry;
+            const tc = en.terrain;
+            if (!tc.visible and !tc.cast_shadows) continue;
+            const wm = en.at.matrix();
+            for (en.chunks) |ch| {
+                const b = ch.bounds.transformed(wm);
+                const vis = tc.visible and self.frame.frustum.intersectsAabb(b);
+                if (!vis and !tc.cast_shadows) continue;
+                if (n >= o.buf.len) return n;
+                const level = en.levelOf(o.eye, b);
+                o.buf[n] = .{
+                    .asset = en.model,
+                    .material = no_effect,
+                    .id = en.entity.index,
+                    .gen = en.entity.generation,
+                    .world = wm,
+                    .bounds = b,
+                    .dist2 = b.center().sub(o.eye).lengthSq(),
+                    .anim = null,
+                    .cast = tc.cast_shadows,
+                    .visible = vis,
+                    .prev_world = wm,
+                    .layers = tc.render_layers,
+                    .lod = level,
+                    .shadow_lod = level,
+                    .terrain = t.index,
+                    .first_vertex = ch.first_vertex,
+                };
+                n += 1;
+            }
+        }
+        return n;
     }
 
     fn addPointCasters(self: *Render3d, e: *const EntityDraw, frusta: *const [max_point_faces]Frustum) bool {
@@ -1933,6 +2031,11 @@ pub const Render3d = struct {
         self.gatherEnvironment(w);
         self.gatherGi(w, view);
 
+        self.terrain_frame += 1;
+        const device = loaded.device and !gx.headless;
+        self.terrains.sync(.{ .w = w, .loaded = loaded, .frame = self.terrain_frame, .device = device });
+        if (ctx) |cw| self.terrains.sync(.{ .w = cw, .loaded = loaded, .frame = self.terrain_frame, .device = device });
+        self.frame.models = loaded.models.slots.items;
         const total = self.extract(.{ .gfx = gx, .w = w, .buf = &self.ents, .view = view, .alpha = alpha });
         const n_ents = total.drawn;
         self.stats.entities = @intCast(total.all);
@@ -2023,7 +2126,7 @@ pub const Render3d = struct {
     }
 
     fn occluderTriangles(self: *Render3d, e: *const EntityDraw) u32 {
-        if (!e.visible or e.fade < 1 or e.material != no_effect) return 0;
+        if (!e.visible or e.fade < 1 or e.material != no_effect or e.terrain != no_terrain) return 0;
         const asset = self.frame.models[e.asset].?;
         if (asset.skinned()) return 0;
         for (asset.model.meshes) |mesh| if (mesh.morph != null) return 0;
@@ -2259,6 +2362,7 @@ pub const Render3d = struct {
         }
         if (it.morph == no_morph) {
             bind.vertex_buffers[0] = vb;
+            bind.vertex_buffer_offsets[0] = @intCast(it.first_vertex * @sizeOf(Vertex));
             return;
         }
         const ms = &self.morph_sets[self.view_set];
@@ -2275,6 +2379,7 @@ pub const Render3d = struct {
         }
         if (it.morph == no_morph) {
             bind.vertex_buffers[4] = self.frame.models[it.asset].?.prevVb(it.mesh);
+            bind.vertex_buffer_offsets[4] = @intCast(it.first_vertex * @sizeOf(Vertex));
             return;
         }
         const ms = &self.morph_sets[self.view_set];
@@ -2496,7 +2601,7 @@ pub const Render3d = struct {
     pub fn invalidatePipelines(self: *Render3d) void {
         for (self.pipes.items) |e| sg.destroyPipeline(e.pipe);
         self.pipes.clearRetainingCapacity();
-        for ([_]*sg.Shader{ &self.shader_depth_static, &self.shader_depth_static_fade, &self.shader_vel_static_fade, &self.shader_vel_static, &self.shader_vel_static_cut, &self.shader_vel_sky, &self.shader_ssr_static, &self.shader_pbr_limiter }) |sh| {
+        for ([_]*sg.Shader{ &self.shader_depth_static, &self.shader_depth_static_fade, &self.shader_vel_static_fade, &self.shader_vel_static, &self.shader_vel_static_cut, &self.shader_vel_sky, &self.shader_ssr_static, &self.shader_pbr_limiter, &self.shader_terrain, &self.shader_terrain_depth, &self.shader_terrain_velocity }) |sh| {
             if (sh.id != 0) sg.destroyShader(sh.*);
             sh.* = .{};
         }
@@ -2570,6 +2675,34 @@ pub const Render3d = struct {
                 d.color_count = 1;
                 d.colors[0].pixel_format = key.color;
                 d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = false };
+            },
+            .terrain => {
+                if (self.shader_terrain.id == 0) self.shader_terrain = gx.programShader("terrain", shd_terrain.terrainShaderDesc);
+                d.shader = self.shader_terrain;
+                d.layout = meshLayout(.{ .skinned = false, .full = true });
+                d.color_count = 1;
+                d.colors[0].pixel_format = key.color;
+                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.prepassed, .bias = if (key.prepassed) prepass_bias else 0 };
+            },
+            .terrain_depth => {
+                if (self.shader_terrain_depth.id == 0) self.shader_terrain_depth = gx.programShader("terrain_depth", shd_terrain.terrainDepthShaderDesc);
+                d.shader = self.shader_terrain_depth;
+                d.layout = meshLayout(.{ .skinned = false, .full = true });
+                d.color_count = 0;
+                d.colors[0].pixel_format = .NONE;
+                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = true };
+                if (key.shadow) {
+                    d.depth.bias = 1.5;
+                    d.depth.bias_slope_scale = 2.0;
+                }
+            },
+            .terrain_velocity => {
+                if (self.shader_terrain_velocity.id == 0) self.shader_terrain_velocity = gx.programShader("terrain_velocity", shd_terrain.terrainVelocityShaderDesc);
+                d.shader = self.shader_terrain_velocity;
+                d.layout = velocityMeshLayout(key.skinned);
+                d.color_count = 1;
+                d.colors[0].pixel_format = key.color;
+                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.prepassed, .bias = if (key.prepassed) prepass_bias else 0 };
             },
             .ssr_gbuf => {
                 if (self.shader_ssr_static.id == 0) self.shader_ssr_static = gx.programShader("ssr_gbuf_static", shd_ssr.ssrGbufStaticShaderDesc);
@@ -2798,6 +2931,12 @@ pub const Render3d = struct {
     }
 
     fn depthKey(self: *Render3d, gx: *gfx.Gfx, it: *const Item, key: PipeKey) PipeKey {
+        if (it.terrain != no_terrain) {
+            var k = key;
+            k.kind = .terrain_depth;
+            k.fade = false;
+            return k;
+        }
         const effect: u16 = if (it.effect != no_effect) it.effect else self.opaque_material;
         if (effect == pl.none_effect or gx.effectDesc(effect).depth_program.len == 0) return key;
         var k = key;
@@ -2807,7 +2946,17 @@ pub const Render3d = struct {
         return k;
     }
 
-    fn applyDepthUniforms(self: *Render3d, o: struct { gfx: *gfx.Gfx, key: PipeKey, vp: Mat4, fade: f32, new_pipe: bool }) void {
+    fn applyDepthUniforms(self: *Render3d, o: struct { gfx: *gfx.Gfx, key: PipeKey, vp: Mat4, fade: f32, new_pipe: bool, terrain: u16 = no_terrain }) void {
+        if (o.key.kind == .terrain_depth) {
+            if (o.new_pipe) {
+                const vsf = self.meshFrame(o.vp);
+                sg.applyUniforms(shd_terrain.UB_sys_vs_frame, sg.asRange(&vsf));
+            }
+            self.applyTerrainVs(o.terrain);
+            const fb = shd_terrain.SysFsFade{ .fade = .{ 1, 0, 0, 0 } };
+            sg.applyUniforms(shd_terrain.UB_sys_fs_fade, sg.asRange(&fb));
+            return;
+        }
         if (o.key.kind == .depth_mesh) {
             if (o.new_pipe) {
                 const vsf = self.meshFrame(o.vp);
@@ -2839,7 +2988,7 @@ pub const Render3d = struct {
                 sg.applyPipeline(self.pipeFor(o.gfx, key));
                 cur_key = key;
             }
-            self.applyDepthUniforms(.{ .gfx = o.gfx, .key = key, .vp = o.vp, .fade = it.fade, .new_pipe = new_pipe });
+            self.applyDepthUniforms(.{ .gfx = o.gfx, .key = key, .vp = o.vp, .fade = it.fade, .new_pipe = new_pipe, .terrain = it.terrain });
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
             bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
@@ -2850,6 +2999,13 @@ pub const Render3d = struct {
             sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
             self.stats.draws += 1;
         }
+    }
+
+    fn applyTerrainVs(self: *Render3d, index: u16) void {
+        const en = &self.terrains.entries.items[index];
+        const eye = self.frame.view.pos;
+        const vs = shd_terrain.TerrainVs{ .lod = .{ eye.x, eye.y, eye.z, if (self.terrain_geomorph) en.end0 else -en.end0 } };
+        sg.applyUniforms(shd_terrain.UB_terrain_vs, sg.asRange(&vs));
     }
 
     fn meshFrame(self: *Render3d, view_proj: Mat4) shd_pbr.SysVsFrame {
@@ -3097,7 +3253,7 @@ pub const Render3d = struct {
                 sg.applyPipeline(self.pipeFor(gx, key));
                 cur_key = key;
             }
-            self.applyDepthUniforms(.{ .gfx = gx, .key = key, .vp = vp, .fade = it.fade, .new_pipe = new_pipe });
+            self.applyDepthUniforms(.{ .gfx = gx, .key = key, .vp = vp, .fade = it.fade, .new_pipe = new_pipe, .terrain = it.terrain });
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
             bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
@@ -3386,6 +3542,83 @@ pub const Render3d = struct {
 
     const MeshViews = struct { light: sg.View, scene_color: sg.View, scene_depth: sg.View, clusters: sg.View, ao: sg.View, vf: sg.View, gi: sg.View, ssil: sg.View };
 
+    fn bindMeshSystem(self: *Render3d, o: struct { gfx: *gfx.Gfx, ss: pl.Scene3DStep, views: MeshViews, bind: *sg.Bindings }) void {
+        const bind = o.bind;
+        const gx = o.gfx;
+        bind.views[fxm.mesh_view_scene_color] = o.views.scene_color;
+        bind.views[fxm.mesh_view_scene_depth] = o.views.scene_depth;
+        bind.views[shd_pbr.VIEW_sys_light_tex] = o.views.light;
+        bind.views[shd_pbr.VIEW_sys_cl_tex] = o.views.clusters;
+        bind.views[shd_pbr.VIEW_sys_decal_tex] = self.decal.view();
+        bind.samplers[shd_pbr.SMP_sys_decal_smp] = self.decal.sampler();
+        bind.views[shd_pbr.VIEW_sys_sun_shadow] = self.gpu.dummy_depth_view;
+        bind.views[shd_pbr.VIEW_sys_spot_shadow] = self.gpu.dummy_depth_view;
+        bind.views[shd_pbr.VIEW_sys_point_shadow] = self.gpu.dummy_depth_view;
+        for (o.ss.reads[0..o.ss.n_reads]) |r| {
+            if (self.sun_slot != null and r == self.sun_slot.?) bind.views[shd_pbr.VIEW_sys_sun_shadow] = gx.slotTexture(r);
+            if (self.spot_slot != null and r == self.spot_slot.?) bind.views[shd_pbr.VIEW_sys_spot_shadow] = gx.slotTexture(r);
+            if (self.point_slot != null and r == self.point_slot.?) bind.views[shd_pbr.VIEW_sys_point_shadow] = gx.slotTexture(r);
+        }
+        bind.views[shd_pbr.VIEW_sys_ao_tex] = o.views.ao;
+        bind.views[shd_pbr.VIEW_sys_vf_tex] = o.views.vf;
+        bind.views[shd_pbr.VIEW_sys_gi_tex] = o.views.gi;
+        bind.views[shd_pbr.VIEW_sys_ssil_tex] = o.views.ssil;
+        bind.views[shd_pbr.VIEW_sys_env_tex] = self.ibl.mapView();
+        bind.views[shd_pbr.VIEW_sys_brdf_tex] = self.ibl.lutView();
+        bind.views[shd_pbr.VIEW_sys_probe_tex] = self.probe_gpu.view();
+        bind.samplers[shd_pbr.SMP_sys_env_smp] = self.ibl.mapSampler();
+        bind.samplers[shd_pbr.SMP_sys_lut_smp] = self.ibl.lutSampler();
+        bind.samplers[shd_pbr.SMP_sys_vf_smp] = self.volfog.lookupSampler();
+        bind.samplers[shd_pbr.SMP_sys_fetch_smp] = self.gpu.smp_fetch;
+        bind.samplers[shd_pbr.SMP_sys_shadow_smp] = self.gpu.smp_shadow;
+    }
+
+    fn drawTerrain(self: *Render3d, o: struct { gfx: *gfx.Gfx, ss: pl.Scene3DStep, b: Batch, it: *const Item, fsf: *const shd_pbr.SysFsFrame, vp: Mat4, color: sg.PixelFormat, samples: u8, prepassed: bool, views: MeshViews, dim: f32 }) void {
+        const it = o.it;
+        const mesh = &self.frame.models[it.asset].?.meshes[it.mesh];
+        const prim = mesh.prims[it.prim];
+        const key = PipeKey{ .kind = .terrain, .cull = .back, .color = o.color, .samples = o.samples, .prepassed = o.prepassed };
+        sg.applyPipeline(self.pipeFor(o.gfx, key));
+        const vsf = self.meshFrame(o.vp);
+        sg.applyUniforms(shd_terrain.UB_sys_vs_frame, sg.asRange(&vsf));
+        sg.applyUniforms(shd_terrain.UB_sys_fs_frame, sg.asRange(o.fsf));
+        self.applyTerrainVs(it.terrain);
+        const l = &self.terrains.entries.items[it.terrain].looks;
+        const fs = shd_terrain.TerrainFs{ .tile = l.tile, .roughness = l.roughness, .normal_on = l.normal_on, .layer_on = l.layer_on, .tint = l.tint, .grid = l.grid, .normal_rows = l.normal_rows, .tangent = l.tangent };
+        sg.applyUniforms(shd_terrain.UB_terrain_fs, sg.asRange(&fs));
+        var bind = sg.Bindings{};
+        self.bindVb(&bind, mesh.vb, it);
+        bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
+        bind.vertex_buffer_offsets[1] = @intCast(o.b.first_inst * 48);
+        bind.index_buffer = mesh.ib;
+        self.bindMeshSystem(.{ .gfx = o.gfx, .ss = o.ss, .views = o.views, .bind = &bind });
+        bind.views[shd_terrain.VIEW_splat_tex] = l.splat;
+        bind.views[shd_terrain.VIEW_normal_map] = l.normal_map;
+        inline for (0..terrain.max_layers) |i| {
+            bind.views[@field(shd_terrain, std.fmt.comptimePrint("VIEW_albedo{d}", .{i}))] = l.albedo[i];
+            bind.views[@field(shd_terrain, std.fmt.comptimePrint("VIEW_normal{d}", .{i}))] = l.normal[i];
+        }
+        self.ensureTerrainSamplers();
+        bind.samplers[shd_terrain.SMP_layer_smp] = self.smp_terrain_layer;
+        bind.samplers[shd_terrain.SMP_grid_smp] = self.smp_terrain_grid;
+        sg.applyBindings(bind);
+        var draw_block = std.mem.zeroes(shd_terrain.SysFsDraw);
+        draw_block.draw = .{ -1, o.dim, 1, 0 };
+        draw_block.draw_b = .{ @floatFromInt(it.layers & 0xfffff), 0, 0, 0 };
+        draw_block.uv_map = prim.uv_map;
+        sg.applyUniforms(shd_terrain.UB_sys_fs_draw, sg.asRange(&draw_block));
+        const rg = prim.range(it.lod);
+        sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), 1);
+        self.stats.draws += 1;
+        self.stats.instances += 1;
+    }
+
+    fn ensureTerrainSamplers(self: *Render3d) void {
+        if (self.smp_terrain_layer.id != 0) return;
+        self.smp_terrain_layer = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .mipmap_filter = .LINEAR, .wrap_u = .REPEAT, .wrap_v = .REPEAT, .max_anisotropy = 8 });
+        self.smp_terrain_grid = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
+    }
+
     fn drawMeshes(self: *Render3d, o: struct { gfx: *gfx.Gfx, ss: pl.Scene3DStep, lists: [2]*const DrawList, fsf: *const shd_pbr.SysFsFrame, vp: Mat4, color: sg.PixelFormat, samples: u8, blend: bool, prepassed: bool, views: MeshViews }) void {
         const gx = o.gfx;
         const ss = o.ss;
@@ -3393,6 +3626,12 @@ pub const Render3d = struct {
         for (o.lists, 0..) |list, li| for (list.batches.items) |b| {
             const dim: f32 = if (li == 1) context_dim else 0;
             const it = &list.items.items[b.item];
+            if (it.terrain != no_terrain) {
+                if (o.blend) continue;
+                self.drawTerrain(.{ .gfx = gx, .ss = ss, .b = b, .it = it, .fsf = o.fsf, .vp = o.vp, .color = o.color, .samples = o.samples, .prepassed = o.prepassed, .views = o.views, .dim = dim });
+                cur_key = null;
+                continue;
+            }
             const a = self.frame.models[it.asset].?;
             const mesh = &a.meshes[it.mesh];
             const prim = mesh.prims[it.prim];
@@ -3427,32 +3666,7 @@ pub const Render3d = struct {
             for (ed.samplers) |slot| if (slot.model_texture) |k| if (prim.samplers[k].id != 0) {
                 bind.samplers[slot.slot] = prim.samplers[k];
             };
-            bind.views[fxm.mesh_view_scene_color] = o.views.scene_color;
-            bind.views[fxm.mesh_view_scene_depth] = o.views.scene_depth;
-            bind.views[shd_pbr.VIEW_sys_light_tex] = o.views.light;
-            bind.views[shd_pbr.VIEW_sys_cl_tex] = o.views.clusters;
-            bind.views[shd_pbr.VIEW_sys_decal_tex] = self.decal.view();
-            bind.samplers[shd_pbr.SMP_sys_decal_smp] = self.decal.sampler();
-            bind.views[shd_pbr.VIEW_sys_sun_shadow] = self.gpu.dummy_depth_view;
-            bind.views[shd_pbr.VIEW_sys_spot_shadow] = self.gpu.dummy_depth_view;
-            bind.views[shd_pbr.VIEW_sys_point_shadow] = self.gpu.dummy_depth_view;
-            for (ss.reads[0..ss.n_reads]) |r| {
-                if (self.sun_slot != null and r == self.sun_slot.?) bind.views[shd_pbr.VIEW_sys_sun_shadow] = gx.slotTexture(r);
-                if (self.spot_slot != null and r == self.spot_slot.?) bind.views[shd_pbr.VIEW_sys_spot_shadow] = gx.slotTexture(r);
-                if (self.point_slot != null and r == self.point_slot.?) bind.views[shd_pbr.VIEW_sys_point_shadow] = gx.slotTexture(r);
-            }
-            bind.views[shd_pbr.VIEW_sys_ao_tex] = o.views.ao;
-            bind.views[shd_pbr.VIEW_sys_vf_tex] = o.views.vf;
-            bind.views[shd_pbr.VIEW_sys_gi_tex] = o.views.gi;
-            bind.views[shd_pbr.VIEW_sys_ssil_tex] = o.views.ssil;
-            bind.views[shd_pbr.VIEW_sys_env_tex] = self.ibl.mapView();
-            bind.views[shd_pbr.VIEW_sys_brdf_tex] = self.ibl.lutView();
-            bind.views[shd_pbr.VIEW_sys_probe_tex] = self.probe_gpu.view();
-            bind.samplers[shd_pbr.SMP_sys_env_smp] = self.ibl.mapSampler();
-            bind.samplers[shd_pbr.SMP_sys_lut_smp] = self.ibl.lutSampler();
-            bind.samplers[shd_pbr.SMP_sys_vf_smp] = self.volfog.lookupSampler();
-            bind.samplers[shd_pbr.SMP_sys_fetch_smp] = self.gpu.smp_fetch;
-            bind.samplers[shd_pbr.SMP_sys_shadow_smp] = self.gpu.smp_shadow;
+            self.bindMeshSystem(.{ .gfx = gx, .ss = ss, .views = o.views, .bind = &bind });
             sg.applyBindings(bind);
             if (usesGameProgram(ed)) {
                 gx.applyMaterialBlocks(ed, null, self.frame.assets.?);
@@ -3620,6 +3834,31 @@ pub const Render3d = struct {
             const it = &o.list.items.items[b.item];
             const mesh = &self.frame.models[it.asset].?.meshes[it.mesh];
             const prim = mesh.prims[it.prim];
+            if (it.terrain != no_terrain) {
+                if (o.kind != .opaque_) continue;
+                const key = PipeKey{ .kind = .terrain_velocity, .cull = .back, .color = o.fmt, .prepassed = o.scene_depth };
+                if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
+                    sg.applyPipeline(self.pipeFor(o.gfx, key));
+                    const vsf = shd_terrain.SysVsFrame{ .view_proj = o.vsf.view_proj, .cur_vp = o.vsf.cur_vp, .prev_vp = o.vsf.prev_vp, .time = .{ self.time_now, if (o.prev) self.time_prev else self.time_now, 0, 0 } };
+                    sg.applyUniforms(shd_terrain.UB_sys_vs_frame, sg.asRange(&vsf));
+                    cur_key = key;
+                }
+                self.applyTerrainVs(it.terrain);
+                const fb = shd_terrain.SysFsFade{ .fade = .{ 1, 0, 0, 0 } };
+                sg.applyUniforms(shd_terrain.UB_sys_fs_fade, sg.asRange(&fb));
+                var bind = sg.Bindings{};
+                self.bindVb(&bind, mesh.vb, it);
+                self.bindPrevVb(&bind, it);
+                bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
+                bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+                bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
+                bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
+                bind.index_buffer = mesh.ib;
+                sg.applyBindings(bind);
+                const rg = prim.range(it.lod);
+                sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
+                continue;
+            }
             const effect: u16 = if (it.effect != no_effect) it.effect else if (o.kind == .blended) self.transparent_material else self.opaque_material;
             const moving = effect != pl.none_effect and o.gfx.effectDesc(effect).velocity_program.len > 0;
             const this: VelocityKind = if (o.kind == .blended) .blended else if (moving) .opaque_ else if (prim.alpha_cutoff >= 0) .masked else .opaque_;
@@ -4059,6 +4298,7 @@ pub const Render3d = struct {
     }
 
     fn forget(self: *Render3d, w: *ecs.World) void {
+        self.terrains.forget(w, if (Assets.of(w)) |a| &a.models else null);
         if (self.context_world == w) self.context_world = null;
         if (self.game_world != w) return;
         self.game_world = null;
@@ -4068,6 +4308,7 @@ pub const Render3d = struct {
 
     /// Frees the memory the renderer holds. Its device objects end with the device.
     pub fn deinit(self: *Render3d) void {
+        self.terrains.deinit();
         self.occlusion.deinit();
         self.particles.deinit();
         self.trails.deinit();

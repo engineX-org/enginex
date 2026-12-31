@@ -10,6 +10,7 @@ const lights = @import("../render3d/lights.zig");
 const m3 = @import("../math3d.zig");
 const probe = @import("../render3d/probe.zig");
 const std = @import("std");
+const terrain = @import("../render3d/terrain.zig");
 const tr = @import("../transform.zig");
 const volfog = @import("../render3d/volfog.zig");
 const c = ig.c;
@@ -443,13 +444,10 @@ pub fn pickAll(v: *View3d, ed: *Editor, p: Proj, mouse: ImVec2) void {
         const g = scene3.worldOf(w, it.e) orelse continue;
         var best: ?f32 = null;
         var surface = false;
-        const model = scene3.modelOf(w, it.e);
-        if (model) |a| {
-            if (scene3.worldMatrix(w, it.e)) |wm| {
-                if (pick3.rayModel(ray, a, wm)) |hit| {
-                    best = hit.t;
-                    surface = true;
-                }
+        if (scene3.modelOf(w, it.e) != null or w.has(terrain.Terrain3D, it.e)) {
+            if (scene3.rayHit(w, it.e, ray)) |hit| {
+                best = hit.t;
+                surface = true;
             }
         } else if (scene3.colliderOf(&ed.doc, it.e)) |co| {
             best = rayCollider(ray, co);

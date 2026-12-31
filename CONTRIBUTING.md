@@ -150,6 +150,7 @@ Each feature has one example that shows the current way to use it.
 | 3D navigation, a Jolt character, a game made of scenes and prefabs   | hero3d                                |
 | Skeletal animation, animation graph, IK, retargeting, clip libraries, morph targets | anim3d                 |
 | Jolt                                                                 | physics3d                             |
+| `Terrain3D`, height field colliders                                  | checks3d                              |
 | Several outputs                                                      | split_demo                            |
 
 In a 2D example and in Courier, `main.zig` is the game. Its checks, probes and

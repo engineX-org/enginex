@@ -2,6 +2,7 @@
 //!
 //!   syncBodies       create Jolt bodies for new entities, destroy those that lost a component, apply
 //!                    teleports and velocity writes of game code
+//!   syncTerrains     build the height field body of each `Terrain3D` with a collision layer, again when it changed
 //!   moveCharacters   move_and_slide for every `.character` body (Jolt's CharacterVirtual)
 //!   driveKinematics  integrate `.kinematic` bodies and hand their new place to Jolt as a target
 //!   stepWorld        JPH_PhysicsSystem_Update, on the ECS workers
@@ -35,6 +36,8 @@ const Body3D = comps.Body3D;
 const CharacterState3D = comps.CharacterState3D;
 const Physics3D = world_mod.Physics3D;
 const gpa = std.heap.c_allocator;
+const terrain = @import("../render3d/terrain.zig");
+const no_body = std.math.maxInt(u32);
 
 fn resourceOf(w: *ecs.World) *Physics3D {
     return w.resource(Physics3D) orelse @panic("physics3d: Physics3D is not installed (call physics3d.install)");
@@ -146,6 +149,57 @@ pub fn Pipeline(Layer: type) type {
                 const gs = ch.slice(Global);
                 const cs = ch.slice(tr.ChildOf);
                 for (ch.slice(Transform3D), ch.slice(Body3D), 0..) |t, *b, i| syncOne(p, if (gs.len > 0) gs[i].local() else t, b, cs.len > 0 and !cs[i].parent.isNull());
+            }
+        }
+
+        /// Gives each `Terrain3D` with a collision layer of the game a static height field body, and builds it
+        /// again when its heights, world transform, size, layer or friction changed.
+        pub fn syncTerrains(w: *ecs.World) void {
+            const z = prof.zone("physics3d.terrains");
+            defer z.end();
+            const p = resourceOf(w);
+            const grids = terrain.Grids.of(w);
+            grids.sweep(w);
+            var gone: std.ArrayList(u64) = .empty;
+            defer gone.deinit(gpa);
+            var bodies = p.terrain_bodies.iterator();
+            while (bodies.next()) |kv| {
+                const e = Entity.fromBits(@intCast(kv.key_ptr.*));
+                const keep = w.isAlive(e) and if (w.get(terrain.Terrain3D, e)) |t| t.collision_layer.len > 0 else false;
+                if (!keep) gone.append(gpa, kv.key_ptr.*) catch @panic("physics3d: out of memory");
+            }
+            for (gone.items) |k| {
+                const b = p.terrain_bodies.fetchRemove(k).?.value.body;
+                if (b != no_body) p.destroyHeightField(b);
+            }
+            var ents: std.ArrayList(Entity) = .empty;
+            defer ents.deinit(gpa);
+            var it = w.query(.{terrain.Terrain3D}).chunks();
+            while (it.next()) |ch| ents.appendSlice(gpa, ch.entities()) catch @panic("physics3d: out of memory");
+            for (ents.items) |e| {
+                const t = w.get(terrain.Terrain3D, e).?;
+                if (t.collision_layer.len == 0) continue;
+                const layer = std.meta.stringToEnum(Layer, t.collision_layer);
+                const layer_bits: u8 = if (layer) |l| @intCast(@backingInt(l)) else std.math.maxInt(u8);
+                const tt = terrain.Terrain.of(w, e);
+                const want: ?Physics3D.TerrainBody = if (tt) |x| .{ .body = 0, .version = x.data.version, .pos = x.at.pos, .rot = x.at.rot, .scale = x.at.scale, .size = .{ x.terrain.size.x, x.terrain.size.y }, .layer = layer_bits, .friction = t.friction } else null;
+                if (p.terrain_bodies.get(e.toBits())) |had| {
+                    if (want) |wb| if (had.sameSource(wb)) continue;
+                    if (had.body != no_body) p.destroyHeightField(had.body);
+                    _ = p.terrain_bodies.remove(e.toBits());
+                }
+                var made = want orelse continue;
+                made.body = no_body;
+                if (layer == null) {
+                    log.warn("physics3d: a Terrain3D has the collision layer \"{s}\", which is not a layer of the game; it has no collider\n", .{t.collision_layer});
+                } else {
+                    const d = tt.?.data;
+                    made.body = p.createHeightField(.{ .e = e, .samples = d.samples, .heights = d.heights, .size = made.size, .pos = made.pos, .rot = made.rot, .scale = made.scale, .layer = layer_bits, .friction = t.friction }) orelse blk: {
+                        log.warn("physics3d: Jolt cannot build the height field of the Terrain3D of entity {d}\n", .{e.index});
+                        break :blk no_body;
+                    };
+                }
+                p.terrain_bodies.put(gpa, e.toBits(), made) catch @panic("physics3d: out of memory");
             }
         }
 

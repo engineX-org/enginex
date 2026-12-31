@@ -16,6 +16,7 @@
 | `checks/twoskin.glb` | CC0 1.0 (public domain dedication), made by `tools/make_two_skins.py` for the check of a file with two skins: two ribbons, one skin each, on one chain of four joints |
 | `checks/textures/` | CC0 1.0 (public domain dedication), made by `tools/make_texture_check.py` for the textures check: a ramp, a grey texel, a checker and a Radiance sky of one colour |
 | `checks/detail/` | CC0 1.0 (public domain dedication), made by `tools/make_detail_check.py` for the detail texture check: a 4 x 4 base, a detail colour and a detail normal |
+| `checks/terrain/` | CC0 1.0 (public domain dedication), made by `tools/make_terrain_check.py` for the terrain check: a 16-bit height image of a ridge with bumps, and its splat map |
 | `checks/AnimatedMorphCube.glb` | CC0 1.0, see below |
 | `checks/AnimatedMorphCubeQuantized/` | CC0 1.0, see below |
 | `checks/BoxAnimated.glb` | CC BY 4.0, see below |

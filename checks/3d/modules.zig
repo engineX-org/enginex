@@ -42,6 +42,7 @@ pub const streaming = @import("geometry/streaming.zig");
 pub const taa = @import("aa/taa.zig");
 pub const taamotion = @import("aa/taamotion.zig");
 pub const taasharpen = @import("aa/taasharpen.zig");
+pub const terrain = @import("geometry/terrain.zig");
 pub const textures = @import("lighting/textures.zig");
 pub const trails = @import("particles/trails.zig");
 pub const twoskin = @import("skin/twoskin.zig");

@@ -39,6 +39,11 @@
 //! Units are meters, kilograms, seconds; y is up, right handed, rotations are quaternions. The step
 //! is meant to be called at a fixed rate (the app loop's 60 Hz tick).
 //!
+//! A `Terrain3D` (`render3d.terrain`) whose `collision_layer` names a layer of the game gets a static height field
+//! body of its grid, turned and scaled with the entity, built again at the next tick after its heights, world
+//! transform, size, layer or friction changed.
+//! Contacts and queries name the terrain's entity.
+//!
 //! Limits of this step: one collider per entity; body shapes are fixed at creation (set `Body3D.rebuild`
 //! after edits) and ignore `Transform3D.scale`; at most 61 layers; no joints, vehicles, soft bodies or
 //! one-way platforms.
@@ -155,6 +160,7 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     // step, so what draws and what follows (children, cameras) sees where the bodies ended up.
     w.addSystemIn(.post_update, .physics, "physics3d.propagateBefore", tr.propagateSystem3D);
     w.addSystemIn(.post_update, .physics, "physics3d.syncBodies", P.syncBodies);
+    w.addSystemIn(.post_update, .physics, "physics3d.syncTerrains", P.syncTerrains);
     w.addSystemIn(.post_update, .physics, "physics3d.moveCharacters", systems.moveCharacters);
     w.addSystemIn(.post_update, .physics, "physics3d.driveKinematics", systems.driveKinematics);
     w.addSystemIn(.post_update, .physics, "physics3d.stepWorld", systems.stepWorld);

@@ -115,6 +115,12 @@ pub const checks = [_]Check{
         .about = "Rendered check of the textures of a material: a sampler per texture, sRGB, HDR, mips and the environment's sky (window and GPU)",
     },
     .{
+        .name = "terrain",
+        .scene = "scenes/terrain.scene",
+        .runs = &.{ .{ .name = default_run }, .{ .name = "turned" }, .{ .name = "nomorph", .fails = true } },
+        .about = "Rendered check of Terrain3D: the splat layers where the splat map puts them, the light on the slopes, the outline of a known ridge, the same on a turned and scaled terrain, and no pop or crack where chunks change level (window and GPU)",
+    },
+    .{
         .name = "detail",
         .scene = "scenes/detail.scene",
         .about = "Rendered check of the detail textures of builtin:pbr: there close up, faded out far away, and none without them (window and GPU)",

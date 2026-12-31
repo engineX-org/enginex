@@ -36,6 +36,8 @@ pub const FogVolume = volfog.FogVolume;
 pub const Decal = decal.Decal;
 pub const probe = @import("probe.zig");
 pub const ReflectionProbe3D = probe.ReflectionProbe3D;
+pub const terrain = @import("terrain.zig");
+pub const Terrain3D = terrain.Terrain3D;
 pub const particles = @import("particles.zig");
 pub const GpuParticles3D = particles.GpuParticles3D;
 pub const ParticleCollider = particles.ParticleCollider;
@@ -60,6 +62,7 @@ test {
     _ = @import("../particles/cpu.zig");
     _ = @import("scene_test.zig");
     _ = @import("probe_test.zig");
+    _ = @import("terrain_test.zig");
     _ = @import("particles_seed_test.zig");
     _ = @import("attach_test.zig");
     _ = @import("ik_test.zig");

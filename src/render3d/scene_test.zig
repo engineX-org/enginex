@@ -324,3 +324,54 @@ test "render3d: the Environment has no switch of its own for an effect, so a sce
         try std.testing.expect(std.mem.find(u8, kept.problems[0], "unknown field ." ++ field ++ " of Environment") != null);
     }
 }
+
+const terrain_text =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "plain", .components = .{ .Transform3D = .{}, .Terrain3D = .{} } },
+    \\        .{ .id = 2, .name = "island", .components = .{ .Transform3D = .{ .pos = .{ 0, -2, 0 } }, .Terrain3D = .{ .heights = "terrain/island.r16", .size = .{ 256, 128 }, .height_min = -4, .height_max = 40, .splat = "terrain/splat.png", .layers = .{ .{ .albedo = "terrain/grass.png", .normal = "terrain/grass_n.png", .color = "e0f0d0", .tile = 3, .roughness = 0.7 }, .{ .albedo = "terrain/rock.png" } }, .lod_distance = 150, .visible = false, .cast_shadows = false, .render_layers = 5, .collision_layer = "world", .friction = 0.9 } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "render3d: terrains load with their defaults and round trip with their layers" {
+    const reg = registry();
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var loaded = scene.loadBytes(&w, &prefabs, "t.scene", terrain_text, .{ .diag = &diag }) catch |e| {
+        log.err("{s}\n", .{diag.message()});
+        return e;
+    };
+    defer loaded.deinit();
+    const p = w.get(comps.Terrain3D, byName(&w, "plain").?).?;
+    try std.testing.expect(p.heights.len == 0 and p.resolution == 65 and p.size.x == 64 and p.size.y == 64 and p.height_min == 0 and p.height_max == 10);
+    try std.testing.expect(p.splat.len == 0 and p.layers.len == 0 and p.lod_distance == 0 and p.visible and p.cast_shadows and p.render_layers == 1);
+    try std.testing.expect(p.collision_layer.len == 0 and p.friction == 0.6);
+    const isl = w.get(comps.Terrain3D, byName(&w, "island").?).?;
+    try std.testing.expectEqualStrings("terrain/island.r16", isl.heights);
+    try std.testing.expect(isl.size.x == 256 and isl.size.y == 128 and isl.height_min == -4 and isl.height_max == 40 and isl.lod_distance == 150);
+    try std.testing.expect(!isl.visible and !isl.cast_shadows and isl.render_layers == 5 and isl.friction == 0.9);
+    try std.testing.expectEqualStrings("world", isl.collision_layer);
+    try std.testing.expectEqual(@as(usize, 2), isl.layers.len);
+    try std.testing.expectEqualStrings("terrain/grass_n.png", isl.layers[0].normal);
+    try std.testing.expect(isl.layers[0].tile == 3 and isl.layers[0].roughness == 0.7);
+    try std.testing.expect(isl.layers[1].tile == 4 and isl.layers[1].roughness == 0.9 and isl.layers[1].normal.len == 0);
+    const first = try saveToString(&w, &prefabs);
+    defer alloc.free(first);
+    const first0 = try alloc.dupeSentinel(u8, first, 0);
+    defer alloc.free(first0);
+    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w2.deinit();
+    var prefabs2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs2.deinit();
+    var loaded2 = try scene.loadBytes(&w2, &prefabs2, "t.scene", first0, .{ .diag = &diag });
+    defer loaded2.deinit();
+    const second = try saveToString(&w2, &prefabs2);
+    defer alloc.free(second);
+    try std.testing.expectEqualStrings(first, second);
+}
