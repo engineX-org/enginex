@@ -1,0 +1,45 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "menu",
+            .components = .{
+                .UiNode = .{ .anchor = .center, .size = .{ 280, 0 } },
+                .Panel = .{},
+                .Container = .{ .spacing = 10, .padding = .{ .left = 20, .top = 20, .right = 20, .bottom = 20 } },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "play",
+            .components = .{
+                .ChildOf = .{ .parent = 1 },
+                .UiNode = .{ .size = .{ 0, 44 }, .fill = .width },
+                .Panel = .{ .border = 2 },
+                .Label = .{ .text = "Play", .font = "fonts/Cinzel.ttf", .halign = .center, .valign = .center },
+                .Button = .{ .name = "play" },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "quit",
+            .components = .{
+                .ChildOf = .{ .parent = 1 },
+                .UiNode = .{ .size = .{ 0, 44 }, .fill = .width },
+                .Panel = .{ .border = 2 },
+                .Label = .{ .text = "Quit", .font = "fonts/Cinzel.ttf", .halign = .center, .valign = .center },
+                .Button = .{ .name = "quit" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "note",
+            .components = .{
+                .ChildOf = .{ .parent = 1 },
+                .UiNode = .{ .fill = .width },
+                .Label = .{ .text = "Arrow keys or the mouse pick a button, Enter or a click presses it.", .font = "fonts/Cinzel.ttf", .size = 18, .wrap = true },
+            },
+        },
+    },
+}

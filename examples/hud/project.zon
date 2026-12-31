@@ -4,7 +4,10 @@
     .view = .{ .base = .{ .w = 1280, .h = 720 }, .aspect = .expand, .scale = .fractional },
     .start_scene = "scenes/level.scene",
     .actions = .{
-        .pause = .{.{ .key = .P }},
+        .pause = .{ .{ .key = .P }, .{ .button = .start } },
         .quit = .{.{ .key = .ESCAPE }},
+        .up = .{ .{ .key = .UP }, .{ .key = .W }, .{ .button = .dpad_up } },
+        .down = .{ .{ .key = .DOWN }, .{ .key = .S }, .{ .button = .dpad_down } },
+        .accept = .{ .{ .key = .ENTER }, .{ .key = .SPACE }, .{ .button = .a } },
     },
 }

@@ -63,11 +63,12 @@
         },
         .{
             .id = 8,
-            .name = "pause banner",
+            .name = "pause menu",
             .components = .{
-                .UiNode = .{ .anchor = .center, .size = .{ 320, 120 }, .visible = false },
+                .UiNode = .{ .anchor = .center, .visible = false },
                 .Panel = .{ .color = "ffffff", .texture = "art/frame.png", .slice = .{ .left = 4, .top = 4, .right = 4, .bottom = 4 } },
-                .PauseBanner = .{},
+                .Container = .{ .spacing = 12, .padding = .{ .left = 32, .top = 20, .right = 32, .bottom = 28 }, .child_align = .center },
+                .PauseMenu = .{},
             },
         },
         .{
@@ -75,8 +76,30 @@
             .name = "paused",
             .components = .{
                 .ChildOf = .{ .parent = 8 },
-                .UiNode = .{ .anchor = .center },
+                .UiNode = .{},
                 .Label = .{ .text = "Paused", .font = "fonts/Cinzel.ttf", .size = 40, .color = "f2efe6" },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "resume",
+            .components = .{
+                .ChildOf = .{ .parent = 8 },
+                .UiNode = .{ .size = .{ 220, 44 } },
+                .Panel = .{ .border = 2 },
+                .Label = .{ .text = "Resume", .font = "fonts/Cinzel.ttf", .halign = .center, .valign = .center },
+                .Button = .{ .name = "resume" },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "quit",
+            .components = .{
+                .ChildOf = .{ .parent = 8 },
+                .UiNode = .{ .size = .{ 220, 44 } },
+                .Panel = .{ .border = 2 },
+                .Label = .{ .text = "Quit", .font = "fonts/Cinzel.ttf", .halign = .center, .valign = .center },
+                .Button = .{ .name = "quit" },
             },
         },
     },

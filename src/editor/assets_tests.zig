@@ -369,6 +369,36 @@ test "editor: a duplicated entity's Label keeps the text its source was given, a
     try expectEqualStrings("Coins 6", try doc.getString(twin, "Label", "text"));
 }
 
+test "editor: the Inspector edits a Container and a Button: the columns show for a grid only, the looks sit under a header, and the scene saves both" {
+    const r = try openProject();
+    defer r.close();
+    const doc = &r.ed.doc;
+    const marks = &r.ed.inspector.marks;
+    try doc.addComponent(.{ .ids = &.{sel.b_id}, .comp = "UiNode" });
+    try doc.addComponent(.{ .ids = &.{sel.b_id}, .comp = "Container" });
+    try doc.addComponent(.{ .ids = &.{sel.b_id}, .comp = "Button" });
+    doc.select(sel.b_id);
+    r.settle();
+    try expect(marks.rect("label:Container.spacing") != null);
+    try expect(marks.rect("label:Container.columns") == null);
+    try expect(marks.rect("group:Looks") != null);
+
+    try doc.setField(sel.b_id, "Container", "arrange", ui.Arrange.grid);
+    try doc.setField(sel.b_id, "Container", "columns", @as(u32, 3));
+    try doc.setField(sel.b_id, "Container", "padding.left", @as(f32, 6));
+    try doc.setField(sel.b_id, "UiNode", "fill", ui.Fill.width);
+    try doc.setField(sel.b_id, "Button", "name", "start");
+    try doc.setField(sel.b_id, "Button", "disabled", true);
+    r.settle();
+    try expect(marks.rect("label:Container.columns") != null);
+
+    const saved = try doc.sceneBytes();
+    defer std.testing.allocator.free(saved);
+    try expect(std.mem.find(u8, saved, ".UiNode = .{ .fill = .width }") != null);
+    try expect(std.mem.find(u8, saved, ".Container = .{ .arrange = .grid, .padding = .{ .left = 6 }, .columns = 3 }") != null);
+    try expect(std.mem.find(u8, saved, ".Button = .{ .name = \"start\", .disabled = true }") != null);
+}
+
 test "editor: after a rename no file, cache, undo step or recent entry keeps the old path, and a new file under the old name is a file of its own" {
     const r = try openProject();
     defer r.close();

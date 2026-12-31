@@ -42,7 +42,7 @@ request.
 | `test-hero3d-live` | Check of the loading frame and a real-time run of hero3d (window and GPU) |
 | `test-hero3d-render` | Rendered check of hero3d: the drawn run gives the pinned hashes, and a real-time run loads (window and GPU) |
 | `test-hero3d-shadow-bias` | Rendered check of shadow bias in metres (offscreen by default) |
-| `test-hud` | Rendered check of the UI at three window sizes, each with fractional and integer scale: anchored panels and a nested one cover their rectangles, labels sit in their text boxes at their alignment, an image, a nine-slice panel and a border (window and GPU) |
+| `test-hud` | Rendered check of the UI at three window sizes: with fractional and integer scale, anchored panels and a nested one cover their rectangles, labels sit in their text boxes at their alignment, an image, a nine-slice panel and a border; and a menu of buttons in the colours of their states, a row with a filling child, a grid and a wrapped label (window and GPU) |
 | `test-ik` | Only the IK tests (solvers on a skeleton, constraints on animated entities, foot placement on physics ground) |
 | `test-init` | Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU) |
 | `test-install` | Install the CLI, run `enginex init`, run the game: only enginex is installed and no 3D library is built (needs the network) |

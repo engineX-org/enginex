@@ -18,10 +18,15 @@
 //! a system, so a paused world (`World.pause`) still shows its UI; systems that change the UI go in the
 //! `.ui` set, which a pause leaves running.
 //!
+//! A `Container` places its children in a column, a row or a grid instead of by their anchors. A `Button` takes
+//! focus from the mouse and from the input actions `Navigation` names, and a pressed button sends a `Pressed`
+//! event.
+//!
 //! `Layout.of(w)` gives the rectangles of the last frame drawn, in canvas units.
 const Assets = @import("../Assets.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
+const input = @import("../input.zig");
 const m = @import("../math.zig");
 const reflect = @import("../scene/reflect.zig");
 const registry = @import("../scene/registry.zig");
@@ -82,9 +87,14 @@ pub const UiNode = struct {
     anchor: Anchor = .top_left,
     /// Canvas units from the anchor point, y down.
     offset: Vec2 = .{},
-    /// Width and height in canvas units. 0 on an axis takes the size of what the entity draws on it: the lines of its
-    /// `Label` or the texels of its `Image` (its `region`, else the whole texture), whichever is larger.
+    /// Width and height in canvas units. 0 on an axis takes the size of what the entity holds on it: the lines of its
+    /// `Label`, the texels of its `Image` (its `region`, else the whole texture), or the children its `Container`
+    /// places, whichever is larger.
     size: Vec2 = .{},
+    /// The axes on which the element takes all the room it is given instead of `size`: the parent's width or height,
+    /// or in a column or row `Container` the room its children leave on the main axis, shared between the children that
+    /// fill it, and the whole inside on the other axis; in a grid, its cell.
+    fill: Fill = .none,
     /// The render graph layer the element draws into, a screen-space layer such as the `hud` of the
     /// `enginex init` templates. A name the graph lacks logs a warning and draws nothing.
     layer: []const u8 = "hud",
@@ -92,17 +102,51 @@ pub const UiNode = struct {
     visible: bool = true,
 };
 
+pub const Fill = enum {
+    none,
+    width,
+    height,
+    both,
+
+    fn on(f: Fill, axis: Axis) bool {
+        return switch (f) {
+            .none => false,
+            .width => axis == .x,
+            .height => axis == .y,
+            .both => true,
+        };
+    }
+};
+
+const Axis = enum { x, y };
+
+fn along(v: Vec2, axis: Axis) f32 {
+    return if (axis == .x) v.x else v.y;
+}
+
+fn setAlong(v: *Vec2, axis: Axis, value: f32) void {
+    if (axis == .x) v.x = value else v.y = value;
+}
+
 pub const Filter = sprite2d.Filter;
 
-/// Texels at each edge of a nine-slice texture that keep their size. The middle stretches to fill the rest.
-pub const Slice = struct {
+/// Canvas units, or texels, at each edge of a rectangle.
+pub const Edges = struct {
     left: f32 = 0,
     top: f32 = 0,
     right: f32 = 0,
     bottom: f32 = 0,
 
-    fn isZero(s: Slice) bool {
+    fn isZero(s: Edges) bool {
         return s.left == 0 and s.top == 0 and s.right == 0 and s.bottom == 0;
+    }
+
+    fn low(s: Edges, axis: Axis) f32 {
+        return if (axis == .x) s.left else s.top;
+    }
+
+    fn both(s: Edges, axis: Axis) f32 {
+        return if (axis == .x) s.left + s.right else s.top + s.bottom;
     }
 };
 
@@ -123,8 +167,9 @@ pub const Panel = struct {
     border_color: Color = .white,
     /// An image under the asset root; empty fills with `color`.
     texture: []const u8 = "",
-    /// The edges of `texture` that do not stretch. All 0 stretches the whole texture.
-    slice: Slice = .{},
+    /// The texels at each edge of `texture` that keep their size; the middle stretches to fill the rest. All 0
+    /// stretches the whole texture.
+    slice: Edges = .{},
     /// `nearest` reads whole texels, for sharp pixel art; `linear` blends them.
     filter: Filter = .nearest,
 };
@@ -149,8 +194,9 @@ pub const Image = struct {
 /// How a `Label` places its text from top to bottom in the element.
 pub const VAlign = enum { top, center, bottom };
 
-/// Text in the element's rectangle. Lines split at `\n`; each is aligned on its own by `halign`, and the block of
-/// lines by `valign`. The text is not wrapped or cut: a long line runs past the rectangle.
+/// Text in the element's rectangle. Lines split at `\n`, and with `wrap` also between words; each line is aligned on
+/// its own by `halign`, and the block of lines by `valign`. The text is not cut: a line too long for the rectangle,
+/// or a word too long for a line, runs past it.
 pub const Label = struct {
     pub const scene_group = "UI";
     pub const scene_hints = .{
@@ -170,6 +216,9 @@ pub const Label = struct {
     halign: text.Align = .left,
     /// Where the block of lines sits from top to bottom in the element.
     valign: VAlign = .top,
+    /// Breaks lines between words so that each fits the element's width: its `UiNode.size.x`, the width it fills, or
+    /// the width a `Container` gives it. A label whose width comes from its text has nothing to wrap to.
+    wrap: bool = false,
     /// Canvas units of an outline around the glyphs. 0 draws none.
     outline_size: f32 = 0,
     /// The colour of the outline.
@@ -199,15 +248,183 @@ pub const Label = struct {
     }
 };
 
+pub const Arrange = enum {
+    /// One under another, from the top.
+    column,
+    /// One beside another, from the left.
+    row,
+    /// In rows of `columns` cells, left to right and top to bottom. The cells share the container's width, which by
+    /// default fits the widest child in each; each row is as high as its highest child, and the rows share any height
+    /// the container has beyond that.
+    grid,
+};
+
+/// Where a child sits across the line a `Container` places it on, or inside its grid cell.
+pub const Align = enum {
+    start,
+    center,
+    end,
+
+    fn fraction(a: Align) f32 {
+        return switch (a) {
+            .start => 0,
+            .center => 0.5,
+            .end => 1,
+        };
+    }
+};
+
+/// Places the element's children, the elements whose `ChildOf` names it, in a column, a row or a grid inside its
+/// rectangle, in scene order. A child's `anchor` and `offset` are not used. A child that is not `visible` takes no
+/// room. A child takes its `UiNode.size`, the size of what it holds, or with `fill` all the room it is given.
+pub const Container = struct {
+    pub const scene_group = "UI";
+    pub const scene_hints = .{
+        .spacing = .{ .min = 0, .step = 1 },
+        .columns = .{ .min = 1, .when = .{ .arrange = .{.grid} } },
+    };
+    arrange: Arrange = .column,
+    /// Canvas units between two children, and between two rows of a grid.
+    spacing: f32 = 0,
+    /// Canvas units between the element's edge and its children.
+    padding: Edges = .{},
+    /// Where a child sits across a column or a row, or in its grid cell.
+    child_align: Align = .start,
+    /// The cells in a row of a `grid`.
+    columns: u32 = 2,
+};
+
+/// The colours a `Button` gives the `Panel` and the `Label` of its entity in one state.
+pub const Look = struct {
+    color: Color,
+    border_color: Color,
+    text_color: Color,
+};
+
+/// Makes the element a button. The focused button is the one the mouse last moved over or the input actions of
+/// `Navigation` moved to; the accept action or a click presses it, and a pressed button sends a `Pressed` event with
+/// its `name`. Its look colours the entity's `Panel` and `Label` while it is in that state.
+pub const Button = struct {
+    pub const scene_group = "UI";
+    pub const scene_hints = .{
+        .normal_look = .{ .group = "Looks" },
+        .focused_look = .{ .group = "Looks" },
+        .pressed_look = .{ .group = "Looks" },
+        .disabled_look = .{ .group = "Looks" },
+    };
+    /// What `Pressed.name` says.
+    name: []const u8 = "",
+    /// A disabled button takes no focus and is not pressed.
+    disabled: bool = false,
+    normal_look: Look = .{ .color = Color.rgb(0.165, 0.188, 0.251), .border_color = Color.rgb(0.353, 0.392, 0.471), .text_color = Color.rgb(0.91, 0.89, 0.839) },
+    focused_look: Look = .{ .color = Color.rgb(0.235, 0.29, 0.4), .border_color = Color.rgb(0.949, 0.824, 0.478), .text_color = Color.rgb(1, 1, 1) },
+    pressed_look: Look = .{ .color = Color.rgb(0.949, 0.824, 0.478), .border_color = Color.rgb(1, 1, 1), .text_color = Color.rgb(0.102, 0.114, 0.149) },
+    disabled_look: Look = .{ .color = Color.rgb(0.133, 0.145, 0.18), .border_color = Color.rgb(0.227, 0.247, 0.298), .text_color = Color.rgb(0.424, 0.439, 0.502) },
+};
+
+/// The event a pressed `Button` sends: `ecs.Events(Pressed)`, which `install` adds.
+pub const Pressed = struct {
+    entity: Entity,
+    /// The button's `name`, valid while the event is.
+    name: []const u8,
+};
+
+/// The input actions that move the focus between buttons and press the focused one, by the names `project.zon` gives
+/// them. A resource of the world, `Navigation.of(w)`; a game changes the names to its own. A direction moves the focus
+/// to the button ahead of the focused one with the least distance ahead plus twice the distance to the side; with no
+/// button focused it goes to the first button in draw order.
+pub const Navigation = struct {
+    up: []const u8 = "up",
+    down: []const u8 = "down",
+    left: []const u8 = "left",
+    right: []const u8 = "right",
+    accept: []const u8 = "accept",
+
+    pub fn of(w: *ecs.World) *Navigation {
+        if (w.resource(Navigation)) |n| return n;
+        w.insertResource(Navigation{});
+        return w.resource(Navigation).?;
+    }
+};
+
+/// Which button has the focus. A resource of the world, `Focus.of(w)`.
+pub const Focus = struct {
+    gpa: std.mem.Allocator,
+    /// The focused button, null when none has the focus.
+    entity: ?Entity = null,
+    pressed: ?Entity = null,
+    pressed_until: f64 = 0,
+    held: ?Entity = null,
+    mouse: ?Vec2 = null,
+    mouse_down: bool = false,
+    seen_updates: std.ArrayList(u64) = .empty,
+    /// Copies of the names of pressed buttons, which `Pressed.name` points at. Each is freed in the second run of
+    /// `navigate` after the one that sent its event, when the event queue has dropped the event.
+    names: std.ArrayList(struct { text: []u8, sent: u64 }) = .empty,
+    runs: u64 = 0,
+
+    const press_seconds = 0.15;
+
+    pub fn of(w: *ecs.World) *Focus {
+        if (w.resource(Focus)) |f| return f;
+        w.insertResource(Focus{ .gpa = w.alloc });
+        return w.resource(Focus).?;
+    }
+
+    pub fn deinit(f: *Focus) void {
+        f.seen_updates.deinit(f.gpa);
+        for (f.names.items) |n| f.gpa.free(n.text);
+        f.names.deinit(f.gpa);
+    }
+
+    fn dropOldNames(f: *Focus) void {
+        f.runs += 1;
+        var i: usize = 0;
+        while (i < f.names.items.len) {
+            if (f.names.items[i].sent + 2 <= f.runs) {
+                f.gpa.free(f.names.items[i].text);
+                _ = f.names.orderedRemove(i);
+            } else i += 1;
+        }
+    }
+
+    /// Gives `e` the focus, or takes it from every button with null.
+    pub fn set(f: *Focus, e: ?Entity) void {
+        f.entity = e;
+    }
+
+    fn lookOf(f: *const Focus, w: *ecs.World, e: Entity, b: *const Button) Look {
+        if (b.disabled) return b.disabled_look;
+        const pressing = if (f.held) |h| h.eql(e) else false;
+        const flash = if (f.pressed) |p| p.eql(e) and w.time().real_elapsed < f.pressed_until else false;
+        if (pressing or flash) return b.pressed_look;
+        if (f.entity) |fe| if (fe.eql(e)) return b.focused_look;
+        return b.normal_look;
+    }
+
+    fn press(f: *Focus, w: *ecs.World, e: Entity) void {
+        const b = w.get(Button, e) orelse return;
+        f.entity = e;
+        f.pressed = e;
+        f.pressed_until = w.time().real_elapsed + press_seconds;
+        const q = w.resource(ecs.Events(Pressed)) orelse return;
+        const name = f.gpa.dupe(u8, b.name) catch @panic("oom");
+        f.names.append(f.gpa, .{ .text = name, .sent = f.runs }) catch @panic("oom");
+        q.send(.{ .entity = e, .name = name });
+    }
+};
+
 comptime {
     reflect.validate(UiNode, "UiNode");
     reflect.validate(Panel, "Panel");
     reflect.validate(Image, "Image");
     reflect.validate(Label, "Label");
+    reflect.validate(Container, "Container");
+    reflect.validate(Button, "Button");
 }
 
 /// The components a scene file can hold; `scene.builtin_components` registers them for every game.
-pub const components = .{ UiNode, Panel, Image, Label };
+pub const components = .{ UiNode, Panel, Image, Label, Container, Button };
 
 /// The texts that `Label.setText` and `Label.print` gave labels. A resource of the world.
 pub const Texts = struct {
@@ -277,10 +494,13 @@ pub const Texts = struct {
     }
 };
 
-/// Registers the render hook that lays out and draws every element. `enginex.installDefaults` calls it. Calling it
-/// again does nothing.
+/// Registers the render hook that lays out and draws every element, the `Pressed` events and the system of the
+/// `.ui` set that moves the focus and presses buttons. `enginex.installDefaults` calls it. Calling it again does
+/// nothing.
 pub fn install(w: *ecs.World) void {
     if (!w.firstInstall(@This())) return;
+    w.addEvents(Pressed);
+    w.addSystemIn(.update, .ui, "ui.navigate", navigate);
     w.addRenderHook(.draw, drawHook);
 }
 
@@ -295,6 +515,8 @@ pub const Layout = struct {
     found: std.ArrayList(Found) = .empty,
     order: std.ArrayList(u32) = .empty,
     stack: std.ArrayList(u32) = .empty,
+    items: std.ArrayList(Item) = .empty,
+    lines: std.ArrayList([]const u8) = .empty,
 
     pub const Placed = struct {
         entity: Entity,
@@ -316,22 +538,41 @@ pub const Layout = struct {
         children: u32 = 0,
     };
 
+    const Item = struct {
+        entity: Entity,
+        node: UiNode,
+        container: ?Container,
+        parent: ?u32,
+        first: ?u32 = null,
+        last: ?u32 = null,
+        next: ?u32 = null,
+        shown: bool,
+        by_parent: bool = false,
+        want: Vec2 = .{},
+        size: Vec2 = .{},
+        pos: Vec2 = .{},
+    };
+
     /// Null before the first frame that drew the world.
     pub fn of(w: *ecs.World) ?*const Layout {
         return w.resource(Layout);
     }
 
-    /// The element's rectangle in canvas units. Null for an entity that is not an element, or was not placed: one
-    /// whose `ChildOf` chain loops.
-    pub fn rect(l: *const Layout, e: Entity) ?Rect {
+    /// How the element was placed. Null for an entity that is not an element, or was not placed: one whose `ChildOf`
+    /// chain loops.
+    pub fn find(l: *const Layout, e: Entity) ?Placed {
         const i = l.by_entity.get(e.toBits()) orelse return null;
-        return l.placed.items[i].rect;
+        return l.placed.items[i];
     }
 
-    /// The box of the element's `Label` lines (`Placed.text`), null as for `rect`.
+    /// The element's rectangle in canvas units, null as for `find`.
+    pub fn rect(l: *const Layout, e: Entity) ?Rect {
+        return if (l.find(e)) |p| p.rect else null;
+    }
+
+    /// The box of the element's `Label` lines (`Placed.text`), null as for `find`.
     pub fn textRect(l: *const Layout, e: Entity) ?Rect {
-        const i = l.by_entity.get(e.toBits()) orelse return null;
-        return l.placed.items[i].text;
+        return if (l.find(e)) |p| p.text else null;
     }
 
     pub fn deinit(l: *Layout) void {
@@ -340,6 +581,8 @@ pub const Layout = struct {
         l.found.deinit(l.gpa);
         l.order.deinit(l.gpa);
         l.stack.deinit(l.gpa);
+        l.items.deinit(l.gpa);
+        l.lines.deinit(l.gpa);
     }
 
     fn collect(l: *Layout, w: *ecs.World, T: type) void {
@@ -370,7 +613,7 @@ pub const Layout = struct {
         l.canvas = o.canvas;
         l.found.clearRetainingCapacity();
         l.by_entity.clearRetainingCapacity();
-        inline for (.{ UiNode, Panel, Image, Label }) |T| l.collect(w, T);
+        inline for (.{ UiNode, Panel, Image, Label, Container, Button }) |T| l.collect(w, T);
         for (l.found.items) |*f| {
             const c = w.get(transform.ChildOf, f.entity) orelse continue;
             if (c.parent.isNull() or c.parent.eql(f.entity)) continue;
@@ -391,34 +634,236 @@ pub const Layout = struct {
             parent.children += 1;
         }
 
-        l.placed.clearRetainingCapacity();
-        l.by_entity.clearRetainingCapacity();
+        l.items.clearRetainingCapacity();
         l.stack.clearRetainingCapacity();
         var r: u32 = roots;
         while (r > 0) : (r -= 1) l.stack.append(l.gpa, l.order.items[r - 1]) catch @panic("oom");
-        const parent_of = l.gpa.alloc(?u32, l.found.items.len) catch @panic("oom");
-        defer l.gpa.free(parent_of);
-        @memset(parent_of, null);
+        const slot_of = l.gpa.alloc(?u32, l.found.items.len) catch @panic("oom");
+        defer l.gpa.free(slot_of);
+        @memset(slot_of, null);
         while (l.stack.pop()) |fi| {
             const f = l.found.items[fi];
-            const at: u32 = @intCast(l.placed.items.len);
-            const parent: ?Placed = if (parent_of[fi]) |pi| l.placed.items[pi] else null;
-            const area: Rect = if (parent) |p| p.rect else .{ .size = o.canvas };
-            const content = contentOf(w, o.assets, f.entity);
-            const size = v2(if (f.node.size.x > 0) f.node.size.x else content.box.x, if (f.node.size.y > 0) f.node.size.y else content.box.y);
-            const k = f.node.anchor.fraction();
-            const pos = area.pos.add(area.size.mul(k)).add(f.node.offset).sub(size.mul(k));
-            const box = snapped(.{ .pos = pos, .size = size }, o.scale);
-            var placed: Placed = .{ .entity = f.entity, .rect = box, .shown = f.node.visible and (if (parent) |p| p.shown else true) };
-            if (content.label) |lb| placed.text = textBox(lb, box, content.text);
-            l.placed.append(l.gpa, placed) catch @panic("oom");
-            l.by_entity.put(l.gpa, f.entity.toBits(), at) catch @panic("oom");
-            var c = f.children;
-            while (c > 0) : (c -= 1) {
-                const child = l.order.items[f.first_child + c - 1];
-                parent_of[child] = at;
-                l.stack.append(l.gpa, child) catch @panic("oom");
+            const at: u32 = @intCast(l.items.items.len);
+            const parent: ?u32 = if (f.parent) |pf| slot_of[pf] else null;
+            const shown = f.node.visible and (if (parent) |p| l.items.items[p].shown else true);
+            l.items.append(l.gpa, .{ .entity = f.entity, .node = f.node, .container = if (w.get(Container, f.entity)) |c| c.* else null, .parent = parent, .shown = shown }) catch @panic("oom");
+            slot_of[fi] = at;
+            if (parent) |p| {
+                const pi = &l.items.items[p];
+                if (pi.last) |last| l.items.items[last].next = at else pi.first = at;
+                pi.last = at;
             }
+            var c = f.children;
+            while (c > 0) : (c -= 1) l.stack.append(l.gpa, l.order.items[f.first_child + c - 1]) catch @panic("oom");
+        }
+
+        inline for (.{ Axis.x, Axis.y }) |axis| {
+            var i = l.items.items.len;
+            while (i > 0) {
+                i -= 1;
+                const want = l.wantOf(.{ .world = w, .assets = o.assets, .at = @intCast(i), .axis = axis });
+                setAlong(&l.items.items[i].want, axis, want);
+            }
+            for (l.items.items, 0..) |*it, at| {
+                if (!it.by_parent) {
+                    const area: Rect = if (it.parent) |p| .{ .pos = l.items.items[p].pos, .size = l.items.items[p].size } else .{ .size = o.canvas };
+                    const size = if (it.node.fill.on(axis)) along(area.size, axis) else along(it.want, axis);
+                    const k = along(it.node.anchor.fraction(), axis);
+                    setAlong(&it.size, axis, size);
+                    setAlong(&it.pos, axis, along(area.pos, axis) + along(area.size, axis) * k + along(it.node.offset, axis) - size * k);
+                }
+                if (it.container) |c| l.arrange(.{ .at = @intCast(at), .c = c, .axis = axis });
+            }
+        }
+
+        l.placed.clearRetainingCapacity();
+        l.by_entity.clearRetainingCapacity();
+        for (l.items.items, 0..) |it, at| {
+            const box = snapped(.{ .pos = it.pos, .size = it.size }, o.scale);
+            var placed: Placed = .{ .entity = it.entity, .rect = box, .shown = it.shown };
+            if (w.get(Label, it.entity)) |lb| {
+                if (fontOf(o.assets, lb)) |fv| {
+                    const block = l.wrapLines(.{ .fv = &fv, .lb = lb, .width = box.size.x });
+                    placed.text = textBox(lb, box, block);
+                }
+            }
+            l.placed.append(l.gpa, placed) catch @panic("oom");
+            l.by_entity.put(l.gpa, it.entity.toBits(), @intCast(at)) catch @panic("oom");
+        }
+    }
+
+    fn wrapLines(l: *Layout, o: struct { fv: *const text.FontVar, lb: *const Label, width: f32 }) Vec2 {
+        l.lines.clearRetainingCapacity();
+        var widest: f32 = 0;
+        var paragraphs = std.mem.splitScalar(u8, o.lb.text, '\n');
+        while (paragraphs.next()) |para| {
+            if (!o.lb.wrap) {
+                l.lines.append(l.gpa, para) catch @panic("oom");
+                widest = @max(widest, o.fv.measure(o.lb.size, para));
+                continue;
+            }
+            var start: usize = 0;
+            var end: usize = 0;
+            var i: usize = 0;
+            while (i <= para.len) {
+                const word_end = std.mem.findScalarPos(u8, para, i, ' ') orelse para.len;
+                const fits = end == start or o.fv.measure(o.lb.size, para[start..word_end]) <= o.width + 1e-3;
+                if (!fits) {
+                    l.lines.append(l.gpa, para[start..end]) catch @panic("oom");
+                    widest = @max(widest, o.fv.measure(o.lb.size, para[start..end]));
+                    start = i;
+                }
+                end = word_end;
+                i = word_end + 1;
+            }
+            l.lines.append(l.gpa, para[start..end]) catch @panic("oom");
+            widest = @max(widest, o.fv.measure(o.lb.size, para[start..end]));
+        }
+        return v2(widest, @as(f32, @floatFromInt(l.lines.items.len)) * text.lineHeight(o.fv, o.lb.size));
+    }
+
+    fn wantOf(l: *Layout, o: struct { world: *ecs.World, assets: ?*Assets, at: u32, axis: Axis }) f32 {
+        const it = l.items.items[o.at];
+        const fixed = along(it.node.size, o.axis);
+        if (fixed > 0) return fixed;
+        var want: f32 = 0;
+        if (it.container) |c| want = l.contentOf(.{ .at = o.at, .c = c, .axis = o.axis });
+        if (o.world.get(Image, it.entity)) |img| {
+            if (img.texture.len > 0) {
+                if (o.assets) |a| {
+                    const size = if (img.region.size.x > 0 and img.region.size.y > 0) img.region.size else a.texture(img.texture).size();
+                    want = @max(want, along(size, o.axis));
+                }
+            }
+        }
+        if (o.world.get(Label, it.entity)) |lb| {
+            if (fontOf(o.assets, lb)) |fv| {
+                const width: f32 = if (o.axis == .x) std.math.inf(f32) else it.size.x;
+                want = @max(want, along(l.wrapLines(.{ .fv = &fv, .lb = lb, .width = width }), o.axis));
+            }
+        }
+        return want;
+    }
+
+    fn contentOf(l: *const Layout, o: struct { at: u32, c: Container, axis: Axis }) f32 {
+        const main: Axis = if (o.c.arrange == .row) .x else .y;
+        var n: u32 = 0;
+        var sum: f32 = 0;
+        var most: f32 = 0;
+        var row_most: f32 = 0;
+        var rows_sum: f32 = 0;
+        const cols = @max(o.c.columns, 1);
+        var child = l.items.items[o.at].first;
+        while (child) |ch| : (child = l.items.items[ch].next) {
+            const it = l.items.items[ch];
+            if (!it.node.visible) continue;
+            const want = along(it.want, o.axis);
+            sum += want;
+            most = @max(most, want);
+            row_most = @max(row_most, want);
+            n += 1;
+            if (n % cols == 0) {
+                rows_sum += row_most;
+                row_most = 0;
+            }
+        }
+        if (n == 0) return o.c.padding.both(o.axis);
+        const gaps = @as(f32, @floatFromInt(n - 1)) * o.c.spacing;
+        const inner = switch (o.c.arrange) {
+            .column, .row => if (o.axis == main) sum + gaps else most,
+            .grid => blk: {
+                const used: u32 = @min(cols, n);
+                if (o.axis == .x) break :blk @as(f32, @floatFromInt(used)) * most + @as(f32, @floatFromInt(used - 1)) * o.c.spacing;
+                const rows = (n + cols - 1) / cols;
+                if (n % cols != 0) rows_sum += row_most;
+                break :blk rows_sum + @as(f32, @floatFromInt(rows - 1)) * o.c.spacing;
+            },
+        };
+        return inner + o.c.padding.both(o.axis);
+    }
+
+    fn arrange(l: *Layout, o: struct { at: u32, c: Container, axis: Axis }) void {
+        const box = l.items.items[o.at];
+        const lo = along(box.pos, o.axis) + o.c.padding.low(o.axis);
+        const room = @max(along(box.size, o.axis) - o.c.padding.both(o.axis), 0);
+        const a = o.c.child_align.fraction();
+        var n: u32 = 0;
+        var fills: u32 = 0;
+        var fixed: f32 = 0;
+        var child = box.first;
+        while (child) |ch| : (child = l.items.items[ch].next) {
+            const it = &l.items.items[ch];
+            it.by_parent = true;
+            if (!it.node.visible) {
+                setAlong(&it.size, o.axis, 0);
+                setAlong(&it.pos, o.axis, lo);
+                continue;
+            }
+            n += 1;
+            if (it.node.fill.on(o.axis)) fills += 1 else fixed += along(it.want, o.axis);
+        }
+        if (n == 0) return;
+        const gaps = @as(f32, @floatFromInt(n - 1)) * o.c.spacing;
+        const main: Axis = if (o.c.arrange == .row) .x else .y;
+        if (o.c.arrange != .grid) {
+            const share = if (fills > 0) @max(room - fixed - gaps, 0) / @as(f32, @floatFromInt(fills)) else 0;
+            var cursor = lo;
+            child = box.first;
+            while (child) |ch| : (child = l.items.items[ch].next) {
+                const it = &l.items.items[ch];
+                if (!it.node.visible) continue;
+                const fill = it.node.fill.on(o.axis);
+                if (o.axis == main) {
+                    const size = if (fill) share else along(it.want, o.axis);
+                    setAlong(&it.size, o.axis, size);
+                    setAlong(&it.pos, o.axis, cursor);
+                    cursor += size + o.c.spacing;
+                } else {
+                    const size = if (fill) room else along(it.want, o.axis);
+                    setAlong(&it.size, o.axis, size);
+                    setAlong(&it.pos, o.axis, lo + (room - size) * a);
+                }
+            }
+            return;
+        }
+        const cols = @max(o.c.columns, 1);
+        const rows = (n + cols - 1) / cols;
+        var cells: [2]f32 = .{ 0, 0 };
+        var heights: std.ArrayList(f32) = .empty;
+        defer heights.deinit(l.gpa);
+        if (o.axis == .x) {
+            const used: u32 = @min(cols, n);
+            cells[0] = (room - @as(f32, @floatFromInt(used - 1)) * o.c.spacing) / @as(f32, @floatFromInt(used));
+        } else {
+            heights.appendNTimes(l.gpa, 0, rows) catch @panic("oom");
+            var k: u32 = 0;
+            child = box.first;
+            while (child) |ch| : (child = l.items.items[ch].next) {
+                const it = l.items.items[ch];
+                if (!it.node.visible) continue;
+                heights.items[k / cols] = @max(heights.items[k / cols], it.want.y);
+                k += 1;
+            }
+            var total: f32 = @as(f32, @floatFromInt(rows - 1)) * o.c.spacing;
+            for (heights.items) |h| total += h;
+            const extra = @max(room - total, 0) / @as(f32, @floatFromInt(rows));
+            for (heights.items) |*h| h.* += extra;
+        }
+        var k: u32 = 0;
+        var row_at = lo;
+        child = box.first;
+        while (child) |ch| : (child = l.items.items[ch].next) {
+            const it = &l.items.items[ch];
+            if (!it.node.visible) continue;
+            const col = k % cols;
+            const row = k / cols;
+            if (o.axis == .y and col == 0 and row > 0) row_at += heights.items[row - 1] + o.c.spacing;
+            const cell = if (o.axis == .x) cells[0] else heights.items[row];
+            const at = if (o.axis == .x) lo + @as(f32, @floatFromInt(col)) * (cells[0] + o.c.spacing) else row_at;
+            const size = if (it.node.fill.on(o.axis)) cell else along(it.want, o.axis);
+            setAlong(&it.size, o.axis, size);
+            setAlong(&it.pos, o.axis, at + (cell - size) * a);
+            k += 1;
         }
     }
 };
@@ -431,42 +876,10 @@ fn snapped(r: Rect, scale: f32) Rect {
     return .{ .pos = a, .size = b.sub(a) };
 }
 
-const Content = struct {
-    box: Vec2 = .{},
-    label: ?*const Label = null,
-    text: Vec2 = .{},
-};
-
 fn fontOf(assets: ?*Assets, lb: *const Label) ?text.FontVar {
     if (lb.font.len == 0) return null;
     const a = assets orelse return null;
     return .{ .font = a.fonts.load(lb.font) };
-}
-
-fn contentOf(w: *ecs.World, assets: ?*Assets, e: Entity) Content {
-    var c: Content = .{};
-    if (w.get(Image, e)) |img| {
-        if (img.texture.len > 0) {
-            if (assets) |a| {
-                const size = if (img.region.size.x > 0 and img.region.size.y > 0) img.region.size else a.texture(img.texture).size();
-                c.box = size;
-            }
-        }
-    }
-    if (w.get(Label, e)) |lb| {
-        c.label = lb;
-        if (fontOf(assets, lb)) |fv| {
-            var lines = std.mem.splitScalar(u8, lb.text, '\n');
-            var n: f32 = 0;
-            while (lines.next()) |ln| {
-                c.text.x = @max(c.text.x, fv.measure(lb.size, ln));
-                n += 1;
-            }
-            c.text.y = n * text.lineHeight(&fv, lb.size);
-            c.box = v2(@max(c.box.x, c.text.x), @max(c.box.y, c.text.y));
-        }
-    }
-    return c;
 }
 
 fn textBox(lb: *const Label, box: Rect, size: Vec2) Rect {
@@ -540,6 +953,7 @@ fn drawHook(w: *ecs.World, _: f32) void {
     };
     l.update(.{ .world = w, .assets = assets, .canvas = gx.frame.canvas, .scale = gx.frame.scale });
     const loaded = assets orelse return;
+    const focus = w.resource(Focus);
     for (l.placed.items) |p| {
         if (!p.shown) continue;
         const node = if (w.get(UiNode, p.entity)) |n| n.* else UiNode{};
@@ -547,7 +961,15 @@ fn drawHook(w: *ecs.World, _: f32) void {
         const was = cv.xf;
         cv.xf = .{};
         defer cv.xf = was;
-        if (w.get(Panel, p.entity)) |panel| drawPanel(cv, loaded, panel, p.rect);
+        const look: ?Look = if (w.get(Button, p.entity)) |b| (if (focus) |f| f.lookOf(w, p.entity, b) else b.normal_look) else null;
+        if (w.get(Panel, p.entity)) |panel| {
+            var shown = panel.*;
+            if (look) |lk| {
+                shown.color = lk.color;
+                shown.border_color = lk.border_color;
+            }
+            drawPanel(cv, loaded, &shown, p.rect);
+        }
         if (w.get(Image, p.entity)) |img| {
             if (img.texture.len > 0) {
                 const tex = loaded.texture(img.texture);
@@ -557,8 +979,106 @@ fn drawHook(w: *ecs.World, _: f32) void {
         }
         if (w.get(Label, p.entity)) |lb| {
             const fv = fontOf(loaded, lb) orelse continue;
-            const st: text.Style = .{ .font = &fv, .size = lb.size, .color = lb.color, .outline_size = lb.outline_size, .outline_color = lb.outline_color };
-            _ = text.label(.{ .cv = cv, .st = st, .pos = v2(p.rect.pos.x, p.text.pos.y), .width = p.rect.size.x, .al = lb.halign, .s = lb.text });
+            const st: text.Style = .{ .font = &fv, .size = lb.size, .color = if (look) |lk| lk.text_color else lb.color, .outline_size = lb.outline_size, .outline_color = lb.outline_color };
+            _ = l.wrapLines(.{ .fv = &fv, .lb = lb, .width = p.rect.size.x });
+            const lh = text.lineHeight(&fv, lb.size);
+            for (l.lines.items, 0..) |line, n| {
+                const lw = fv.measure(lb.size, line);
+                const x = switch (lb.halign) {
+                    .left => p.rect.pos.x,
+                    .center => p.rect.pos.x + (p.rect.size.x - lw) * 0.5,
+                    .right => p.rect.pos.x + p.rect.size.x - lw,
+                };
+                _ = text.drawLine(cv, st, v2(x, p.text.pos.y + @as(f32, @floatFromInt(n)) * lh), line, null);
+            }
         }
+    }
+}
+
+fn navigate(w: *ecs.World) void {
+    const f = Focus.of(w);
+    f.dropOldNames();
+    const layout = Layout.of(w) orelse return;
+    var buttons: std.ArrayList(struct { e: Entity, r: Rect }) = .empty;
+    defer buttons.deinit(f.gpa);
+    for (layout.placed.items) |p| {
+        if (!p.shown) continue;
+        const b = w.get(Button, p.entity) orelse continue;
+        if (b.disabled) continue;
+        buttons.append(f.gpa, .{ .e = p.entity, .r = p.rect }) catch @panic("oom");
+    }
+    const focused: ?usize = if (f.entity) |fe| for (buttons.items, 0..) |b, i| {
+        if (b.e.eql(fe)) break i;
+    } else null else null;
+    if (focused == null) f.entity = null;
+
+    if (w.resource(input.State)) |st| {
+        if (gfx.Gfx.of(w)) |gx| {
+            const at = gx.canvasPoint(st.mousePos());
+            const hover: ?Entity = for (buttons.items) |b| {
+                if (b.r.hasPoint(at)) break b.e;
+            } else null;
+            const moved = if (f.mouse) |last| !last.eql(at) else true;
+            if (moved and hover != null) f.entity = hover;
+            f.mouse = at;
+            const down = st.mouseDown(0);
+            if (down and !f.mouse_down) {
+                if (hover) |h| {
+                    f.held = h;
+                    f.press(w, h);
+                }
+            }
+            if (!down) f.held = null;
+            f.mouse_down = down;
+        }
+    }
+
+    const actions = w.resource(input.Actions) orelse return;
+    while (f.seen_updates.items.len < actions.maps.len) f.seen_updates.append(f.gpa, 0) catch @panic("oom");
+    defer for (actions.maps, f.seen_updates.items[0..actions.maps.len]) |map, *seen| {
+        seen.* = map.updates.*;
+    };
+    const nav = Navigation.of(w);
+    const Pressing = struct {
+        fn by(a: *const input.Actions, seen: []const u64, name: []const u8) bool {
+            const ref = a.find(name) orelse return false;
+            const map = a.maps[ref.map];
+            return map.just_pressed[ref.index] and map.updates.* != seen[ref.map];
+        }
+    };
+    const seen = f.seen_updates.items;
+    const dirs = [_]struct { name: []const u8, d: Vec2 }{
+        .{ .name = nav.up, .d = v2(0, -1) },   .{ .name = nav.down, .d = v2(0, 1) },
+        .{ .name = nav.left, .d = v2(-1, 0) }, .{ .name = nav.right, .d = v2(1, 0) },
+    };
+    for (dirs) |dir| {
+        if (!Pressing.by(actions, seen, dir.name)) continue;
+        if (buttons.items.len == 0) break;
+        const from_i = for (buttons.items, 0..) |b, i| {
+            if (f.entity) |fe| if (b.e.eql(fe)) break i;
+        } else {
+            f.entity = buttons.items[0].e;
+            break;
+        };
+        const from = buttons.items[from_i].r.center();
+        var best: ?Entity = null;
+        var best_score = std.math.inf(f32);
+        for (buttons.items, 0..) |b, i| {
+            if (i == from_i) continue;
+            const d = b.r.center().sub(from);
+            const ahead = d.dot(dir.d);
+            if (ahead <= 0) continue;
+            const across = @abs(d.x * dir.d.y - d.y * dir.d.x);
+            const score = ahead + 2 * across;
+            if (score < best_score) {
+                best_score = score;
+                best = b.e;
+            }
+        }
+        if (best) |b| f.entity = b;
+        break;
+    }
+    if (Pressing.by(actions, seen, nav.accept)) {
+        if (f.entity) |fe| f.press(w, fe);
     }
 }

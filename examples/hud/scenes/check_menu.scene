@@ -1,0 +1,149 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "menu",
+            .components = .{
+                .UiNode = .{ .anchor = .center, .size = .{ 240, 0 } },
+                .Panel = .{ .color = "202020" },
+                .Container = .{ .spacing = 8, .padding = .{ .left = 12, .top = 12, .right = 12, .bottom = 12 } },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "play",
+            .components = .{
+                .ChildOf = .{ .parent = 1 },
+                .UiNode = .{ .size = .{ 0, 36 }, .fill = .width },
+                .Panel = .{},
+                .Button = .{ .name = "play", .normal_look = .{ .color = "3050a0", .border_color = "3050a0", .text_color = "ffffff" }, .focused_look = .{ .color = "c04040", .border_color = "c04040" }, .disabled_look = .{ .color = "606060", .border_color = "606060", .text_color = "ffffff" } },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "load",
+            .components = .{
+                .ChildOf = .{ .parent = 1 },
+                .UiNode = .{ .size = .{ 0, 36 }, .fill = .width },
+                .Panel = .{},
+                .Button = .{ .name = "load", .disabled = true, .normal_look = .{ .color = "3050a0", .border_color = "3050a0", .text_color = "ffffff" }, .focused_look = .{ .color = "c04040", .border_color = "c04040" }, .disabled_look = .{ .color = "606060", .border_color = "606060", .text_color = "ffffff" } },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "quit",
+            .components = .{
+                .ChildOf = .{ .parent = 1 },
+                .UiNode = .{ .size = .{ 0, 36 }, .fill = .width },
+                .Panel = .{},
+                .Button = .{ .name = "quit", .normal_look = .{ .color = "3050a0", .border_color = "3050a0", .text_color = "ffffff" }, .focused_look = .{ .color = "c04040", .border_color = "c04040" }, .disabled_look = .{ .color = "606060", .border_color = "606060", .text_color = "ffffff" } },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "row",
+            .components = .{
+                .UiNode = .{ .anchor = .top, .offset = .{ 0, 16 }, .size = .{ 400, 40 } },
+                .Container = .{ .arrange = .row, .spacing = 8, .padding = .{ .left = 4, .top = 4, .right = 4, .bottom = 4 }, .child_align = .center },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "row left",
+            .components = .{
+                .ChildOf = .{ .parent = 10 },
+                .UiNode = .{ .size = .{ 60, 20 } },
+                .Panel = .{ .color = "ff0000" },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "row fill",
+            .components = .{
+                .ChildOf = .{ .parent = 10 },
+                .UiNode = .{ .fill = .both },
+                .Panel = .{ .color = "00ff00" },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "row right",
+            .components = .{
+                .ChildOf = .{ .parent = 10 },
+                .UiNode = .{ .size = .{ 60, 32 } },
+                .Panel = .{ .color = "0000ff" },
+            },
+        },
+        .{
+            .id = 20,
+            .name = "grid",
+            .components = .{
+                .UiNode = .{ .anchor = .bottom, .offset = .{ 0, -16 } },
+                .Container = .{ .arrange = .grid, .spacing = 6, .columns = 3 },
+            },
+        },
+        .{
+            .id = 21,
+            .name = "cell 1",
+            .components = .{
+                .ChildOf = .{ .parent = 20 },
+                .UiNode = .{ .size = .{ 40, 24 } },
+                .Panel = .{ .color = "ff8000" },
+            },
+        },
+        .{
+            .id = 22,
+            .name = "cell 2",
+            .components = .{
+                .ChildOf = .{ .parent = 20 },
+                .UiNode = .{ .size = .{ 40, 24 } },
+                .Panel = .{ .color = "8000ff" },
+            },
+        },
+        .{
+            .id = 23,
+            .name = "cell 3",
+            .components = .{
+                .ChildOf = .{ .parent = 20 },
+                .UiNode = .{ .size = .{ 40, 24 } },
+                .Panel = .{ .color = "00ff80" },
+            },
+        },
+        .{
+            .id = 24,
+            .name = "cell 4",
+            .components = .{
+                .ChildOf = .{ .parent = 20 },
+                .UiNode = .{ .size = .{ 40, 24 } },
+                .Panel = .{ .color = "ffff00" },
+            },
+        },
+        .{
+            .id = 25,
+            .name = "cell 5",
+            .components = .{
+                .ChildOf = .{ .parent = 20 },
+                .UiNode = .{ .size = .{ 40, 24 } },
+                .Panel = .{ .color = "ff00ff" },
+            },
+        },
+        .{
+            .id = 26,
+            .name = "cell 6",
+            .components = .{
+                .ChildOf = .{ .parent = 20 },
+                .UiNode = .{ .size = .{ 40, 24 } },
+                .Panel = .{ .color = "00ffff" },
+            },
+        },
+        .{
+            .id = 30,
+            .name = "wrapped",
+            .components = .{
+                .UiNode = .{ .anchor = .left, .offset = .{ 16, 0 }, .size = .{ 160, 0 } },
+                .Label = .{ .text = "The quick brown fox jumps over the lazy dog", .font = "fonts/Cinzel.ttf", .size = 20, .color = "ffc864", .wrap = true },
+            },
+        },
+    },
+}

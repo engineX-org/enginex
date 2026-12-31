@@ -13,6 +13,14 @@
 //! - an image stretches its four texels over its rectangle;
 //! - a nine-slice panel keeps its four corners, its edge and its middle in their slices;
 //! - a panel's border is drawn inside its edge, around its fill.
+//!
+//! With `--scene=menu` it draws `scenes/check_menu.scene` instead and measures:
+//!
+//! - a column of three buttons that fill its width, with padding and spacing, each in the colour of its state:
+//!   focused, disabled and normal;
+//! - a row whose middle child fills the room the others leave, the others centred across it;
+//! - a grid of six cells in rows of three;
+//! - a wrapped label's lines inside its width, at least three of them.
 const e = @import("enginex");
 const game = @import("main.zig");
 const std = @import("std");
@@ -26,6 +34,7 @@ const Vec2 = m.Vec2;
 const v2 = m.v2;
 
 const Window = enum { base, tall, large };
+const Scene = enum { anchors, menu };
 
 fn windowSize(wn: Window) m.Size {
     return switch (wn) {
@@ -45,6 +54,7 @@ const Game = struct {
         check: bool = false,
         window: Window = .base,
         view_scale: gfx.ViewPolicy.Scale = .fractional,
+        scene: Scene = .anchors,
     };
 
     map: e.input.ActionMap(game.Act) = .{},
@@ -66,8 +76,11 @@ const Game = struct {
         e.installDefaults(ctx.world);
     }
 
-    pub fn sceneName(_: *e.app.Ctx, _: Flags) ?[]const u8 {
-        return "scenes/check.scene";
+    pub fn sceneName(_: *e.app.Ctx, flags: Flags) ?[]const u8 {
+        return switch (flags.scene) {
+            .anchors => "scenes/check.scene",
+            .menu => "scenes/check_menu.scene",
+        };
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
@@ -87,6 +100,7 @@ const Game = struct {
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         defer g.frame += 1;
+        if (g.frame == 1 and g.flags.scene == .menu) ui.Focus.of(ctx.world).set(ctx.scenes.first().?.find(2).?);
         if (g.frame == shot_at) ctx.gfx.requestScreenshot(shot_path);
         if (g.frame == shot_at + 4) ctx.quit(evaluate(g, ctx));
     }
@@ -208,7 +222,7 @@ fn checkLayout(r: *Report, o: struct { name: []const u8, layout: *const ui.Layou
 
 fn evaluate(g: *Game, ctx: *e.app.Ctx) u8 {
     var name_buf: [48]u8 = undefined;
-    var r: Report = .{ .name = std.mem.print(&name_buf, "{s} {s}", .{ @tagName(g.flags.window), @tagName(g.flags.view_scale) }) catch "check" };
+    var r: Report = .{ .name = std.mem.print(&name_buf, "{s} {s} {s}", .{ @tagName(g.flags.scene), @tagName(g.flags.window), @tagName(g.flags.view_scale) }) catch "check" };
     const img = gfx.readImageFile(shot_path) orelse {
         r.fail("cannot read {s} (a screenshot needs Metal, Vulkan or a GL build)", .{shot_path});
         return 1;
@@ -227,17 +241,40 @@ fn evaluate(g: *Game, ctx: *e.app.Ctx) u8 {
     };
     const ents = ctx.scenes.first().?;
 
+    switch (g.flags.scene) {
+        .anchors => checkAnchors(&r, .{ .shot = shot, .layout = layout, .ents = ents, .canvas = canvas }),
+        .menu => checkMenu(&r, .{ .shot = shot, .layout = layout, .ents = ents, .canvas = canvas }),
+    }
+    log.debug("hud: {s}: canvas {d} x {d}, scale {d}, {d} measures\n", .{ r.name, shot.fit.canvas.x, shot.fit.canvas.y, k, r.checked });
+    log.result(!r.failed, "hud: {s}: {s}\n", .{ r.name, if (r.failed) "FAILED" else "all checks passed" });
+    return if (r.failed) 1 else 0;
+}
+
+pub fn main(init: std.process.Init) void {
+    var o = game.options;
+    o.name = "hud-check";
+    e.app.runGame(Game, init, o);
+}
+
+const Measure = struct { shot: Shot, layout: *const ui.Layout, ents: *e.scene.LoadResult, canvas: Rect };
+
+fn checkAnchors(r: *Report, o: Measure) void {
+    const shot = o.shot;
+    const layout = o.layout;
+    const ents = o.ents;
+    const canvas = o.canvas;
+    const k = shot.fit.scale;
     for (corner_probes) |p| {
         const inward = v2(8, 8).mul(Vec2.one.sub(p.anchor.fraction().scale(2)));
         const want = anchored(canvas, p.anchor, inward, v2(40, 24));
-        checkBox(&r, .{ .name = @tagName(p.anchor), .shot = shot, .want = want, .colour = rgb(p.colour) });
-        checkLayout(&r, .{ .name = @tagName(p.anchor), .layout = layout, .e = ents.find(p.id).?, .want = want, .scale = k });
+        checkBox(r, .{ .name = @tagName(p.anchor), .shot = shot, .want = want, .colour = rgb(p.colour) });
+        checkLayout(r, .{ .name = @tagName(p.anchor), .layout = layout, .e = ents.find(p.id).?, .want = want, .scale = k });
     }
 
     const parent = anchored(canvas, .left, v2(80, 0), v2(120, 80));
     const child = anchored(parent, .bottom_right, v2(-6, -6), v2(20, 12));
-    checkBox(&r, .{ .name = "child panel", .shot = shot, .want = child, .colour = rgb(0x008080) });
-    checkLayout(&r, .{ .name = "child panel", .layout = layout, .e = ents.find(11).?, .want = child, .scale = k });
+    checkBox(r, .{ .name = "child panel", .shot = shot, .want = child, .colour = rgb(0x008080) });
+    checkLayout(r, .{ .name = "child panel", .layout = layout, .e = ents.find(11).?, .want = child, .scale = k });
 
     const Text = struct { id: u32, anchor: ui.Anchor, offset: Vec2, size: Vec2, colour: u24, al: e.text.Align, em: f32 };
     const texts = [_]Text{
@@ -254,7 +291,7 @@ fn evaluate(g: *Game, ctx: *e.app.Ctx) u8 {
         };
         const size = v2(if (t.size.x > 0) t.size.x else tb.size.x, if (t.size.y > 0) t.size.y else tb.size.y);
         const node = anchored(canvas, t.anchor, t.offset, size);
-        checkLayout(&r, .{ .name = name, .layout = layout, .e = ent, .want = node, .scale = k });
+        checkLayout(r, .{ .name = name, .layout = layout, .e = ent, .want = node, .scale = k });
         const px = shot.pixelsOf(tb);
         const grow: i64 = @intFromFloat(@ceil(t.em * k * 0.5));
         const ink = shot.box(.{ px[0] - grow, px[1] - grow, px[2] + grow, px[3] + grow }, rgb(t.colour), shadeOf) orelse {
@@ -315,14 +352,62 @@ fn evaluate(g: *Game, ctx: *e.app.Ctx) u8 {
     if (!near(border_at, .{ 255, 255, 255 })) r.fail("border: 1.5 units in from the left edge shows {any}, want the border", .{border_at});
     if (!near(inside_at, .{ 40, 0, 80 })) r.fail("border: 5 units in shows {any}, want the fill", .{inside_at});
     if (!near(outside_at, .{ 0, 0, 0 })) r.fail("border: 2 units outside shows {any}, want nothing", .{outside_at});
-
-    log.debug("hud: {s}: canvas {d} x {d}, scale {d}, {d} measures\n", .{ r.name, shot.fit.canvas.x, shot.fit.canvas.y, k, r.checked });
-    log.result(!r.failed, "hud: {s}: {s}\n", .{ r.name, if (r.failed) "FAILED" else "all checks passed" });
-    return if (r.failed) 1 else 0;
 }
 
-pub fn main(init: std.process.Init) void {
-    var o = game.options;
-    o.name = "hud-check";
-    e.app.runGame(Game, init, o);
+fn checkMenu(r: *Report, o: Measure) void {
+    const k = o.shot.fit.scale;
+    const menu = anchored(o.canvas, .center, .{}, v2(240, 12 * 2 + 36 * 3 + 8 * 2));
+    checkLayout(r, .{ .name = "menu", .layout = o.layout, .e = o.ents.find(1).?, .want = menu, .scale = k });
+    const looks = [_]struct { name: []const u8, colour: u24 }{
+        .{ .name = "focused button", .colour = 0xc04040 },
+        .{ .name = "disabled button", .colour = 0x606060 },
+        .{ .name = "normal button", .colour = 0x3050a0 },
+    };
+    for (looks, 0..) |look, i| {
+        const at: f32 = @floatFromInt(i);
+        const want = Rect.r(menu.pos.x + 12, menu.pos.y + 12 + at * (36 + 8), 216, 36);
+        checkBox(r, .{ .name = look.name, .shot = o.shot, .want = want, .colour = rgb(look.colour) });
+        checkLayout(r, .{ .name = look.name, .layout = o.layout, .e = o.ents.find(@intCast(2 + i)).?, .want = want, .scale = k });
+    }
+
+    const row = anchored(o.canvas, .top, v2(0, 16), v2(400, 40));
+    const fill_w = 400 - 8 - 60 - 60 - 2 * 8;
+    const cells = [_]struct { name: []const u8, id: u32, want: Rect, colour: u24 }{
+        .{ .name = "row left", .id = 11, .want = Rect.r(row.pos.x + 4, row.pos.y + 4 + 6, 60, 20), .colour = 0xff0000 },
+        .{ .name = "row fill", .id = 12, .want = Rect.r(row.pos.x + 4 + 68, row.pos.y + 4, fill_w, 32), .colour = 0x00ff00 },
+        .{ .name = "row right", .id = 13, .want = Rect.r(row.pos.x + 4 + 68 + fill_w + 8, row.pos.y + 4, 60, 32), .colour = 0x0000ff },
+    };
+    for (cells) |c| {
+        checkBox(r, .{ .name = c.name, .shot = o.shot, .want = c.want, .colour = rgb(c.colour) });
+        checkLayout(r, .{ .name = c.name, .layout = o.layout, .e = o.ents.find(c.id).?, .want = c.want, .scale = k });
+    }
+
+    const grid = anchored(o.canvas, .bottom, v2(0, -16), v2(3 * 40 + 2 * 6, 2 * 24 + 6));
+    const colours = [_]u24{ 0xff8000, 0x8000ff, 0x00ff80, 0xffff00, 0xff00ff, 0x00ffff };
+    for (colours, 0..) |colour, i| {
+        const col: f32 = @floatFromInt(i % 3);
+        const line: f32 = @floatFromInt(i / 3);
+        const want = Rect.r(grid.pos.x + col * 46, grid.pos.y + line * 30, 40, 24);
+        var name_buf: [16]u8 = undefined;
+        const name = std.mem.print(&name_buf, "grid cell {d}", .{i + 1}) catch "grid cell";
+        checkBox(r, .{ .name = name, .shot = o.shot, .want = want, .colour = rgb(colour) });
+        checkLayout(r, .{ .name = name, .layout = o.layout, .e = o.ents.find(@intCast(21 + i)).?, .want = want, .scale = k });
+    }
+
+    const label = o.ents.find(30).?;
+    const tb = o.layout.textRect(label) orelse return r.fail("wrapped label: no text box", .{});
+    const node = o.layout.rect(label).?;
+    const lh = tb.size.y;
+    const want_node = anchored(o.canvas, .left, v2(16, 0), v2(160, lh));
+    checkLayout(r, .{ .name = "wrapped label", .layout = o.layout, .e = label, .want = want_node, .scale = k });
+    const px = o.shot.pixelsOf(node);
+    const grow: i64 = @intFromFloat(@ceil(20 * k));
+    const ink = o.shot.box(.{ px[0] - grow, px[1] - grow, px[2] + grow, px[3] + grow }, rgb(0xffc864), shadeOf) orelse return r.fail("wrapped label: no ink near {any}", .{px});
+    r.checked += 1;
+    if (ink[0] < px[0] - 2 or ink[2] > px[2] + 2) r.fail("wrapped label: ink {any} runs past its width {any}", .{ ink, px });
+    if (tb.size.x > 160 + 1e-3) r.fail("wrapped label: its widest line is {d} units, want at most 160", .{tb.size.x});
+    if (tb.size.y < 3 * 20) r.fail("wrapped label: its lines are {d} units high, want at least three lines", .{tb.size.y});
+    const ink_h: f32 = @floatFromInt(ink[3] - ink[1]);
+    if (ink_h < 0.6 * tb.size.y * k) r.fail("wrapped label: its ink is {d} pixels high, want most of the {d} of its lines", .{ ink_h, tb.size.y * k });
+    log.debug("hud: {s}: wrapped label box {any} ink {any}\n", .{ r.name, px, ink });
 }

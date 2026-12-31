@@ -1,6 +1,7 @@
 const Assets = @import("../Assets.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
+const input = @import("../input.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
 const scene = @import("../scene/scene.zig");
@@ -262,6 +263,24 @@ const round_trip_scene =
     \\                .Label = .{ .text = "Coins 12", .font = "fonts/Cinzel.ttf", .size = 28, .color = "f2efe6", .halign = .right, .valign = .center, .outline_size = 3, .outline_color = "101218" },
     \\            },
     \\        },
+    \\        .{
+    \\            .id = 4,
+    \\            .name = "menu",
+    \\            .components = .{
+    \\                .UiNode = .{ .anchor = .center, .size = .{ 240, 0 } },
+    \\                .Container = .{ .arrange = .grid, .spacing = 6, .padding = .{ .left = 10, .top = 12, .right = 10, .bottom = 12 }, .child_align = .center, .columns = 3 },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 5,
+    \\            .name = "resume",
+    \\            .components = .{
+    \\                .ChildOf = .{ .parent = 4 },
+    \\                .UiNode = .{ .size = .{ 0, 40 }, .fill = .width },
+    \\                .Label = .{ .text = "Resume the long and winding game", .font = "fonts/Cinzel.ttf", .wrap = true },
+    \\                .Button = .{ .name = "resume", .disabled = true, .focused_look = .{ .color = "ff0000", .border_color = "00ff00", .text_color = "0000ff" } },
+    \\            },
+    \\        },
     \\    },
     \\}
     \\
@@ -334,4 +353,218 @@ test "ui: a copy of a labelled entity shows the same text, then each label's tex
     f.world.destroy(twin);
     _ = f.frame();
     try std.testing.expectEqual(@as(usize, 3), ui.Texts.of(&f.world).bytes());
+}
+
+const containers_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "column", .components = .{ .UiNode = .{ .offset = .{ 10, 10 } }, .Container = .{ .spacing = 4, .padding = .{ .left = 8, .top = 8, .right = 8, .bottom = 8 } } } },
+    \\        .{ .id = 2, .name = "fixed", .components = .{ .ChildOf = .{ .parent = 1 }, .UiNode = .{ .size = .{ 100, 20 } } } },
+    \\        .{ .id = 3, .name = "text", .components = .{ .ChildOf = .{ .parent = 1 }, .UiNode = .{}, .Label = .{ .text = "abcd", .font = "f.ttf", .size = 10 } } },
+    \\        .{ .id = 4, .name = "wide", .components = .{ .ChildOf = .{ .parent = 1 }, .UiNode = .{ .size = .{ 0, 30 }, .fill = .width } } },
+    \\        .{ .id = 5, .name = "hidden", .components = .{ .ChildOf = .{ .parent = 1 }, .UiNode = .{ .size = .{ 300, 300 }, .visible = false } } },
+    \\        .{ .id = 10, .name = "row", .components = .{ .UiNode = .{ .anchor = .top_right, .size = .{ 300, 40 } }, .Container = .{ .arrange = .row, .spacing = 10, .child_align = .center } } },
+    \\        .{ .id = 11, .name = "left", .components = .{ .ChildOf = .{ .parent = 10 }, .UiNode = .{ .size = .{ 40, 20 } } } },
+    \\        .{ .id = 12, .name = "middle", .components = .{ .ChildOf = .{ .parent = 10 }, .UiNode = .{ .fill = .both } } },
+    \\        .{ .id = 13, .name = "right", .components = .{ .ChildOf = .{ .parent = 10 }, .UiNode = .{ .size = .{ 40, 20 } } } },
+    \\        .{ .id = 20, .name = "grid", .components = .{ .UiNode = .{ .anchor = .bottom_left }, .Container = .{ .arrange = .grid, .columns = 3, .spacing = 2 } } },
+    \\        .{ .id = 21, .components = .{ .ChildOf = .{ .parent = 20 }, .UiNode = .{ .size = .{ 30, 20 } } } },
+    \\        .{ .id = 22, .components = .{ .ChildOf = .{ .parent = 20 }, .UiNode = .{ .size = .{ 30, 10 } } } },
+    \\        .{ .id = 23, .components = .{ .ChildOf = .{ .parent = 20 }, .UiNode = .{ .size = .{ 30, 20 } } } },
+    \\        .{ .id = 24, .components = .{ .ChildOf = .{ .parent = 20 }, .UiNode = .{ .size = .{ 20, 16 } } } },
+    \\        .{ .id = 25, .components = .{ .ChildOf = .{ .parent = 20 }, .UiNode = .{ .size = .{ 30, 16 }, .visible = false } } },
+    \\        .{ .id = 26, .components = .{ .ChildOf = .{ .parent = 20 }, .UiNode = .{ .size = .{ 30, 12 }, .fill = .both } } },
+    \\        .{ .id = 30, .name = "fill screen", .components = .{ .UiNode = .{ .fill = .both } } },
+    \\    },
+    \\}
+;
+
+test "ui: a column, a row and a grid place their children by size, content and fill, with padding and spacing, and a hidden child takes no room" {
+    const f = try Fx.create(.{ .gpa = alloc, .text = containers_scene });
+    defer f.destroy();
+    _ = f.frame();
+    try std.testing.expectEqual(Rect.r(10, 10, 116, 84), f.rect(1).?);
+    try std.testing.expectEqual(Rect.r(18, 18, 100, 20), f.rect(2).?);
+    try std.testing.expectEqual(Rect.r(18, 42, 20, 10), f.rect(3).?);
+    try std.testing.expectEqual(Rect.r(18, 56, 100, 30), f.rect(4).?);
+
+    try std.testing.expectEqual(Rect.r(340, 0, 300, 40), f.rect(10).?);
+    try std.testing.expectEqual(Rect.r(340, 10, 40, 20), f.rect(11).?);
+    try std.testing.expectEqual(Rect.r(390, 0, 200, 40), f.rect(12).?);
+    try std.testing.expectEqual(Rect.r(600, 10, 40, 20), f.rect(13).?);
+
+    try std.testing.expectEqual(Rect.r(0, 360 - 38, 94, 38), f.rect(20).?);
+    try std.testing.expectEqual(Rect.r(0, 322, 30, 20), f.rect(21).?);
+    try std.testing.expectEqual(Rect.r(32, 322, 30, 10), f.rect(22).?);
+    try std.testing.expectEqual(Rect.r(64, 322, 30, 20), f.rect(23).?);
+    try std.testing.expectEqual(Rect.r(0, 344, 20, 16), f.rect(24).?);
+    try std.testing.expectEqual(Rect.r(32, 344, 30, 16), f.rect(26).?);
+
+    try std.testing.expectEqual(Rect.r(0, 0, 640, 360), f.rect(30).?);
+}
+
+const wrap_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "fixed", .components = .{ .UiNode = .{ .size = .{ 50, 0 } }, .Label = .{ .text = "aa bb cc dd", .font = "f.ttf", .size = 10, .wrap = true } } },
+    \\        .{ .id = 2, .name = "box", .components = .{ .UiNode = .{ .anchor = .right, .size = .{ 66, 0 } }, .Container = .{ .padding = .{ .left = 8, .top = 8, .right = 8, .bottom = 8 } } } },
+    \\        .{ .id = 3, .name = "filled", .components = .{ .ChildOf = .{ .parent = 2 }, .UiNode = .{ .fill = .width }, .Label = .{ .text = "aa bb cc dd ee ff gg", .font = "f.ttf", .size = 10, .wrap = true, .halign = .right } } },
+    \\        .{ .id = 4, .name = "long word", .components = .{ .UiNode = .{ .anchor = .bottom, .size = .{ 20, 0 } }, .Label = .{ .text = "abcdefgh ij\nk", .font = "f.ttf", .size = 10, .wrap = true } } },
+    \\        .{ .id = 5, .name = "no wrap", .components = .{ .UiNode = .{ .anchor = .center }, .Label = .{ .text = "aa bb cc dd", .font = "f.ttf", .size = 10, .wrap = true } } },
+    \\    },
+    \\}
+;
+
+test "ui: a wrapped label breaks between words to its width, a word too long keeps its own line, and a container grows by the wrapped lines" {
+    const f = try Fx.create(.{ .gpa = alloc, .text = wrap_scene });
+    defer f.destroy();
+    _ = f.frame();
+    const l = ui.Layout.of(&f.world).?;
+    try std.testing.expectEqual(Rect.r(0, 0, 50, 20), f.rect(1).?);
+    try std.testing.expectEqual(Rect.r(0, 0, 40, 20), l.textRect(f.loaded.find(1).?).?);
+
+    try std.testing.expectEqual(Rect.r(574, 157, 66, 46), f.rect(2).?);
+    try std.testing.expectEqual(Rect.r(582, 165, 50, 30), f.rect(3).?);
+    try std.testing.expectEqual(Rect.r(592, 165, 40, 30), l.textRect(f.loaded.find(3).?).?);
+
+    try std.testing.expectEqual(Rect.r(310, 330, 20, 30), f.rect(4).?);
+    try std.testing.expectEqual(@as(f32, 40), l.textRect(f.loaded.find(4).?).?.size.x);
+
+    try std.testing.expectEqual(Rect.r(293, 175, 55, 10), f.rect(5).?);
+}
+
+const menu_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "menu", .components = .{ .UiNode = .{ .size = .{ 200, 0 } }, .Container = .{ .spacing = 10 } } },
+    \\        .{ .id = 2, .name = "play", .components = .{ .ChildOf = .{ .parent = 1 }, .UiNode = .{ .size = .{ 0, 40 }, .fill = .width }, .Panel = .{}, .Button = .{ .name = "play" } } },
+    \\        .{ .id = 3, .name = "load", .components = .{ .ChildOf = .{ .parent = 1 }, .UiNode = .{ .size = .{ 0, 40 }, .fill = .width }, .Panel = .{}, .Button = .{ .name = "load", .disabled = true } } },
+    \\        .{ .id = 4, .name = "quit", .components = .{ .ChildOf = .{ .parent = 1 }, .UiNode = .{ .size = .{ 0, 40 }, .fill = .width }, .Panel = .{}, .Button = .{ .name = "quit" } } },
+    \\    },
+    \\}
+;
+
+const Act = enum { up, down, left, right, accept };
+
+const Menu = struct {
+    map: input.ActionMap(Act) = .{},
+    state: input.State = .{ .live = false, .mouse_x = -100, .mouse_y = -100 },
+    views: [1]input.Actions.View = undefined,
+    cursor: ecs.Events(ui.Pressed).Cursor = .{},
+    fx: *Fx,
+
+    fn start(mn: *Menu) void {
+        mn.map.bind(.up, &.{.{ .key = .UP }});
+        mn.map.bind(.down, &.{.{ .key = .DOWN }});
+        mn.map.bind(.accept, &.{.{ .key = .ENTER }});
+        mn.views = .{mn.map.view()};
+        mn.fx.world.insertResource(input.Actions{ .maps = &mn.views });
+        mn.fx.world.borrowResource(input.State, &mn.state);
+        _ = mn.fx.frame();
+    }
+
+    fn tick(mn: *Menu, key: ?input.Key) void {
+        if (key) |k| mn.state.press(.{ .key = k });
+        mn.map.update(&mn.state);
+        mn.fx.world.update(dt);
+        if (key) |k| mn.state.release(.{ .key = k });
+        mn.state.endTick();
+        _ = mn.fx.frame();
+    }
+
+    fn focused(mn: *Menu) ?u32 {
+        const e = ui.Focus.of(&mn.fx.world).entity orelse return null;
+        for ([_]u32{ 2, 3, 4 }) |id| if (mn.fx.loaded.find(id).?.eql(e)) return id;
+        return null;
+    }
+
+    fn pressedNames(mn: *Menu, out: [][]const u8) [][]const u8 {
+        const got = mn.fx.world.resource(ecs.Events(ui.Pressed)).?.read(&mn.cursor);
+        for (got, 0..) |ev, i| out[i] = ev.name;
+        return out[0..got.len];
+    }
+};
+
+test "ui: keys move the focus between buttons past a disabled one and accept presses it; the mouse focuses the button under it and a click presses it" {
+    const f = try Fx.create(.{ .gpa = alloc, .text = menu_scene });
+    defer f.destroy();
+    var menu: Menu = .{ .fx = f };
+    menu.start();
+    var names: [4][]const u8 = undefined;
+
+    menu.tick(.DOWN);
+    try std.testing.expectEqual(@as(?u32, 2), menu.focused());
+    menu.tick(.DOWN);
+    try std.testing.expectEqual(@as(?u32, 4), menu.focused());
+    menu.tick(.DOWN);
+    try std.testing.expectEqual(@as(?u32, 4), menu.focused());
+    menu.tick(.UP);
+    try std.testing.expectEqual(@as(?u32, 2), menu.focused());
+    menu.tick(.ENTER);
+    try std.testing.expectEqualStrings("play", menu.pressedNames(&names)[0]);
+    menu.tick(null);
+    try std.testing.expectEqual(@as(usize, 0), menu.pressedNames(&names).len);
+
+    menu.state.mouse_x = 100;
+    menu.state.mouse_y = 75;
+    menu.tick(null);
+    try std.testing.expectEqual(@as(?u32, 2), menu.focused());
+    menu.state.mouse_y = 120;
+    menu.tick(null);
+    try std.testing.expectEqual(@as(?u32, 4), menu.focused());
+    menu.state.press(.{ .mouse = .left });
+    menu.tick(null);
+    try std.testing.expectEqualStrings("quit", menu.pressedNames(&names)[0]);
+    menu.tick(null);
+    try std.testing.expectEqual(@as(usize, 0), menu.pressedNames(&names).len);
+    menu.state.release(.{ .mouse = .left });
+    menu.state.mouse_y = 75;
+    menu.state.press(.{ .mouse = .left });
+    menu.tick(null);
+    try std.testing.expectEqual(@as(usize, 0), menu.pressedNames(&names).len);
+}
+
+test "ui: a button draws its panel and label in the colours of its state" {
+    const f = try Fx.create(.{ .gpa = alloc, .text = menu_scene });
+    defer f.destroy();
+    var menu: Menu = .{ .fx = f };
+    menu.start();
+    menu.tick(.DOWN);
+    const cv = f.frame();
+    const b = ui.Button{};
+    const firsts = [_]usize{ 0, 6, 12 };
+    const want = [_]m.Color{ b.focused_look.color, b.disabled_look.color, b.normal_look.color };
+    for (firsts, want) |at, c| {
+        const vx = cv.verts.items[at];
+        try std.testing.expectApproxEqAbs(c.r, vx.r, 1e-4);
+        try std.testing.expectApproxEqAbs(c.g, vx.g, 1e-4);
+    }
+}
+
+test "ui: a Pressed event keeps the button's name when the name was set from a buffer that changes, or the button goes with its name before the event is read" {
+    const f = try Fx.create(.{ .gpa = alloc, .text = menu_scene });
+    defer f.destroy();
+    var menu: Menu = .{ .fx = f };
+    menu.start();
+    var names: [4][]const u8 = undefined;
+    const play = f.loaded.find(2).?;
+    var buf: [16]u8 = undefined;
+    f.world.get(ui.Button, play).?.name = try std.mem.print(&buf, "start {d}", .{1});
+    menu.tick(.DOWN);
+    menu.tick(.ENTER);
+    @memset(&buf, 'x');
+    try std.testing.expectEqualStrings("start 1", menu.pressedNames(&names)[0]);
+
+    const owned = try alloc.dupe(u8, "begin");
+    f.world.get(ui.Button, play).?.name = owned;
+    menu.tick(.ENTER);
+    f.world.destroy(play);
+    alloc.free(owned);
+    try std.testing.expectEqualStrings("begin", menu.pressedNames(&names)[0]);
+
+    for (0..20) |_| menu.tick(null);
+    try std.testing.expectEqual(@as(usize, 0), ui.Focus.of(&f.world).names.items.len);
 }
