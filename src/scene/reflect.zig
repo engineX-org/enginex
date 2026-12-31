@@ -126,6 +126,9 @@ pub const Pick = union(enum) {
     /// A string field: the name of an event that the timeline, the sprite sheet or the animation graph of
     /// the entity of the component sends.
     anim_event,
+    /// A string field: the name of a signal a `behaviour` `send` action sends. The list offers the names the
+    /// `send` actions of the world and of the other open scenes hold, and any other name is accepted.
+    signal,
 
     pub const Kind = std.meta.Tag(Pick);
 
@@ -169,7 +172,7 @@ pub const Pick = union(enum) {
                 add(buf, &n, a.variant_of);
             },
             .entity_with => |a| add(buf, &n, a.named_by),
-            .layer, .render_pass, .output, .component, .action, .anim_event => {},
+            .layer, .render_pass, .output, .component, .action, .anim_event, .signal => {},
         }
         return buf[0..n];
     }

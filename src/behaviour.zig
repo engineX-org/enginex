@@ -16,7 +16,7 @@
 //! In a scene or prefab file the same rule is
 //! `.OnTouch = .{ .rules = .{ .{ .other_has = "Player", .actions = .{ .{ .destroy = .{} } } } } }`.
 //!
-//! Every action but `change_scene` names its entity: the entity of the rule, which is the default, the other
+//! Every action but `change_scene` and `send` names its entity: the entity of the rule, which is the default, the other
 //! one or an entity of the scene. An action can also change a field, play a timeline or play a sprite clip.
 //! Those go through `anim`, so the game calls `anim.install`:
 //!
@@ -52,6 +52,19 @@
 //!     behaviour.OnTimer{ .rules = .init(&.{.{ .seconds = 2, .times = 0, .actions = .init(&.{.{ .spawn = .{ .prefab = "prefabs/bat.scene" } }}) }}) }
 //!
 //! `OnTimer` waits with the timers of `timer`, which `install` installs.
+//!
+//! `send` tells game code that a rule ran. It writes a `Signal` with its name, the entity of the rule and the
+//! other entity, and a system reads it:
+//!
+//!     behaviour.OnTouch{ .rules = .init(&.{.{ .other_has = scene.nameOf(Player), .actions = .init(&.{ .{ .send = .{ .name = "seed_eaten" } }, .{ .destroy = .{} } }) }}) }
+//!
+//!     world.addSystemIn(.post_update, .react, "score", score);
+//!     fn score(in: ecs.EventReader(behaviour.Signal), seeds: ecs.Lookup(.{Seed}), game: ecs.ResMut(Game)) void {
+//!         for (in.read()) |s| {
+//!             if (!std.mem.eql(u8, s.name, "seed_eaten")) continue;
+//!             game.get().score += seeds.get(Seed, s.entity).?.points;
+//!         }
+//!     }
 const anim = @import("anim/anim.zig");
 const audio = @import("audio.zig");
 const ecs = @import("ecs/ecs.zig");
@@ -318,6 +331,53 @@ pub const ChangeScene = struct {
     }
 };
 
+/// What a `send` action writes to `ecs.Events(Signal)`, the queue `install` adds. Game code reads it with an
+/// `ecs.EventReader(Signal)` in a system, or with an `ecs.Events(Signal).Cursor` outside one.
+pub const Signal = struct {
+    /// The name the action gives, valid for as long as the world. Compare it with `std.mem.eql`.
+    name: []const u8,
+    /// The entity of the rule. An action of the rule may have destroyed it: a reader that runs in the phase
+    /// of the rule finds it alive, and a later one finds `World.isAlive` false and `World.get` null.
+    entity: Entity,
+    /// The other entity of the trigger, null in a rule that has none. It may be gone, as `entity` may.
+    other: ?Entity,
+};
+
+/// Sends a `Signal` to game code, with the name, the entity of the rule and the other entity of its trigger.
+/// It has no target: the signal holds both entities.
+pub const Send = struct {
+    pub const scene_hints = .{ .name = .{ .pick = .signal } };
+
+    /// What the game reads as `Signal.name`, such as `seed_eaten`.
+    name: []const u8 = "",
+
+    fn run(a: *const Send, r: *Run) void {
+        if (a.name.len == 0) return r.fail("send", "it has no name");
+        r.w.resource(ecs.Events(Signal)).?.send(.{ .name = r.b.signalName(a.name), .entity = r.self, .other = if (r.other.isNull()) null else r.other });
+    }
+
+    fn listNames(req: *const pick.Request, out: pick.ChoiceSink) pick.Answer {
+        var seen: std.ArrayList([]const u8) = .empty;
+        defer seen.deinit(std.heap.c_allocator);
+        inline for (components) |Component| {
+            var it = req.world.query(.{Component}).chunks();
+            while (it.next()) |ch| for (ch.slice(Component)) |*on| {
+                for (on.rules.slice()) |*rule| for (rule.actions.slice()) |action| {
+                    if (action != .send or action.send.name.len == 0) continue;
+                    const name = action.send.name;
+                    const listed = for (seen.items) |old| {
+                        if (std.mem.eql(u8, old, name)) break true;
+                    } else false;
+                    if (listed) continue;
+                    seen.append(std.heap.c_allocator, name) catch @panic("behaviour: out of memory");
+                    out.name(name);
+                };
+            };
+        }
+        return .listed;
+    }
+};
+
 /// What a rule does. `set`, `tween` and `play_clip` need `anim.install`, and `play_timeline` a
 /// `TimelinePlayer`, which needs it too. An action that cannot run is reported once and skipped; the
 /// actions after it still run.
@@ -330,6 +390,7 @@ pub const Action = union(enum) {
     spawn: Spawn,
     play_sound: PlaySound,
     change_scene: ChangeScene,
+    send: Send,
 
     fn notes(o: struct { list: []const Action, w: *ecs.World, e: Entity, out: *registry.Notes, other: bool, rule: ?usize = null }) void {
         const w = o.w;
@@ -341,7 +402,7 @@ pub const Action = union(enum) {
         }
         for (o.list, 0..) |action, i| {
             const target: Target, const entity: Entity = switch (action) {
-                .change_scene => .{ .self, Entity.null_entity },
+                .change_scene, .send => .{ .self, Entity.null_entity },
                 .play_sound => |a| if (a.positional) .{ a.target, a.entity } else .{ .self, Entity.null_entity },
                 inline .destroy, .set, .tween, .play_timeline, .play_clip, .spawn => |a| .{ a.target, a.entity },
             };
@@ -360,6 +421,10 @@ pub const Action = union(enum) {
                 },
                 .change_scene => |a| {
                     if (a.scene.len == 0) out.problem("{s}actions[{d}]: no scene: pick the file the change_scene action changes to", .{ in, i });
+                    continue;
+                },
+                .send => |a| {
+                    if (a.name.len == 0) out.problem("{s}actions[{d}]: no name: type the name the send action sends", .{ in, i });
                     continue;
                 },
                 .set => |a| .{ a.path, a.to },
@@ -779,6 +844,7 @@ const Behaviour = struct {
     sent: std.ArrayList(Sent) = .empty,
     rule_timers: std.ArrayList(RuleTimer) = .empty,
     waiting: std.ArrayList(Waiting) = .empty,
+    signal_names: std.ArrayList(std.ArrayList(u8)) = .empty,
 
     const Pair = struct { self: Entity, other: Entity };
 
@@ -816,6 +882,16 @@ const Behaviour = struct {
         b.reported.deinit(std.heap.c_allocator);
         b.next_scene.deinit(std.heap.c_allocator);
         b.next_rule.deinit(std.heap.c_allocator);
+        for (b.signal_names.items) |*name| name.deinit(std.heap.c_allocator);
+        b.signal_names.deinit(std.heap.c_allocator);
+    }
+
+    fn signalName(b: *Behaviour, name: []const u8) []const u8 {
+        for (b.signal_names.items) |kept| if (std.mem.eql(u8, kept.items, name)) return kept.items;
+        var kept: std.ArrayList(u8) = .empty;
+        kept.appendSlice(std.heap.c_allocator, name) catch @panic("behaviour: out of memory");
+        b.signal_names.append(std.heap.c_allocator, kept) catch @panic("behaviour: out of memory");
+        return kept.items;
     }
 
     fn has(b: *const Behaviour, w: *ecs.World, e: Entity, component: []const u8) bool {
@@ -869,11 +945,13 @@ const Behaviour = struct {
 /// the world. A `spawn` action reads its file through them, and `other_has` names a component of their
 /// registry. The `OnAction` rules run in `.update` with the game's systems, the `OnAnimEvent` rules in the set
 /// `.react`, after the animation step, and the `OnTimer` rules in the set `.time`, after the timer step of
-/// `timer.install`, which this calls. `OnTouch` and `OnStart` are scripts. Calling it again does nothing.
+/// `timer.install`, which this calls. `OnTouch` and `OnStart` are scripts. It adds the queue of `Signal`, which the
+/// `send` actions write to. Calling it again does nothing.
 pub fn install(w: *ecs.World, o: struct { prefabs: *scene.Prefabs }) void {
     if (!w.firstInstall(@This())) return;
     w.insertResource(Behaviour{ .reg = o.prefabs.reg, .prefabs = o.prefabs });
     w.addEvents(anim.Event);
+    w.addEvents(Signal);
     timer.install(w);
     w.addSystemIn(.update, .time, "behaviour_timers", OnTimer.runDue);
     w.addSystemIn(.update, .game, "behaviour_actions", OnAction.runPressed);
@@ -881,6 +959,7 @@ pub fn install(w: *ecs.World, o: struct { prefabs: *scene.Prefabs }) void {
     const picks = pick.Table.of(w);
     picks.register(.clip, clip_set, PlayClip.listClips);
     picks.register(.action, "", OnAction.listActions);
+    picks.register(.signal, "", Send.listNames);
 }
 
 /// Changes `scenes` to the scene a `change_scene` action of `w` asked for since the last call. True when the

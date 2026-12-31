@@ -838,15 +838,24 @@ fn pickWidget(ctx: *FieldRows, f: *const Field, bytes: []u8, pick: scene.Pick) b
     defer c.igEndCombo();
     ui.filterBox();
     var p: PickList = .{ .filter = std.mem.sliceTo(&ui.entity_filter, 0), .current = current, .marks = &ui.marks };
+    var listed: Listed = .{ .gpa = ed.gpa, .list = &p };
+    defer listed.names.deinit(ed.gpa);
     if (!ctx.e.isNull()) {
         const req = ctx.request(f, pick);
-        _ = req.choices(.{ .ctx = &p, .add = PickList.add });
+        _ = req.choices(.{ .ctx = &listed, .add = Listed.add });
     }
+    if (pick == .signal) for (0..ed.doc.tabCount()) |tab| {
+        for (ed.doc.tabSignals(tab) catch &.{}) |name| {
+            if (!listed.has(name)) Listed.add(&listed, .{ .name = name });
+        }
+    };
     const typed_fits = f.kind != .int or if (std.fmt.parseInt(i64, p.filter, 10)) |_| true else |_| false;
     if (p.filter.len > 0 and !p.exact and typed_fits) {
         var ub: [160]u8 = undefined;
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-        if (c.igSelectableEx(ig.labelf(&ub, "Use '{s}'", .{p.filter}).ptr, false, 0, ig.v2(0, 0))) {
+        const use_typed = c.igSelectableEx(ig.labelf(&ub, "Use '{s}'", .{p.filter}).ptr, false, 0, ig.v2(0, 0));
+        ui.marks.mark("typed:{s}", .{ctx.at()});
+        if (use_typed) {
             const k = @min(p.filter.len, p.chosen.len);
             @memcpy(p.chosen[0..k], p.filter[0..k]);
             p.chosen_len = k;
@@ -870,6 +879,23 @@ fn pickWidget(ctx: *FieldRows, f: *const Field, bytes: []u8, pick: scene.Pick) b
     }
     return true;
 }
+
+const Listed = struct {
+    gpa: std.mem.Allocator,
+    list: *PickList,
+    names: std.ArrayList([]const u8) = .empty,
+
+    fn add(ctx: *anyopaque, choice: scene.Choice) void {
+        const s: *Listed = @ptrCast(@alignCast(ctx));
+        s.names.append(s.gpa, choice.name) catch @panic("editor: out of memory");
+        PickList.add(s.list, choice);
+    }
+
+    fn has(s: *const Listed, name: []const u8) bool {
+        for (s.names.items) |old| if (std.mem.eql(u8, old, name)) return true;
+        return false;
+    }
+};
 
 const NameSet = struct {
     names: [24][48]u8 = undefined,
@@ -1001,7 +1027,7 @@ fn unionWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
     const idx = fields.unionIndex(f, bytes);
     var pb: [64]u8 = undefined;
     var changed = false;
-    const open = c.igBeginCombo(ui.lbl("##variant"), ig.labelf(&pb, "{s}", .{f.names[idx]}).ptr, 0);
+    const open = c.igBeginCombo(ui.lbl("##variant"), ig.labelf(&pb, "{s}", .{f.names[idx]}).ptr, c.ImGuiComboFlags_HeightLarge);
     ui.marks.mark("variant:{s}", .{ctx.at()});
     if (open) {
         var allowed: NameSet = .{};

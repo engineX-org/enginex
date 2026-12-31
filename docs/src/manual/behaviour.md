@@ -194,7 +194,8 @@ reads those events sees only the timers the game made.
 ## Actions
 
 An action destroys an entity, changes a field, starts an animation, spawns a
-prefab, plays a sound or changes the scene. This plate opens a door and plays its own `pressed` clip when the player steps on
+prefab, plays a sound, changes the scene or sends a signal to game code. This
+plate opens a door and plays its own `pressed` clip when the player steps on
 it:
 
 ```zig
@@ -211,8 +212,9 @@ it:
 | `.spawn` | Makes an entity from the prefab file `.prefab` where the target is, moved by `.offset`, at the end of the phase. |
 | `.play_sound` | Plays the sound file `.sound` once, at `.volume_db` and `.pitch`, on `.bus`. With `.positional` it is heard from where the target is, at `.min_distance`, `.max_distance` and `.rolloff`. |
 | `.change_scene` | Changes to the scene file `.scene` once the world update of the tick is over. |
+| `.send` | Sends a signal called `.name` to game code, with the entity of the rule and the other entity. |
 
-Each action but `.change_scene` names its entity with `.target`:
+Each action but `.change_scene` and `.send` names its entity with `.target`:
 
 | `.target` | The entity |
 | --- | --- |
@@ -280,6 +282,67 @@ update. It returns true when the scenes changed:
 {{#include ../../snippets/behaviour.zig:own_world}}
 ```
 
+### A signal to game code
+
+A rule cannot add to a score, because the score is state of the game. `.send`
+tells the game that the rule ran, and the game does the rest. This seed sends
+`seed_eaten` when the player touches it, then goes:
+
+```zig
+{{#include ../../snippets/behaviour_seeds.scene:seed}}
+```
+
+The action writes an `e.behaviour.Signal` to the queue
+`e.ecs.Events(behaviour.Signal)`, which `behaviour.install` adds:
+
+| Field | What it holds |
+| --- | --- |
+| `name` | The `.name` of the action. |
+| `entity` | The entity of the rule, here the seed. |
+| `other` | The other entity of the trigger, here the player. null in a rule that has none. |
+
+`.send` has no `.target`, since the signal holds both entities. The game reads
+the queue as it reads any [event](ecs.md#events). A system takes an
+`ecs.EventReader`, and `tick` keeps a cursor:
+
+```zig
+{{#include ../../snippets/behaviour.zig:score}}
+```
+
+`addPoints` adds the points the seed holds, and `tick` counts the seeds.
+
+- Match a name with `std.mem.eql`. A game sends a few signals a tick, so the
+  compare costs nothing that shows. A game with many names turns the name
+  into an enum with `std.meta.stringToEnum` and switches on it.
+- `name` stays valid for as long as the world, so a reader may keep it.
+- A signal lives for the update it is sent in and the next one, as every
+  event does. Each reader reads it once.
+- The rule above destroys the seed, and a destroy happens at the end of the
+  phase. A system that runs in the phase of the rule, after the rule, still
+  finds the seed and reads its components. A touch rule runs in
+  `.post_update`, in the set `.physics`, so `addPoints` is in `.post_update`,
+  in the set `.react`.
+- A reader that runs later gets the handle of an entity that is gone:
+  `world.isAlive` is false and `world.get` gives null. `tick` runs before the
+  world updates, so it reads a signal one tick after the rule ran, when the
+  seed above is gone. A reader that needs a component of the entity is a
+  system in the phase of the rule, or the rule leaves the entity alive and the
+  reader destroys it.
+
+Each trigger runs its rules, and so sends its signals, at one place in the
+tick:
+
+| Component | Phase and set |
+| --- | --- |
+| `OnTimer` | `.update`, `.time` |
+| `OnAction` | `.update`, `.game` |
+| `OnAnimEvent` | `.update`, `.react` |
+| `OnStart` | After the systems of `.update`, where scripts run. |
+| `OnTouch` | `.post_update`, `.physics` |
+
+A system in `.post_update`, in the set `.react`, reads every signal in the tick
+it is sent.
+
 An action that cannot run does nothing, and the actions after it still run. The
 game reports it once, in the world's reports and the editor console:
 
@@ -292,6 +355,7 @@ OnTouch of 'coin': the spawn action does nothing: no prefab file 'prefabs/puff.s
 OnTouch of 'coin': the play_sound action does nothing: cannot load the sound file 'sfx/coin.wav'
 OnTouch of 'goal': the change_scene action does nothing: scenes/next.scene: error: scene file not found
 OnAction of 'lever': the destroy action does nothing: the rule has no other entity
+OnTouch of 'seed': the send action does nothing: it has no name
 ```
 
 A rule whose trigger can never happen is reported once too:
@@ -350,6 +414,12 @@ player is:
 {{#include ../../snippets/behaviour.zig:lever}}
 ```
 
+A seed that sends `seed_eaten`:
+
+```zig
+{{#include ../../snippets/behaviour.zig:send}}
+```
+
 A spawner whose timer rule waits in real time:
 
 ```zig
@@ -402,6 +472,9 @@ Add component lists `OnTouch`, `OnAction`, `OnAnimEvent`, `OnStart` and
   asset folder. A name with no file is drawn in red.
 - `min_distance`, `max_distance` and `rolloff` of a `play_sound` action show
   while `positional` is on.
+- `name` of a `send` action lists the names the `send` actions of the open
+  tabs have already, so two rules send the same name without a typing slip.
+  For a new name, type it in the filter box and pick "Use" below it.
 
 The Inspector notes what stops the rule from running:
 
@@ -421,8 +494,8 @@ The Inspector notes what stops the rule from running:
 - An action has `target` on `entity` and no entity picked, no path, a path
   that names no field, a value of the wrong kind, an entity without the
   component or a clip the sheet lacks.
-- A `spawn` action has no prefab, a `play_sound` action no sound or a
-  `change_scene` action no scene.
+- A `spawn` action has no prefab, a `play_sound` action no sound, a
+  `change_scene` action no scene or a `send` action no name.
 - An action needs `anim.install` and the game does not call it.
 - The game does not call `behaviour.install`.
 
@@ -433,5 +506,5 @@ that rule never runs.
 
 - There is no rule for the release of an input action.
 - The condition is one component of the other entity.
-- A rule cannot send an event to game code.
-- Rules hold no game state such as a score.
+- Rules hold no game state such as a score. A rule sends a signal, and the
+  game keeps the score.

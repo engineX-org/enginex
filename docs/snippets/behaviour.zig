@@ -87,6 +87,52 @@ fn spawnSpawner(world: *e.ecs.World, at: e.math.Vec2) e.ecs.Entity {
 }
 // ANCHOR_END: spawner
 
+// ANCHOR: score
+pub const Seed = struct { points: u32 = 1 };
+
+pub const Garden = struct {
+    pub const components = .{ Collider2D, Player, Seed };
+
+    score: u32 = 0,
+    eaten: u32 = 0,
+    signals: e.ecs.Events(behaviour.Signal).Cursor = .{},
+
+    pub fn install(ctx: *e.app.Ctx) !void {
+        physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer), .gravity = e.math.v2(0, 0) });
+        behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
+        ctx.world.addSystemIn(.post_update, .react, "add_points", addPoints);
+    }
+
+    pub fn tick(g: *Garden, ctx: *e.app.Ctx, _: f32) void {
+        for (ctx.world.resource(e.ecs.Events(behaviour.Signal)).?.read(&g.signals)) |s| {
+            if (std.mem.eql(u8, s.name, "seed_eaten")) g.eaten += 1;
+        }
+    }
+
+    fn addPoints(in: e.ecs.EventReader(behaviour.Signal), seeds: e.ecs.Lookup(.{Seed}), game: e.ecs.ResMut(Garden)) void {
+        for (in.read()) |s| {
+            if (!std.mem.eql(u8, s.name, "seed_eaten")) continue;
+            game.get().score += seeds.get(Seed, s.entity).?.points;
+        }
+    }
+};
+// ANCHOR_END: score
+
+// ANCHOR: send
+fn spawnScoringSeed(world: *e.ecs.World, at: e.math.Vec2) e.ecs.Entity {
+    return world.spawn(.{
+        Transform2D{ .pos = at },
+        physics2d.Body2D{ .kind = .static },
+        Collider2D{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
+        Seed{ .points = 2 },
+        behaviour.OnTouch{ .rules = .init(&.{.{
+            .other_has = e.scene.nameOf(Player),
+            .actions = .init(&.{ .{ .send = .{ .name = "seed_eaten" } }, .{ .destroy = .{} } }),
+        }}) },
+    });
+}
+// ANCHOR_END: send
+
 // ANCHOR: own_world
 fn update(world: *e.ecs.World, scenes: *e.scene.Scenes, dt: f32) void {
     world.update(dt);
@@ -283,5 +329,28 @@ test "rules: the spawner of the page's scene spawns its prefab when the scene st
     w.unpause();
     h.tick(1);
     try std.testing.expectEqual(@as(usize, 8), puffCount(w));
+    try std.testing.expectEqual(@as(usize, 0), e.report.of(w).total);
+}
+
+const garden_files = [_]e.scene.EmbeddedFile{
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/seeds.scene\", .collisions = .{ .player = .{ .world, .pickup } } }" },
+    .{ .path = "scenes/seeds.scene", .bytes = @embedFile("behaviour_seeds.scene") },
+};
+
+test "rules: the seed of the page's scene sends seed_eaten when the player eats it and the system adds its points though the rule destroys it; the game's tick reads the signal on the next tick; a seed spawned in code scores too" {
+    var h = try e.app.Harness(Garden).init(gpa, .{ .name = "garden", .files = &garden_files, .assets = false, .audio = false });
+    defer h.deinit();
+    const w = h.ctx.world;
+    const seed = h.ctx.scenes.first().?.find(1).?;
+    var ticks: u32 = 0;
+    while (h.game.score == 0 and ticks < 10) : (ticks += 1) h.tick(1);
+    try std.testing.expectEqual(@as(u32, 5), h.game.score);
+    try std.testing.expectEqual(@as(u32, 0), h.game.eaten);
+    try std.testing.expect(!w.isAlive(seed));
+    h.tick(1);
+    try std.testing.expectEqual(@as(u32, 1), h.game.eaten);
+    _ = spawnScoringSeed(w, e.math.v2(30, 0));
+    h.tick(10);
+    try std.testing.expectEqual([2]u32{ 7, 2 }, [2]u32{ h.game.score, h.game.eaten });
     try std.testing.expectEqual(@as(usize, 0), e.report.of(w).total);
 }

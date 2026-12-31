@@ -1,0 +1,33 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: seed
+        .{
+            .id = 1,
+            .name = "seed",
+            .components = .{
+                .Transform2D = .{},
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
+                .Seed = .{ .points = 5 },
+                .OnTouch = .{ .rules = .{
+                    .{ .other_has = "Player", .actions = .{
+                        .{ .send = .{ .name = "seed_eaten" } },
+                        .{ .destroy = .{} },
+                    } },
+                } },
+            },
+        },
+        // ANCHOR_END: seed
+        .{
+            .id = 2,
+            .name = "player",
+            .components = .{
+                .Transform2D = .{},
+                .Body2D = .{ .kind = .kinematic },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .player },
+                .Player = .{},
+            },
+        },
+    },
+}

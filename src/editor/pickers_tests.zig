@@ -95,7 +95,22 @@ const other_scene: [:0]const u8 =
     \\.{ .version = 1, .entities = .{ .{ .id = 1, .name = "solo", .components = .{ .Transform2D = .{} } } } }
 ;
 
+const signals_scene: [:0]const u8 =
+    \\.{ .version = 1, .entities = .{ .{ .id = 1, .name = "solo", .components = .{ .OnStart = .{ .rules = .{ .{ .actions = .{ .{ .send = .{ .name = "door_opened" } }, .{ .send = .{ .name = "seed_eaten" } } } } } } } }, .{ .id = 2, .prefab = "prefabs/bell.scene" } } }
+;
+
+const bell_prefab: [:0]const u8 =
+    \\.{ .version = 1, .components = .{ .Transform2D = .{}, .OnStart = .{ .rules = .{ .{ .actions = .{ .{ .send = .{ .name = "bell_rung" } }, .{ .send = .{ .name = "seed_eaten" } } } } } } } }
+;
+
+const chime_prefab: [:0]const u8 =
+    \\.{ .version = 1, .components = .{ .Transform2D = .{}, .OnStart = .{ .rules = .{ .{ .actions = .{ .{ .send = .{ .name = "box_broken" } } } } } } } }
+;
+
 const files = [_]scene.EmbeddedFile{
+    .{ .path = "scenes/signals.scene", .bytes = signals_scene },
+    .{ .path = "prefabs/chime.scene", .bytes = chime_prefab },
+    .{ .path = "prefabs/bell.scene", .bytes = bell_prefab },
     .{ .path = "scenes/third.scene", .bytes = other_scene },
     .{ .path = "anim/hero.anim2d", .bytes = hero_sheet },
     .{ .path = "anim/fall.timeline", .bytes = fall_timeline },
@@ -2126,6 +2141,106 @@ fn expectWorldActions(r: *Rig) !void {
     try expectEqual(behaviour.Target.self, actionOf(r, 0).spawn.target);
     try expectEqualStrings("sfx/step.wav", actionOf(r, 1).play_sound.sound);
     try expectEqualStrings("scenes/other.scene", actionOf(r, 2).change_scene.scene);
+}
+
+test "editor: a send action added in the Inspector takes a typed name and has no target; a second send action lists the names the scene sends already and picks one; both are saved and reload, and a send with no name is noted" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    try doc.addComponent(.{ .ids = &.{4}, .comp = "OnTouch" });
+    try doc.addComponent(.{ .ids = &.{5}, .comp = "OnStart" });
+    r.select(4);
+    try r.click("list:OnTouch.rules");
+    try r.click("add:OnTouch.rules");
+    try r.click("list:OnTouch.rules[0].actions");
+    try r.click("add:OnTouch.rules[0].actions");
+    try r.click("variant:OnTouch.rules[0].actions[0]");
+    try r.click("opt:send");
+    r.settle();
+    try expect(problem(&r.notes(4, "OnTouch"), "rules[0].actions[0]: no name: type the name the send action sends"));
+    try expect(!r.has("enum:OnTouch.rules[0].actions[0].target") and !r.has("entity:OnTouch.rules[0].actions[0].entity"));
+    try r.click("pick:OnTouch.rules[0].actions[0].name");
+    try expect(!r.has("opt:seed_eaten"));
+    r.typeText("seed_eaten");
+    try r.click("typed:OnTouch.rules[0].actions[0].name");
+    r.settle();
+    try expectEqualStrings("seed_eaten", actionOf(r, 0).send.name);
+    try expect(!problem(&r.notes(4, "OnTouch"), "rules[0].actions[0]"));
+
+    r.select(5);
+    try r.click("list:OnStart.rules");
+    try r.click("add:OnStart.rules");
+    try r.click("list:OnStart.rules[0].actions");
+    try r.click("add:OnStart.rules[0].actions");
+    try r.click("variant:OnStart.rules[0].actions[0]");
+    try r.click("opt:send");
+    try r.click("pick:OnStart.rules[0].actions[0].name");
+    try expect(r.has("opt:seed_eaten"));
+    try r.click("opt:seed_eaten");
+    r.settle();
+    try expectEqual(@as(usize, 0), problems(&r.notes(5, "OnStart")));
+
+    try doc.save();
+    const saved = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.find(u8, saved, ".OnTouch = .{ .rules = .{ .{ .on = .enter, .other_has = \"\", .actions = .{ .{ .send = .{ .name = \"seed_eaten\" } } } } } }") != null);
+    try expect(std.mem.find(u8, saved, ".OnStart = .{ .rules = .{ .{ .actions = .{ .{ .send = .{ .name = \"seed_eaten\" } } } } } }") != null);
+    doc.reloadTimed(.{ .bytes = saved });
+    r.settle();
+    try expectEqualStrings("seed_eaten", actionOf(r, 0).send.name);
+    try expectEqualStrings("seed_eaten", r.world().get(behaviour.OnStart, r.entity(5)).?.rules.slice()[0].actions.slice()[0].send.name);
+}
+
+fn drawn(r: *const Rig, key: []const u8) usize {
+    const marks = &r.ed.inspector.marks;
+    var n: usize = 0;
+    for (marks.marks[0..marks.mark_n]) |*mk| n += @intFromBool(std.mem.eql(u8, mk.key[0..mk.len], key));
+    return n;
+}
+
+test "editor: the name list of a send action offers the names sent in the other open tabs, a scene, a prefab it instances and a prefab tab, each once, and a name authored in another tab after the list was shown" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    try doc.addComponent(.{ .ids = &.{ 4, 5 }, .comp = "OnStart" });
+    for ([_]u32{ 4, 5 }) |sid| {
+        r.select(sid);
+        if (!r.has("add:OnStart.rules")) try r.click("list:OnStart.rules");
+        try r.click("add:OnStart.rules");
+        if (!r.has("add:OnStart.rules[0].actions")) try r.click("list:OnStart.rules[0].actions");
+        try r.click("add:OnStart.rules[0].actions");
+        try r.click("variant:OnStart.rules[0].actions[0]");
+        try r.click("opt:send");
+    }
+    r.ed.tabs.open(r.ed, "scenes/signals.scene");
+    r.ed.tabs.open(r.ed, "prefabs/chime.scene");
+    r.ed.tabs.switchTo(r.ed, 0);
+    r.select(4);
+    try r.click("pick:OnStart.rules[0].actions[0].name");
+    try expect(r.has("opt:door_opened") and r.has("opt:box_broken") and r.has("opt:bell_rung") and !r.has("opt:late"));
+    try expectEqual(@as(usize, 1), drawn(r, "opt:seed_eaten"));
+    try r.click("opt:seed_eaten");
+    r.settle();
+    try expectEqualStrings("seed_eaten", r.world().get(behaviour.OnStart, r.entity(4)).?.rules.slice()[0].actions.slice()[0].send.name);
+    r.select(5);
+    try r.click("pick:OnStart.rules[0].actions[0].name");
+    r.typeText("seed");
+    try expectEqual(@as(usize, 1), drawn(r, "opt:seed_eaten"));
+    try expect(!r.has("opt:door_opened"));
+    try r.click("opt:seed_eaten");
+
+    r.ed.tabs.switchTo(r.ed, 1);
+    r.select(1);
+    if (!r.has("pick:OnStart.rules[0].actions[0].name")) try r.click("list:OnStart.rules");
+    if (!r.has("pick:OnStart.rules[0].actions[0].name")) try r.click("list:OnStart.rules[0].actions");
+    try r.click("pick:OnStart.rules[0].actions[0].name");
+    r.typeText("late");
+    try r.click("typed:OnStart.rules[0].actions[0].name");
+    r.ed.tabs.switchTo(r.ed, 0);
+    r.select(4);
+    try r.click("pick:OnStart.rules[0].actions[0].name");
+    try expect(r.has("opt:late") and !r.has("opt:door_opened") and r.has("opt:box_broken") and r.has("opt:bell_rung"));
+    try expectEqual(@as(usize, 1), drawn(r, "opt:seed_eaten"));
 }
 
 test "editor: an OnStart and an OnTimer added in the Inspector take a list of rules; a timer rule takes its seconds, its times and its clock; both are saved and reload, the state they keep while the game runs is not listed, and a rule with no actions or an action on the other entity is noted" {
