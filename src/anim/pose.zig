@@ -211,6 +211,44 @@ pub const Skeleton = struct {
         return w;
     }
 
+    fn movingBase(sk: *const Skeleton, joint: usize) ?Rows {
+        if ((sk.has_base >> @intCast(joint)) & 1 == 0) return null;
+        const b = sk.base[joint];
+        if (std.mem.eql(f32, &b, &identity_rows)) return null;
+        return b;
+    }
+
+    pub fn placed(sk: *const Skeleton, joint: usize, t: [3]f32) [3]f32 {
+        const b = sk.movingBase(joint) orelse return t;
+        return .{
+            b[0] * t[0] + b[1] * t[1] + b[2] * t[2] + b[3],
+            b[4] * t[0] + b[5] * t[1] + b[6] * t[2] + b[7],
+            b[8] * t[0] + b[9] * t[1] + b[10] * t[2] + b[11],
+        };
+    }
+
+    pub fn holdHorizontal(sk: *const Skeleton, pose: Pose, joint: usize, at: [3]f32) void {
+        var j = pose.joint(joint);
+        const b = sk.movingBase(joint) orelse {
+            j.t[0] = at[0];
+            j.t[2] = at[2];
+            return pose.setJoint(joint, j);
+        };
+        const now = sk.placed(joint, j.t);
+        const want = sk.placed(joint, at);
+        const d = [3]f32{ want[0] - now[0], 0, want[2] - now[2] };
+        const a = [9]f32{ b[0], b[1], b[2], b[4], b[5], b[6], b[8], b[9], b[10] };
+        const det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
+        if (det == 0) return;
+        const inv = [9]f32{
+            (a[4] * a[8] - a[5] * a[7]) / det, (a[2] * a[7] - a[1] * a[8]) / det, (a[1] * a[5] - a[2] * a[4]) / det,
+            (a[5] * a[6] - a[3] * a[8]) / det, (a[0] * a[8] - a[2] * a[6]) / det, (a[2] * a[3] - a[0] * a[5]) / det,
+            (a[3] * a[7] - a[4] * a[6]) / det, (a[1] * a[6] - a[0] * a[7]) / det, (a[0] * a[4] - a[1] * a[3]) / det,
+        };
+        for (0..3) |r| j.t[r] += inv[r * 3] * d[0] + inv[r * 3 + 1] * d[1] + inv[r * 3 + 2] * d[2];
+        pose.setJoint(joint, j);
+    }
+
     /// The bone palette: world matrix times inverse bind, one row set per joint, `out.len == joints`.
     pub fn palette(sk: *const Skeleton, pose: Pose, out: []Rows) void {
         sk.paletteImpl(.simd, pose, out);

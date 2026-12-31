@@ -16,6 +16,7 @@ const jobs = @import("../ecs/jobs.zig");
 const lod = @import("lod.zig");
 const m3 = @import("../math3d.zig");
 const math = @import("../math.zig");
+const model_import = @import("model_import.zig");
 const model_mod = @import("model.zig");
 const startup = @import("../startup.zig");
 
@@ -274,12 +275,16 @@ pub const Models = struct {
         return @intCast(m.slots.items.len - 1);
     }
 
-    /// Makes `load` and `find` read the file `rel`, and the files below the folder `rel`, from the
-    /// disk again. A model that is loaded stays as it is for the handles that name it, until it is
-    /// unloaded.
+    /// Makes `load` and `find` read the file `rel`, the files below the folder `rel`, and the model whose
+    /// sidecar is `rel` from the disk again. A loaded model stays as it is for the handles that name it until it
+    /// is unloaded.
     pub fn forget(m: *Models, rel: []const u8) void {
+        const settings_of = model_import.modelOf(rel);
         for (m.slots.items) |slot| if (slot) |a| {
             if (fileio.isOrBelow(a.path, rel)) a.forgotten = true;
+            if (settings_of) |model| if (std.mem.eql(u8, a.path, model)) {
+                a.forgotten = true;
+            };
         };
     }
 

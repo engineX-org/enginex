@@ -38,6 +38,7 @@ const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const jobs = @import("../ecs/jobs.zig");
 const m3 = @import("../math3d.zig");
+const model_import = @import("model_import.zig");
 const profiler = @import("../profiler.zig");
 const tr = @import("../transform.zig");
 
@@ -286,11 +287,13 @@ pub const Streamer = struct {
         return false;
     }
 
-    /// Makes the next entity that uses the model file `rel`, or a file below the folder `rel`, start
-    /// from the disk again. What is loaded stays for the entities that use it.
+    /// Makes the next entity that uses the model file `rel`, a file below the folder `rel`, or the model whose
+    /// sidecar is `rel`, load it from the disk again. What is already loaded stays for the entities that use it.
     pub fn forget(st: *Streamer, rel: []const u8) void {
+        const settings_of = model_import.modelOf(rel);
         for (st.entries.items) |e| {
-            if (e.forgotten or !fileio.isOrBelow(e.path, rel)) continue;
+            const named = if (settings_of) |model| std.mem.eql(u8, e.path, model) else false;
+            if (e.forgotten or !(named or fileio.isOrBelow(e.path, rel))) continue;
             e.forgotten = true;
             _ = st.by_path.remove(e.path);
         }
@@ -678,9 +681,13 @@ const FakeIo = struct {
     rig: []u8,
     reads: std.atomic.Value(u32) = .init(0),
 
+    fn holds(rel: []const u8) bool {
+        return std.mem.startsWith(u8, rel, "m") and std.mem.endsWith(u8, rel, ".glb");
+    }
+
     fn read(ctx: ?*anyopaque, rel: []const u8) ?[]u8 {
         const self: *FakeIo = @ptrCast(@alignCast(ctx.?));
-        if (!std.mem.startsWith(u8, rel, "m")) return null;
+        if (!holds(rel)) return null;
         _ = self.reads.fetchAdd(1, .monotonic);
         _ = usleep(4000);
         return alloc.dupe(u8, self.rig) catch null;
@@ -688,13 +695,13 @@ const FakeIo = struct {
 
     fn size(ctx: ?*anyopaque, rel: []const u8) ?u64 {
         const self: *FakeIo = @ptrCast(@alignCast(ctx.?));
-        if (!std.mem.startsWith(u8, rel, "m")) return null;
+        if (!holds(rel)) return null;
         return self.rig.len;
     }
 
     fn open(ctx: ?*anyopaque, rel: []const u8) ?*anyopaque {
         const self: *FakeIo = @ptrCast(@alignCast(ctx.?));
-        return if (std.mem.startsWith(u8, rel, "m")) self else null;
+        return if (holds(rel)) self else null;
     }
 
     fn readAt(_: ?*anyopaque, file: *anyopaque, offset: u64, out: []u8) usize {

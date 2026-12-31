@@ -16,6 +16,8 @@ const Editor = @import("Editor.zig");
 const FieldRows = @import("FieldRows.zig");
 const GraphPanel = @import("GraphPanel.zig");
 const Mesh3D = @import("../render3d/components.zig").Mesh3D;
+const model_import = @import("../render3d/model_import.zig");
+const RunAssets = @import("../Assets.zig");
 const Inspector = @This();
 
 const accent = ig.v4(1.0, 0.72, 0.25, 1.0);
@@ -42,6 +44,9 @@ id_probe: ?*IdProbe = null,
 scroll_to: [32:0]u8 = @splat(0),
 entity_filter: [64:0]u8 = @splat(0),
 popup_text: [160:0]u8 = @splat(0),
+import_model: [256]u8 = undefined,
+import_model_len: usize = 0,
+import_draft: model_import.Settings = .{},
 
 pub inline fn lbl(ins: *const Inspector, label: [:0]const u8) [*c]const u8 {
     if (ins.id_probe) |p| p.note(label, c.igGetID(label.ptr));
@@ -464,6 +469,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     args.ed.navigation.inspectorControls(args.ed, args.entry);
     if (comptime profile.has3d) scene3.probeControls(.{ .doc = &args.ed.doc, .e = args.e, .entry = args.entry, .marks = &ui.marks });
     if (comptime profile.has3d) ui.meshMaterial(.{ .ed = args.ed, .e = args.e, .entry = args.entry });
+    if (comptime profile.has3d) ui.modelImport(.{ .ed = args.ed, .e = args.e, .entry = args.entry, .editable = args.editable });
     args.ed.sheet_editor.inspectorControls(.{ .ed = args.ed, .sid = args.sid, .e = args.e, .entry = args.entry, .editable = args.editable and !derived });
 
     if (ctx.changed and doc.reloads == reloads) {
@@ -492,6 +498,64 @@ fn meshMaterial(ui: *Inspector, o: struct { ed: *Editor, e: Entity, entry: usize
             o.ed.doc.opts.console.info("inspector: saved material {s}", .{mesh.material});
         } else |err| o.ed.doc.opts.console.err("inspector: cannot save {s}: {s}", .{ mesh.material, @errorName(err) });
     }
+}
+
+fn modelImport(ui: *Inspector, o: struct { ed: *Editor, e: Entity, entry: usize, editable: bool }) void {
+    const doc = &o.ed.doc;
+    if (!std.mem.eql(u8, doc.reg.entries[o.entry].name, "Mesh3D")) return;
+    const mesh = doc.world().get(Mesh3D, o.e) orelse return;
+    if (mesh.rt.asset == std.math.maxInt(u32) or mesh.mesh.len > ui.import_model.len) return;
+    const loaded = RunAssets.of(doc.world()) orelse return;
+    const md = &loaded.models.get(mesh.rt.asset).model;
+    if (!std.mem.eql(u8, ui.import_model[0..ui.import_model_len], mesh.mesh)) {
+        @memcpy(ui.import_model[0..mesh.mesh.len], mesh.mesh);
+        ui.import_model_len = mesh.mesh.len;
+        ui.import_draft = md.import;
+    }
+    var lb: [320]u8 = undefined;
+    const open = c.igTreeNodeEx(ig.labelf(&lb, "Import {s}{s}###import", .{ mesh.mesh, model_import.ext }).ptr, 0);
+    ui.marks.mark("import", .{});
+    if (!open) return;
+    defer c.igTreePop();
+    if (md.import_problem.len > 0) ig.textColoredf(bad, "{s}", .{std.mem.trimEnd(u8, md.import_problem, "\n")});
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+    if (!o.editable) c.igBeginDisabled(true);
+    const d = &ui.import_draft;
+    ig.textf("up", .{});
+    for (std.enums.values(model_import.Settings.Up)) |up| {
+        c.igSameLine();
+        if (c.igRadioButton(ig.labelf(&lb, "{s}##up", .{@tagName(up)}).ptr, d.up == up)) d.up = up;
+        ui.marks.mark("import_up:{s}", .{@tagName(up)});
+    }
+    _ = c.igDragFloat3Ex("scale", &d.scale, 0.01, 0.0001, 10000, "%.4f", 0);
+    ui.marks.mark("import_scale", .{});
+    _ = c.igDragFloat3Ex("rot_deg", &d.rot_deg, 0.5, -360, 360, "%.1f", 0);
+    ui.marks.mark("import_rot_deg", .{});
+    ig.textf("origin", .{});
+    for (std.enums.values(model_import.Settings.Origin)) |origin| {
+        c.igSameLine();
+        if (c.igRadioButton(ig.labelf(&lb, "{s}##origin", .{@tagName(origin)}).ptr, d.origin == origin)) d.origin = origin;
+        ui.marks.mark("import_origin:{s}", .{@tagName(origin)});
+    }
+    _ = c.igDragFloat3Ex("offset", &d.offset, 0.01, 0, 0, "%.3f", 0);
+    ui.marks.mark("import_offset", .{});
+    for (&d.scale) |*v| v.* = @max(v.*, 0.0001);
+    const changed = !std.meta.eql(d.*, md.import);
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+    if (!changed) c.igBeginDisabled(true);
+    if (ui.marks.button("import_save", .{}, "Save")) {
+        var pb: [300]u8 = undefined;
+        if (model_import.pathOf(&pb, mesh.mesh)) |side| {
+            if (d.text(o.ed.gpa)) |text| {
+                defer o.ed.gpa.free(text);
+                o.ed.report("import settings", doc.commitFiles(.{ .edits = &.{.{ .set = null, .root = .assets, .path = side, .text = text }}, .label = "Import settings" }));
+            } else |err| doc.opts.console.err("import settings: {s}", .{@errorName(err)});
+        }
+    }
+    c.igSameLine();
+    if (ui.marks.button("import_revert", .{}, "Revert")) d.* = md.import;
+    if (!changed) c.igEndDisabled();
+    if (!o.editable) c.igEndDisabled();
 }
 
 /// The filter text box at the top of an open picker list. It clears and takes the keyboard when the list opens.

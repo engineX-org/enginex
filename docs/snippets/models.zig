@@ -155,3 +155,33 @@ test "models: fromVertices gives the flag new vertices every tick and the fishin
     try std.testing.expectEqual(@as(usize, 16), line.points.len);
     try std.testing.expect(line.points[8].y < 1.25);
 }
+
+// ANCHOR: bounds
+fn deckHeight(world: *e.ecs.World, boat: e.ecs.Entity) ?f32 {
+    const box = e.render3d.modelBounds(.{ .w = world, .e = boat }) orelse return null;
+    return box.world.max.y;
+}
+// ANCHOR_END: bounds
+
+test "models: a model's import settings stand it on y = 0 at half its size, and modelBounds measures it" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [64]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&dir_buf, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const glb = e.fileio.readFile("assets/3d/checks/uv1_quads.glb").?;
+    defer e.fileio.alloc.free(glb);
+    var path_buf: [96]u8 = undefined;
+    try std.testing.expect(e.fileio.writeFile(try std.mem.printSentinel(&path_buf, "{s}/boat.glb", .{dir}, 0), glb));
+    try std.testing.expect(e.fileio.writeFile(try std.mem.printSentinel(&path_buf, "{s}/boat.glb.import", .{dir}, 0), @embedFile("models_boat.glb.import")));
+
+    var h = try e.app.Harness(Game).init(gpa, options);
+    defer h.deinit();
+    h.ctx.assets.files.setRoot(dir);
+    const boat = h.ctx.world.spawn(.{ e.transform.Transform3D{ .pos = .{ .y = 1 } }, e.render3d.Mesh3D{ .mesh = "boat.glb" } });
+    const box = e.render3d.modelBounds(.{ .w = h.ctx.world, .e = boat }).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 0), box.local.min.y, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), box.local.center().x, 1e-4);
+    try std.testing.expectApproxEqAbs(box.local.max.y + 1, deckHeight(h.ctx.world, boat).?, 1e-4);
+    const md = &h.ctx.assets.models.get(h.ctx.assets.models.find("boat.glb").?).model;
+    try std.testing.expectEqual(e.render3d.model_import.Settings.Up.z, md.import.up);
+}
