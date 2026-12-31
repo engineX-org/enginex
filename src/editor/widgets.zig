@@ -80,6 +80,13 @@ pub const State = struct {
         return hit;
     }
 
+    pub fn checkbox(s: *State, comptime key: []const u8, args: anytype, label: [:0]const u8, current: bool) ?bool {
+        var on = current;
+        const hit = c.igCheckbox(label.ptr, &on);
+        s.mark(key, args);
+        return if (hit) on else null;
+    }
+
     /// A number field. The new value comes back once, when the edit ends and the value changed.
     // zlinter-disable-next-line max_positional_args - the comptime key and the anytype args cannot move into an options struct
     pub fn floatField(s: *State, comptime key: []const u8, args: anytype, label: [:0]const u8, current: f32, width: f32, format: [:0]const u8) ?f32 {

@@ -1,11 +1,3 @@
-//! The Project Settings panel: the window, the view, the start scene and the bindings of the input
-//! actions of `project.zon` in the source folder. Each edit writes the file at once and is one undo step
-//! of the document. A change of the view shows in the Game view in the same frame. The window, the start
-//! scene and the bindings take effect the next time the game starts, with no rebuild.
-//!
-//!     var next = ed.project_settings.value;
-//!     next.window.width = 1280;
-//!     try ed.project_settings.set(ed, next);
 const console_mod = @import("console.zig");
 const doc_mod = @import("doc.zig");
 const fileio = @import("../fileio.zig");
@@ -14,8 +6,10 @@ const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
 const input = @import("../input.zig");
 const m = @import("../math.zig");
+const physics_layers = @import("../physics2d/layers.zig");
 const project = @import("../project.zig");
 const scene = @import("../scene/scene.zig");
+const state = @import("state.zig");
 const std = @import("std");
 const widgets = @import("widgets.zig");
 const c = ig.c;
@@ -73,6 +67,20 @@ pub fn sync(ui: *Ui, ed: *Editor) void {
     ui.arena = fresh;
     ui.value = read;
     ui.broken_len = 0;
+    const give = ed.doc.host.collisions orelse return;
+    var known_state = std.heap.ArenaAllocator.init(ed.gpa);
+    defer known_state.deinit();
+    const known = known_state.allocator();
+    var rows: std.ArrayList(project.Collision) = .empty;
+    for (read.collisions) |row| {
+        if (lackedBy(ed.opts.collider_layers, row.layer) != .all_have) continue;
+        var with: std.ArrayList([]const u8) = .empty;
+        for (row.with) |name| {
+            if (lackedBy(ed.opts.collider_layers, name) == .all_have) with.append(known, name) catch return;
+        }
+        rows.append(known, .{ .layer = row.layer, .with = with.items, .line = row.line, .column = row.column }) catch return;
+    }
+    give(ed.doc.host.ctx, rows.items);
 }
 
 /// Writes `next` to `project.zon` as one undo step and reads it back.
@@ -88,7 +96,10 @@ pub fn set(ui: *Ui, ed: *Editor, next: Project) doc_mod.Error!void {
 
 /// Gives the action `name` the bindings `sources` in the file. Null takes the action out of the file,
 /// so it has the bindings of the game's code again.
-pub fn setAction(ui: *Ui, ed: *Editor, name: []const u8, sources: ?[]const input.Source) doc_mod.Error!void {
+pub fn setAction(ui: *Ui, o: struct { ed: *Editor, name: []const u8, sources: ?[]const input.Source }) doc_mod.Error!void {
+    const ed = o.ed;
+    const name = o.name;
+    const sources = o.sources;
     var list: std.ArrayList(project.Action) = .empty;
     defer list.deinit(ed.gpa);
     var found = false;
@@ -103,6 +114,63 @@ pub fn setAction(ui: *Ui, ed: *Editor, name: []const u8, sources: ?[]const input
     if (!found) if (sources) |s| try list.append(ed.gpa, .{ .name = name, .sources = s });
     var next = ui.value;
     next.actions = list.items;
+    try ui.set(ed, next);
+}
+
+pub fn removeLayer(ui: *Ui, o: struct { ed: *Editor, name: []const u8 }) doc_mod.Error!void {
+    var arena_state = std.heap.ArenaAllocator.init(o.ed.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var rows: std.ArrayList(project.Collision) = .empty;
+    for (ui.value.collisions) |row| {
+        if (std.mem.eql(u8, row.layer, o.name)) continue;
+        var with: std.ArrayList([]const u8) = .empty;
+        for (row.with) |other| {
+            if (!std.mem.eql(u8, other, o.name)) try with.append(arena, other);
+        }
+        if (with.items.len == row.with.len or with.items.len > 0) try rows.append(arena, .{ .layer = row.layer, .with = with.items });
+    }
+    var next = ui.value;
+    next.collisions = rows.items;
+    try ui.set(o.ed, next);
+}
+
+pub fn setCollision(ui: *Ui, o: struct { ed: *Editor, a: []const u8, b: []const u8, touch: bool }) doc_mod.Error!void {
+    const ed = o.ed;
+    if (ui.value.touches(o.a, o.b) == o.touch) return;
+    var arena_state = std.heap.ArenaAllocator.init(ed.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var rows: std.ArrayList(project.Collision) = .empty;
+    if (o.touch) {
+        try rows.appendSlice(arena, ui.value.collisions);
+        var at: ?usize = null;
+        var other = o.b;
+        for ([2][2][]const u8{ .{ o.a, o.b }, .{ o.b, o.a } }) |pair| {
+            if (at != null) break;
+            for (rows.items, 0..) |row, k| {
+                if (!std.mem.eql(u8, row.layer, pair[0])) continue;
+                at = k;
+                other = pair[1];
+                break;
+            }
+        }
+        if (at) |k| {
+            rows.items[k].with = try std.mem.concat(arena, []const u8, &.{ rows.items[k].with, &.{other} });
+        } else try rows.append(arena, .{ .layer = o.a, .with = try arena.dupe([]const u8, &.{o.b}) });
+    } else for (ui.value.collisions) |row| {
+        const other = if (std.mem.eql(u8, row.layer, o.a)) o.b else if (std.mem.eql(u8, row.layer, o.b)) o.a else {
+            try rows.append(arena, row);
+            continue;
+        };
+        var with: std.ArrayList([]const u8) = .empty;
+        for (row.with) |name| {
+            if (!std.mem.eql(u8, name, other)) try with.append(arena, name);
+        }
+        if (with.items.len == row.with.len or with.items.len > 0) try rows.append(arena, .{ .layer = row.layer, .with = with.items });
+    }
+    var next = ui.value;
+    next.collisions = rows.items;
     try ui.set(ed, next);
 }
 
@@ -205,6 +273,22 @@ fn actionRow(ui: *Ui, o: struct { name: []const u8, known: bool, out: *?ActionEd
     }
 }
 
+fn lackedBy(sets: []const state.ColliderLayers, name: []const u8) union(enum) { all_have, none_have, lacked_by: []const u8 } {
+    var lacking: ?[]const u8 = null;
+    var having: usize = 0;
+    for (sets) |one| {
+        for (one.layers) |layer| {
+            if (std.mem.eql(u8, layer, name)) break;
+        } else {
+            lacking = one.collider;
+            continue;
+        }
+        having += 1;
+    }
+    if (having == 0) return .none_have;
+    return if (lacking) |collider| .{ .lacked_by = collider } else .all_have;
+}
+
 pub fn draw(ui: *Ui, ed: *Editor) void {
     ui.sync(ed);
     if (!ed.beginPanel(.{ .panel = .project_settings, .bottom = .dock_in })) return;
@@ -283,7 +367,80 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
         }
         c.igEndTable();
     }
-    c.igTextDisabled("The window, the start scene and the actions take effect the next time the game starts.");
+
+    c.igSeparatorText("Collision layers");
+    const sets = ed.opts.collider_layers;
+    var layers: [physics_layers.max_layers][]const u8 = undefined;
+    var layer_n: usize = 0;
+    var uneven = false;
+    if (sets.len > 0) for (sets[0].layers) |name| {
+        if (lackedBy(sets, name) == .all_have and layer_n < layers.len) {
+            layers[layer_n] = name;
+            layer_n += 1;
+        } else uneven = true;
+    };
+    for (sets[@min(1, sets.len)..]) |one| uneven = uneven or one.layers.len != layer_n;
+    if (sets.len == 0) {
+        c.igTextDisabled("The components of the game list no Collider2D or Collider3D.");
+    } else if (sets.len == 1) {
+        ig.textf("The layers of {s}. Two layers with a tick touch.", .{sets[0].collider});
+    } else {
+        ig.textf("The layers of {s} and {s}, which share the rows of the file. Two layers with a tick touch.", .{ sets[0].collider, sets[1].collider });
+        if (uneven) c.igTextDisabled("A layer that one of them lacks is not in the grid: a row of the file names layers both have.");
+    }
+    var collision_edit: ?struct { a: []const u8, b: []const u8, touch: bool } = null;
+    if (layer_n > 0 and c.igBeginTable("##collisions", @intCast(layer_n + 1), c.ImGuiTableFlags_RowBg | c.ImGuiTableFlags_SizingFixedFit)) {
+        _ = c.igTableNextColumn();
+        for (layers[0..layer_n]) |name| {
+            _ = c.igTableNextColumn();
+            ig.textf("{s}", .{name});
+        }
+        for (layers[0..layer_n]) |a| {
+            _ = c.igTableNextColumn();
+            ig.textf("{s}", .{a});
+            c.igPushIDStr(a.ptr, a.ptr + a.len);
+            for (layers[0..layer_n]) |b| {
+                _ = c.igTableNextColumn();
+                c.igPushIDStr(b.ptr, b.ptr + b.len);
+                c.igSetCursorPosX(c.igGetCursorPosX() + @max(0, (c.igGetContentRegionAvail().x - c.igGetFrameHeight()) * 0.5));
+                if (ui.w.checkbox("collide:{s}:{s}", .{ a, b }, "##touch", ui.value.touches(a, b))) |touch| collision_edit = .{ .a = a, .b = b, .touch = touch };
+                var tb: [160]u8 = undefined;
+                if (c.igIsItemHovered(0)) ui.w.showTip(std.mem.print(&tb, "{s} and {s}", .{ a, b }) catch a);
+                c.igPopID();
+            }
+            c.igPopID();
+        }
+        c.igEndTable();
+    }
+    var layer_removed: ?[]const u8 = null;
+    var noted: [physics_layers.max_layers][]const u8 = undefined;
+    var noted_n: usize = 0;
+    for (ui.value.collisions) |row| {
+        for (0..row.with.len + 1) |k| {
+            const name = if (k == 0) row.layer else row.with[k - 1];
+            const lacking = lackedBy(sets, name);
+            if (lacking == .all_have) continue;
+            const seen = for (noted[0..noted_n]) |before| {
+                if (std.mem.eql(u8, before, name)) break true;
+            } else false;
+            if (seen or noted_n == noted.len) continue;
+            noted[noted_n] = name;
+            noted_n += 1;
+            switch (lacking) {
+                .all_have => unreachable,
+                .none_have => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "{s} (not a layer of the game; the file keeps it)", .{name}),
+                .lacked_by => |collider| ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "{s} (not a layer of {s}; the file keeps it)", .{ name, collider }),
+            }
+            ui.w.mark("layer:{s}:unknown", .{name});
+            c.igSameLine();
+            c.igPushIDStr(name.ptr, name.ptr + name.len);
+            if (ui.w.smallButton("layer:{s}:remove", .{name}, "Remove")) layer_removed = name;
+            c.igPopID();
+        }
+    }
+    c.igTextDisabled("The collision layers take effect at the next Play. The window, the start scene and the actions take effect the next time the game starts.");
     if (changed) ed.report("project settings", ui.set(ed, next));
-    if (action_edit) |x| ed.report("project settings", ui.setAction(ed, x.name, if (x.remove_from_file) null else x.sources[0..x.len]));
+    if (layer_removed) |name| ed.report("project settings", ui.removeLayer(.{ .ed = ed, .name = name }));
+    if (collision_edit) |x| ed.report("project settings", ui.setCollision(.{ .ed = ed, .a = x.a, .b = x.b, .touch = x.touch }));
+    if (action_edit) |x| ed.report("project settings", ui.setAction(.{ .ed = ed, .name = x.name, .sources = if (x.remove_from_file) null else x.sources[0..x.len] }));
 }

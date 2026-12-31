@@ -194,6 +194,15 @@ pub const Project = struct {
         return null;
     }
 
+    /// Whether the file lets the layers `a` and `b` touch: the row of one names the other.
+    pub fn touches(p: *const Project, a: []const u8, b: []const u8) bool {
+        for (p.collisions) |row| {
+            const other = if (std.mem.eql(u8, row.layer, a)) b else if (std.mem.eql(u8, row.layer, b)) a else continue;
+            for (row.with) |name| if (std.mem.eql(u8, name, other)) return true;
+        }
+        return false;
+    }
+
     /// The collision matrix the file gives the layers of `Layer`, the enum the game makes its colliders
     /// with, for `physics2d.install` and `physics3d.install`. A file with no `.collisions` gives a matrix
     /// in which no two layers touch. A layer that `Layer` lacks is logged with the file and the line.

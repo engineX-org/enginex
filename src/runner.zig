@@ -457,6 +457,7 @@ fn Runner(G: type) type {
         opts: Options,
         project: project_mod.Project,
         project_arena: std.heap.ArenaAllocator,
+        collisions_arena: std.heap.ArenaAllocator,
         ctx: Ctx,
         game_flags: Flags,
         game: *G,
@@ -530,6 +531,7 @@ fn Runner(G: type) type {
                 .opts = o.config,
                 .project = project,
                 .project_arena = project_arena,
+                .collisions_arena = .init(o.gpa),
                 .ctx = undefined,
                 .game_flags = o.game_flags,
                 .game = undefined,
@@ -612,6 +614,7 @@ fn Runner(G: type) type {
             r.run.assets.destroy();
             r.run.profiler.destroy();
             r.project_arena.deinit();
+            r.collisions_arena.deinit();
             r.gpa.destroy(r);
         }
 
@@ -788,6 +791,18 @@ fn Runner(G: type) type {
             r.scene_tab = &.{};
             r.freePaths(r.play_paths);
             r.play_paths = &.{};
+        }
+
+        pub fn setCollisions(r: *R, rows: []const project_mod.Collision) void {
+            _ = r.collisions_arena.reset(.retain_capacity);
+            const arena = r.collisions_arena.allocator();
+            const copy = arena.alloc(project_mod.Collision, rows.len) catch @panic("oom");
+            for (rows, copy) |row, *out| {
+                const with = arena.alloc([]const u8, row.with.len) catch @panic("oom");
+                for (row.with, with) |name, *w| w.* = arena.dupe(u8, name) catch @panic("oom");
+                out.* = .{ .layer = arena.dupe(u8, row.layer) catch @panic("oom"), .with = with, .line = row.line, .column = row.column };
+            }
+            r.project.collisions = copy;
         }
 
         pub fn reload(r: *R, o: struct { bytes: []const u8, path: ?[]const u8 = null, prefab: bool = false, restore: bool = false, starts_play: bool = false }) void {

@@ -5,6 +5,7 @@ const ig = @import("ig.zig");
 const input = @import("../input.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const runner_editor = @import("../runner_editor.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
@@ -21,10 +22,17 @@ const two_scene: [:0]const u8 = ".{ .version = 1, .entities = .{ .{ .id = 1, .na
 const start_project: [:0]const u8 = ".{ .version = 1, .start_scene = \"scenes/one.scene\" }\n";
 
 const Act = enum { jump, fire };
+const Layer = enum { world, player, pickup };
 
 const Game = struct {
+    pub const components = .{physics2d.Layers(Layer).Collider2D};
+
     map: input.ActionMap(Act) = .{},
     jumps: u32 = 0,
+
+    pub fn install(ctx: *app.Ctx) !void {
+        physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer) });
+    }
 
     pub fn tick(g: *Game, ctx: *app.Ctx, _: f32) void {
         g.map.update(ctx.input);
@@ -268,13 +276,65 @@ test "editor: project: renaming or moving the start scene in the Assets panel re
     try std.testing.expect(!r.ed.doc.canUndo());
 }
 
-test "editor: project: an edit in the Project Settings panel keeps the collisions of project.zon" {
+fn collisionsFile(comptime rows: []const u8) []const u8 {
+    return ".{\n    .version = 1,\n    .window = .{ .width = 1600, .height = 900 },\n    .view = .{ .base = .{ .w = 1280, .h = 720 }, .aspect = .expand, .scale = .fractional },\n    .start_scene = \"scenes/one.scene\",\n    .collisions = .{\n" ++ rows ++ "    },\n}\n";
+}
+
+test "editor: project: a tick in the collision grid makes two layers touch in project.zon, from either cell of the pair and as one undo step, and the physics of the next Play and of the next start has the matrix" {
     const r = try Rig.open(.{});
     defer r.close();
+    const ui = &r.ed.project_settings;
+    const both = collisionsFile("        .player = .{ .pickup, .world },\n");
+
+    try r.click("collide:player:pickup");
+    try r.scratch.expectFile("project.zon", collisionsFile("        .player = .{ .pickup },\n"));
+    try std.testing.expect(ui.value.touches("pickup", "player"));
+    try r.click("collide:world:player");
+    try r.scratch.expectFile("project.zon", both);
+    try r.click("collide:pickup:player");
+    try r.scratch.expectFile("project.zon", collisionsFile("        .player = .{ .world },\n"));
+    try std.testing.expect(!ui.value.touches("player", "pickup"));
+    try r.ed.doc.undo();
+    r.settle();
+    try r.scratch.expectFile("project.zon", both);
+
+    var want = physics2d.Layers(Layer).Matrix.none();
+    want.collide(.player, .pickup);
+    want.collide(.player, .world);
+    try r.ed.doc.play();
+    r.settle();
+    try std.testing.expectEqual(want.rows, r.h.ctx.world.resource(physics2d.Physics2D).?.masks);
+    r.ed.doc.stop();
+    r.settle();
+
+    const saved = try r.scratch.read("project.zon");
+    defer fileio.alloc.free(saved);
+    const text = try scene.dupeZ(alloc, saved);
+    defer alloc.free(text);
+    const files = [_]scene.EmbeddedFile{ .{ .path = "project.zon", .bytes = text }, .{ .path = "scenes/one.scene", .bytes = one_scene } };
+    var h = try app.Harness(Game).init(alloc, .{ .name = "project-panel-test", .files = &files, .assets = false, .audio = false });
+    defer h.deinit();
+    try std.testing.expectEqual(want.rows, h.ctx.world.resource(physics2d.Physics2D).?.masks);
+
+    try r.ed.doc.undo();
+    try r.ed.doc.undo();
+    r.settle();
+    try r.scratch.expectFile("project.zon", start_project);
+    try std.testing.expect(!r.ed.doc.canUndo());
+}
+
+test "editor: project: the panel names a layer of project.zon that the game lacks, keeps its rows through an edit, plays without it and removes it as one undo step" {
+    const r = try Rig.open(.{});
+    defer r.close();
+    const ui = &r.ed.project_settings;
     try r.scratch.write("project.zon", ".{ .version = 1, .collisions = .{ .player = .{ .world, .pickup }, .enemy = .{.world} } }\n");
-    r.ed.project_settings.reset();
+    ui.reset();
     try r.typeIn("width", "1280");
-    try r.scratch.expectFile("project.zon",
+    try std.testing.expect(ui.w.rect("layer:enemy:unknown") != null);
+    try std.testing.expect(ui.w.rect("layer:player:unknown") == null);
+    try std.testing.expect(ui.w.rect("collide:enemy:world") == null);
+    try r.click("collide:pickup:world");
+    const with_enemy =
         \\.{
         \\    .version = 1,
         \\    .window = .{ .width = 1280, .height = 900 },
@@ -282,8 +342,52 @@ test "editor: project: an edit in the Project Settings panel keeps the collision
         \\    .collisions = .{
         \\        .player = .{ .world, .pickup },
         \\        .enemy = .{ .world },
+        \\        .pickup = .{ .world },
+        \\    },
+        \\}
+        \\
+    ;
+    try r.scratch.expectFile("project.zon", with_enemy);
+
+    var want = physics2d.Layers(Layer).Matrix.none();
+    want.collide(.player, .world);
+    want.collide(.player, .pickup);
+    want.collide(.pickup, .world);
+    try r.ed.doc.play();
+    r.settle();
+    try std.testing.expectEqual(want.rows, r.h.ctx.world.resource(physics2d.Physics2D).?.masks);
+    r.ed.doc.stop();
+    r.settle();
+
+    try r.click("layer:enemy:remove");
+    try std.testing.expect(ui.w.rect("layer:enemy:unknown") == null);
+    try r.scratch.expectFile("project.zon",
+        \\.{
+        \\    .version = 1,
+        \\    .window = .{ .width = 1280, .height = 900 },
+        \\    .view = .{ .base = .{ .w = 1280, .h = 720 }, .aspect = .expand, .scale = .fractional },
+        \\    .collisions = .{
+        \\        .player = .{ .world, .pickup },
+        \\        .pickup = .{ .world },
         \\    },
         \\}
         \\
     );
+    try r.ed.doc.undo();
+    r.settle();
+    try r.scratch.expectFile("project.zon", with_enemy);
+}
+
+test "editor: project: a game with 2D and 3D colliders has one grid, of the layers both collider types have" {
+    const r = try Rig.open(.{});
+    defer r.close();
+    const ui = &r.ed.project_settings;
+    r.ed.opts.collider_layers = &.{ .{ .collider = "Collider2D", .layers = &.{ "world", "player", "pickup" } }, .{ .collider = "Collider3D", .layers = &.{ "world", "player", "ghost" } } };
+    try r.scratch.write("project.zon", ".{ .version = 1, .collisions = .{ .player = .{ .world, .pickup } } }\n");
+    ui.reset();
+    r.settle();
+    try std.testing.expect(ui.w.rect("collide:world:player") != null);
+    try std.testing.expect(ui.w.rect("collide:pickup:world") == null);
+    try std.testing.expect(ui.w.rect("collide:ghost:world") == null);
+    try std.testing.expect(ui.w.rect("layer:pickup:unknown") != null);
 }

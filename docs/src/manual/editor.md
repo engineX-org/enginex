@@ -759,9 +759,11 @@ with its error.
 
 ### Project Settings
 
-The window, the view, the start scene and the input actions of the game's
-`project.zon`. The collisions of the file are written by hand. Each edit writes the file at once and is one undo step, and a
-change to the view shows in the Game view in the same frame.
+The window, the view, the start scene, the input actions and the collision
+layers of the game's `project.zon`. The collision layers are a grid of
+checkboxes, and a tick makes two layers touch. Each edit writes the file at once
+and is one undo step, and a change to the view shows in the Game view in the
+same frame.
 [Project settings](project-settings.md#in-the-editor) describes the panel and
 the file.
 
