@@ -15,6 +15,7 @@ const probe = @import("../render3d/probe.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
+const terrain = @import("../render3d/terrain.zig");
 const tr = @import("../transform.zig");
 const widgets = @import("widgets.zig");
 
@@ -80,14 +81,40 @@ pub fn modelsPending(doc: *Doc, items: []const Doc.Item) bool {
     return false;
 }
 
-/// A model's box in its own space and the matrix that places it.
+/// The terrain of `e` with its grid, placed where the local transforms up the chain put it.
+pub fn terrainOf(w: *ecs.World, e: Entity) ?terrain.Terrain {
+    var t = terrain.Terrain.of(w, e) orelse return null;
+    t.at = worldOf(w, e) orelse return null;
+    return t;
+}
+
 pub const Boxed = struct { local: Aabb, world: Mat4 };
 
 pub fn boxOf(w: *ecs.World, e: Entity) ?Boxed {
+    if (terrainOf(w, e)) |t| {
+        var lo: f32 = std.math.inf(f32);
+        var hi: f32 = -std.math.inf(f32);
+        for (t.data.heights) |h| {
+            lo = @min(lo, h);
+            hi = @max(hi, h);
+        }
+        const half = Vec3.v(t.terrain.size.x * 0.5, 0, t.terrain.size.y * 0.5);
+        return .{ .local = .{ .min = .{ .x = -half.x, .y = lo, .z = -half.z }, .max = .{ .x = half.x, .y = hi, .z = half.z } }, .world = t.at.matrix() };
+    }
     const a = modelOf(w, e) orelse return null;
     if (a.model.bounds.isEmpty()) return null;
     const wm = worldMatrix(w, e) orelse return null;
     return .{ .local = a.model.bounds, .world = wm };
+}
+
+pub fn rayHit(w: *ecs.World, e: Entity, ray: pick3.Ray) ?pick3.ModelHit {
+    if (terrainOf(w, e)) |t| {
+        const hit = t.raycast(.{ .from = ray.o, .dir = ray.d }) orelse return null;
+        return .{ .t = hit.t, .normal = hit.normal };
+    }
+    const model = modelOf(w, e) orelse return null;
+    const wm = worldMatrix(w, e) orelse return null;
+    return pick3.rayModel(ray, model, wm);
 }
 
 pub const Kind = enum { mesh, directional, point, spot, camera, collider, trigger, empty };
@@ -119,7 +146,7 @@ pub const Collider = struct {
 
 pub fn isPoint(doc: *Doc, e: Entity) bool {
     const w = doc.world();
-    return modelOf(w, e) == null and colliderOf(doc, e) == null and lightKind(w, e) == null and !w.has(camera3d.Camera3D, e);
+    return modelOf(w, e) == null and !w.has(terrain.Terrain3D, e) and colliderOf(doc, e) == null and lightKind(w, e) == null and !w.has(camera3d.Camera3D, e);
 }
 
 /// Reads `Collider3D` of `e` through the registry, so the game's layer enum does not matter.
@@ -228,16 +255,14 @@ pub const Surface = struct {
     /// Metres above the snapped point from which a snap looks down for a face.
     pub const lift: f32 = 2;
 
-    /// The nearest face along `ray` among the models of `items`. The entities of `skip` and
-    /// everything below them do not count.
+    /// The nearest face along `ray` among the models and terrains of `items`. The entities of `skip`
+    /// and everything below them do not count.
     pub fn along(o: struct { doc: *Doc, items: []const Doc.Item, ray: pick3.Ray, skip: []const Entity = &.{} }) ?Surface {
         const w = o.doc.world();
         var best: ?pick3.ModelHit = null;
         items: for (o.items) |it| {
-            const model = modelOf(w, it.e) orelse continue;
-            const wm = worldMatrix(w, it.e) orelse continue;
             for (o.skip) |gone| if (it.e.eql(gone) or tr.isDescendantOf(w, it.e, gone)) continue :items;
-            const hit = pick3.rayModel(o.ray, model, wm) orelse continue;
+            const hit = rayHit(w, it.e, o.ray) orelse continue;
             if (best == null or hit.t < best.?.t) best = hit;
         }
         const hit = best orelse return null;

@@ -171,6 +171,8 @@ pub const Runtime = struct {
     vertices: std.ArrayList(Vertex) = .empty,
     indices: std.ArrayList(u32) = .empty,
     shown: std.ArrayList(Vertex) = .empty,
+    /// The index ranges of the levels after the first.
+    lods: std.ArrayList(model_mod.LodRange) = .empty,
     vb_bytes: usize = 0,
     ib_bytes: usize = 0,
     pending: bool = true,
@@ -180,7 +182,15 @@ pub const Runtime = struct {
         rt.vertices.deinit(alloc);
         rt.indices.deinit(alloc);
         rt.shown.deinit(alloc);
+        rt.lods.deinit(alloc);
     }
+};
+
+/// A level of detail of a model made by `Models.fromVertices`: its count of indices, and how far, in model units,
+/// its surface strays from the first level's.
+pub const LodLevel = struct {
+    indices: u32,
+    max_error: f32 = 0,
 };
 
 const StagedCopy = struct { src: []const u8, dst: sg.Buffer };
@@ -447,14 +457,19 @@ pub const Models = struct {
     /// white. `colors` are linear RGBA from 0 to 1 and multiply the base colour. `indices` hold three positions
     /// per triangle, counter-clockwise on its front. The model has one surface, `material`.
     ///
+    /// `levels` are the model's levels of detail, finest first, at most `lod.max_levels`: each takes the next
+    /// `indices` entries of `indices`, and its `max_error` is how far, in model units, its surface strays from the
+    /// first level's. A `Mesh3D` picks among them as among a file's levels (`lod.zig`). Empty is one level of all
+    /// of `indices`. The normals a vertex takes without `normals` come from the first level's triangles.
+    ///
     /// Call it again at any time, as often as every frame, with as many vertices as needed: the next frame draws
     /// the new triangles, culled by their new bounds, with the motion of each vertex since the last frame drawn
     /// (when the vertex count stays the same). The GPU buffers stay while the triangles fit and grow when they do
     /// not. A call that changes nothing costs no upload. The model is never baked into SDFGI, whatever the
-    /// `gi_mode` of the `Mesh3D` (it receives the light as `.dynamic` does), and has no levels of detail.
-    /// `error.Invalid`, with the reason in the log, for a name without the prefix, lengths that do not match, no
-    /// triangle or an index past the positions.
-    pub fn fromVertices(m: *Models, o: struct { name: []const u8, positions: []const m3.Vec3, normals: []const m3.Vec3 = &.{}, uvs: []const math.Vec2 = &.{}, uvs1: []const math.Vec2 = &.{}, colors: []const [4]f32 = &.{}, indices: []const u32, material: Surface = .{} }) VertexError!Handle {
+    /// `gi_mode` of the `Mesh3D` (it receives the light as `.dynamic` does). `error.Invalid`, with the reason in the
+    /// log, for a name without the prefix, lengths that do not match, no triangle, an index past the positions or
+    /// levels that do not split the indices into whole triangles.
+    pub fn fromVertices(m: *Models, o: struct { name: []const u8, positions: []const m3.Vec3, normals: []const m3.Vec3 = &.{}, uvs: []const math.Vec2 = &.{}, uvs1: []const math.Vec2 = &.{}, colors: []const [4]f32 = &.{}, indices: []const u32, levels: []const LodLevel = &.{}, material: Surface = .{} }) VertexError!Handle {
         const n = o.positions.len;
         if (!std.mem.startsWith(u8, o.name, model_mod.runtime_prefix)) {
             log.err("render3d: fromVertices: the name '{s}' does not start with " ++ model_mod.runtime_prefix ++ "\n", .{o.name});
@@ -484,6 +499,19 @@ pub const Models = struct {
             log.err("render3d: fromVertices: {s}: index {d} past the {d} positions\n", .{ o.name, i, n });
             return error.Invalid;
         };
+        var level_sum: usize = 0;
+        for (o.levels) |l| {
+            if (l.indices == 0 or l.indices % 3 != 0) {
+                log.err("render3d: fromVertices: {s}: a level of {d} indices, which is not a whole number of triangles (at least one)\n", .{ o.name, l.indices });
+                return error.Invalid;
+            }
+            level_sum += l.indices;
+        }
+        if (o.levels.len > lod.max_levels or (o.levels.len > 0 and level_sum != o.indices.len)) {
+            log.err("render3d: fromVertices: {s}: {d} levels of {d} indices for {d} indices (at most {d} levels)\n", .{ o.name, o.levels.len, level_sum, o.indices.len, lod.max_levels });
+            return error.Invalid;
+        }
+        const first_count: u32 = if (o.levels.len > 0) o.levels[0].indices else @intCast(o.indices.len);
         const h = m.find(o.name) orelse try m.makeRuntime(o.name);
         const a = m.get(h);
         const rt = a.runtime.?;
@@ -502,7 +530,7 @@ pub const Models = struct {
         }
         if (o.normals.len == 0) {
             var t: usize = 0;
-            while (t < o.indices.len) : (t += 3) {
+            while (t < first_count) : (t += 3) {
                 const ia = o.indices[t];
                 const ib = o.indices[t + 1];
                 const ic = o.indices[t + 2];
@@ -529,10 +557,22 @@ pub const Models = struct {
             try rt.indices.appendSlice(alloc, o.indices);
         }
         if (!same_verts or !same_idx) rt.pending = true;
+        rt.lods.clearRetainingCapacity();
+        var at: u32 = first_count;
+        if (o.levels.len > 1) for (o.levels[1..]) |l| {
+            try rt.lods.append(alloc, .{ .first_index = at, .index_count = l.indices });
+            at += l.indices;
+        };
         const mesh = &a.model.meshes[0];
         mesh.vertices = rt.vertices.items;
         mesh.indices = rt.indices.items;
-        mesh.primitives[0].index_count = @intCast(rt.indices.items.len);
+        mesh.primitives[0].index_count = first_count;
+        mesh.primitives[0].lods = rt.lods.items;
+        mesh.lod_levels = @intCast(@max(o.levels.len, 1));
+        mesh.lod_error = @splat(0);
+        for (o.levels, 0..) |l, i| mesh.lod_error[i] = if (i == 0) 0 else @max(l.max_error, mesh.lod_error[i - 1]);
+        a.model.lod_levels = mesh.lod_levels;
+        a.model.lod_error = mesh.lod_error;
         mesh.bounds = bounds;
         a.model.bounds = bounds;
         a.model.anim_bounds = bounds;
@@ -546,6 +586,7 @@ pub const Models = struct {
         mt.bare = .{ .base_color = s.base_color, .metallic = s.metallic, .roughness = s.roughness };
         const p = &a.meshes[0].prims[0];
         p.index_count = mesh.primitives[0].index_count;
+        p.lods = rt.lods.items;
         p.base_color = s.base_color;
         p.metallic = s.metallic;
         p.roughness = s.roughness;

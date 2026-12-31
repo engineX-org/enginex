@@ -1,0 +1,15 @@
+// A terrain in a scene: a flat grid, as a game starts one before it has a height image.
+.{ .version = 1, .entities = .{
+    // ANCHOR: spawn
+    .{ .id = 1, .name = "island", .components = .{
+        .Transform3D = .{ .pos = .{ 0, -2, 0 } },
+        .Terrain3D = .{
+            .resolution = 129,
+            .size = .{ 256, 256 },
+            .height_max = 40,
+            .layers = .{ .{ .color = "4cb050", .tile = 4 }, .{ .color = "8a7a6a", .tile = 6, .roughness = 0.8 } },
+            .collision_layer = "world",
+        },
+    } },
+    // ANCHOR_END: spawn
+} }

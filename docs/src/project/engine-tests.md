@@ -129,6 +129,7 @@ request.
 | `test-checks3d-taa` | Rendered check of temporal antialiasing and the render scale (window and GPU) |
 | `test-checks3d-taamotion` | Rendered check of the velocity of moving, skinned and blended meshes under temporal antialiasing (window and GPU) |
 | `test-checks3d-taasharpen` | Rendered check that the sharpening of the temporal pass cannot push a bright rim past its bound (window and GPU) |
+| `test-checks3d-terrain` | Rendered check of Terrain3D: the splat layers where the splat map puts them, the light on the slopes, the outline of a known ridge, the same on a turned and scaled terrain, and no pop or crack where chunks change level (window and GPU) |
 | `test-checks3d-textures` | Rendered check of the textures of a material: a sampler per texture, sRGB, HDR, mips and the environment's sky (window and GPU) |
 | `test-checks3d-trails` | Rendered check of trails (window and GPU) |
 | `test-checks3d-twoskin` | Rendered check of a file with two skins on one armature: both meshes bend with the joints they share (window and GPU) |

@@ -12,6 +12,7 @@ const morph = @import("morph.zig");
 const particles = @import("particles.zig");
 const probe = @import("probe.zig");
 const std = @import("std");
+const terrain = @import("terrain.zig");
 const tr = @import("../transform.zig");
 const trail = @import("trail.zig");
 const volfog = @import("volfog.zig");
@@ -31,6 +32,7 @@ pub const FogVolume = volfog.FogVolume;
 pub const FadeMode = distance.FadeMode;
 pub const Decal = decal.Decal;
 pub const ReflectionProbe3D = probe.ReflectionProbe3D;
+pub const Terrain3D = terrain.Terrain3D;
 
 pub const GpuParticles3D = particles.GpuParticles3D;
 pub const ParticleCollider = particles.ParticleCollider;
@@ -143,6 +145,7 @@ pub const all = .{
     FogVolume,
     Decal,
     ReflectionProbe3D,
+    Terrain3D,
     GpuParticles3D,
     ParticleCollider,
     Trail3D,

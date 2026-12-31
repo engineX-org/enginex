@@ -9,6 +9,7 @@ const physics2d = @import("../physics2d/physics2d.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
+const terrain = @import("../render3d/terrain.zig");
 
 const World = ecs.World;
 const Entity = ecs.Entity;
@@ -955,4 +956,102 @@ test "physics3d: bodies, colliders and character settings load from scene files 
     defer out2.deinit();
     try scene.save(&w2, &p2, &out2.writer, .{});
     try std.testing.expectEqualStrings(saved, out2.written());
+}
+
+fn spawnSlope(o: struct { w: *World, at: Vec3, rot: Quat = .identity, scale: Vec3 = .one, slope: f32, friction: f32 }) Entity {
+    const e = o.w.spawn(.{ Transform3D{ .pos = o.at, .rot = o.rot, .scale = o.scale }, terrain.Terrain3D{ .resolution = 33, .size = .{ .x = 32, .y = 32 }, .collision_layer = "world", .friction = o.friction } });
+    const t = terrain.Terrain.of(o.w, e).?;
+    for (0..t.data.samples) |j| for (0..t.data.samples) |i| {
+        t.data.heights[j * t.data.samples + i] = 8 - o.slope * t.localPos(@intCast(i), @intCast(j)).x;
+    };
+    t.data.changed(.{});
+    return e;
+}
+
+test "physics3d: a box dropped on a terrain rests on the surface heightAt gives, and slides down a steep slope without friction" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const gentle = spawnSlope(.{ .w = &w, .at = .{}, .slope = 0.25, .friction = 0.8 });
+    const steep = spawnSlope(.{ .w = &w, .at = .{ .z = 100 }, .slope = 0.8, .friction = 0 });
+    const half: f32 = 0.5;
+    const resting = spawnBox(.{ .w = &w, .x = 2, .y = 8.4, .z = 3, .half = half, .layer = .crate });
+    const sliding = w.spawn(.{
+        Transform3D{ .pos = .{ .x = -4, .y = 12, .z = 100 } },
+        Body3D{},
+        Collider{ .shape = .{ .box = .{ .x = half, .y = half, .z = half } }, .layer = .crate, .friction = 0 },
+    });
+    tick(&w, 60);
+    const s = pos(&w, sliding);
+    const ts = terrain.Terrain.of(&w, steep).?;
+    try ex(@src(), s.x > -3 and w.get(Body3D, sliding).?.velocity.x > 1);
+    try ex(@src(), @abs(s.z - 100) < 0.5);
+    const sn = ts.normalAt(s).?;
+    const sfoot = s.sub(sn.scale(half));
+    try ex(@src(), @abs(sfoot.y - ts.heightAt(sfoot).?) < 0.05);
+
+    tick(&w, 240);
+    const t = terrain.Terrain.of(&w, gentle).?;
+    const p = pos(&w, resting);
+    const n = t.normalAt(p).?;
+    const foot = p.sub(n.scale(half));
+    try ex(@src(), @abs(foot.y - t.heightAt(foot).?) < 0.03);
+    try ex(@src(), @abs(w.get(Body3D, resting).?.velocity.x) < 0.05);
+    try ex(@src(), @abs(p.x - 2) < 0.2);
+}
+
+test "physics3d: a box rests on a turned and scaled terrain where heightAt says the surface is, and slides down its slope" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const rot = Quat.fromEuler(std.math.degreesToRadians(10), std.math.degreesToRadians(30), 0);
+    const scale = Vec3{ .x = 1.5, .y = 1.2, .z = 1.25 };
+    const turned = spawnSlope(.{ .w = &w, .at = .{ .x = 50 }, .rot = rot, .scale = scale, .slope = 0, .friction = 0.8 });
+    const steep = spawnSlope(.{ .w = &w, .at = .{ .x = 50, .z = 100 }, .rot = rot, .scale = scale, .slope = 0.9, .friction = 0 });
+    const half: f32 = 0.5;
+    const t = terrain.Terrain.of(&w, turned).?;
+    const ts = terrain.Terrain.of(&w, steep).?;
+    const u = t.up();
+    const drop = t.samplePos(18, 14).add(u.scale(half / 0.9 + 0.3));
+    const resting = spawnBox(.{ .w = &w, .x = drop.x, .y = drop.y, .z = drop.z, .half = half, .layer = .crate });
+    const start = ts.samplePos(12, 16);
+    const slide_from = start.add(u.scale(half / 0.6 + 0.2));
+    const sliding = w.spawn(.{
+        Transform3D{ .pos = slide_from, .rot = rot },
+        Body3D{},
+        Collider{ .shape = .{ .box = .{ .x = half, .y = half, .z = half } }, .layer = .crate, .friction = 0 },
+    });
+    tick(&w, 45);
+    const s = pos(&w, sliding);
+    const down = rot.rotate(.{ .x = 1 });
+    try ex(@src(), s.sub(slide_from).dot(down) > 0.5);
+    const sn = ts.normalAt(s).?;
+    const sfoot = s.sub(sn.scale(half));
+    try ex(@src(), @abs(sfoot.dot(u) - ts.heightAt(sfoot).?) < 0.05);
+
+    tick(&w, 240);
+    const p = pos(&w, resting);
+    const n = t.normalAt(p).?;
+    try ex(@src(), n.dot(u) > 0.999);
+    const foot = p.sub(n.scale(half));
+    try ex(@src(), @abs(foot.dot(u) - t.heightAt(foot).?) < 0.03);
+    try ex(@src(), w.get(Body3D, resting).?.velocity.length() < 0.05);
+    try ex(@src(), p.sub(drop).length() < 0.6);
+}
+
+test "physics3d: a terrain's collider follows a change of its heights at the next tick, and goes with its collision layer" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const e = spawnSlope(.{ .w = &w, .at = .{}, .slope = 0, .friction = 0.6 });
+    tick(&w, 1);
+    const down = Vec3{ .x = 1, .y = -100, .z = 1 };
+    const top = Vec3{ .x = 1, .y = 50, .z = 1 };
+    try ex(@src(), @abs(phys(&w).raycast(top, down, L.mask(&.{.world}), .{}).?.point.y - 8) < 1e-3);
+    const t = terrain.Terrain.of(&w, e).?;
+    for (t.data.heights) |*h| h.* = 3;
+    t.data.changed(.{});
+    tick(&w, 1);
+    const hit = phys(&w).raycast(top, down, L.mask(&.{.world}), .{}).?;
+    try ex(@src(), @abs(hit.point.y - 3) < 1e-3 and hit.entity.eql(e));
+    w.get(terrain.Terrain3D, e).?.collision_layer = "";
+    tick(&w, 1);
+    try ex(@src(), phys(&w).raycast(top, down, L.mask(&.{.world}), .{}) == null);
 }

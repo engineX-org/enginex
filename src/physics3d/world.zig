@@ -254,6 +254,27 @@ pub const Physics3D = struct {
     obj_filters: []*jc.JPH_ObjectLayerFilter,
     body_filters: []*jc.JPH_BodyFilter,
     qctx: []QueryCtx,
+    /// The height field bodies of the terrains, by entity bits.
+    terrain_bodies: std.AutoHashMapUnmanaged(u64, TerrainBody) = .empty,
+
+    pub const TerrainBody = struct {
+        body: u32,
+        version: u32,
+        pos: Vec3,
+        rot: Quat,
+        scale: Vec3,
+        size: [2]f32,
+        layer: u8,
+        friction: f32,
+
+        pub fn sameSource(a: TerrainBody, b: TerrainBody) bool {
+            inline for (@typeInfo(TerrainBody).@"struct".field_names) |name| {
+                if (comptime std.mem.eql(u8, name, "body")) continue;
+                if (!std.meta.eql(@field(a, name), @field(b, name))) return false;
+            }
+            return true;
+        }
+    };
 
     pub const CreateArgs = struct { pool: *jobs.Pool, config: Config };
 
@@ -378,6 +399,7 @@ pub const Physics3D = struct {
             gpa.free(m.indices);
         }
         p.meshes.deinit(gpa);
+        p.terrain_bodies.deinit(gpa);
         p.infos.deinit(gpa);
         p.pairs.deinit(gpa);
         p.dormant.deinit(gpa);
@@ -666,6 +688,35 @@ pub const Physics3D = struct {
         const inner = jc.JPH_CharacterVirtual_GetInnerBodyID(ch);
         p.setInfo(inner, .{ .entity = e, .flags = 0 });
         return .{ .character = ch, .inner = inner };
+    }
+
+    /// Creates the static height field body of a terrain: `samples` x `samples` heights in metres, row by row along
+    /// +z, spread over `size` (x and z) centred on the body, all times `scale`, the body at `pos` turned by `rot`, on
+    /// collision layer `layer`. Jolt stores the heights in 16 bits over their range, so the collider is within
+    /// (highest - lowest) / 65534 of them. Null when Jolt refuses the grid.
+    pub fn createHeightField(p: *Physics3D, o: struct { e: Entity, samples: u32, heights: []const f32, size: [2]f32, pos: Vec3, rot: Quat, scale: Vec3, layer: u8, friction: f32 }) ?u32 {
+        const cells: f32 = @floatFromInt(o.samples - 1);
+        const offset = v3(.{ .x = -o.size[0] * 0.5 * o.scale.x, .y = 0, .z = -o.size[1] * 0.5 * o.scale.z });
+        const scale = v3(.{ .x = o.size[0] / cells * o.scale.x, .y = o.scale.y, .z = o.size[1] / cells * o.scale.z });
+        const st = jc.JPH_HeightFieldShapeSettings_Create(o.heights.ptr, &offset, &scale, o.samples, null) orelse return null;
+        defer jc.JPH_ShapeSettings_Destroy(@ptrCast(st));
+        jc.JPH_HeightFieldShapeSettings_SetBitsPerSample(st, 16);
+        const shape: *jc.JPH_Shape = @ptrCast(jc.JPH_HeightFieldShapeSettings_CreateShape(st) orelse return null);
+        defer jc.JPH_Shape_Destroy(shape);
+        const pos = v3(o.pos);
+        const rot = q4(o.rot);
+        const bcs = jc.JPH_BodyCreationSettings_Create3(shape, &pos, &rot, jc.JPH_MotionType_Static, ObjLayer.make(.{ .layer = o.layer, .trigger = false, .moving = false })).?;
+        defer jc.JPH_BodyCreationSettings_Destroy(bcs);
+        jc.JPH_BodyCreationSettings_SetUserData(bcs, userData(o.e));
+        jc.JPH_BodyCreationSettings_SetFriction(bcs, o.friction);
+        const id = jc.JPH_BodyInterface_CreateAndAddBody(p.body_if_nolock, bcs, jc.JPH_Activation_DontActivate);
+        p.setInfo(id, .{ .entity = o.e, .flags = 0, .awake = false });
+        return id;
+    }
+
+    pub fn destroyHeightField(p: *Physics3D, id: u32) void {
+        jc.JPH_BodyInterface_RemoveAndDestroyBody(p.body_if_nolock, id);
+        p.clearInfo(id);
     }
 
     /// Removes the Jolt body or character of `rt`. `Body3D.deinit` calls it.

@@ -2626,6 +2626,76 @@ test "editor: the points of a Line3D are a list in the Inspector that grows and 
     try std.testing.expect(std.mem.find(u8, saved, ".points = .{ .{ 0, 1, 0 }, .{ 1, 0.5, 0 }, .{ 2, 1, 0 } }") != null);
 }
 
+const terrain_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "island", .components = .{
+    \\            .Transform3D = .{},
+    \\            .Terrain3D = .{ .resolution = 17, .size = .{ 32, 32 }, .layers = .{ .{ .albedo = "terrain/grass.png", .tile = 3 } } },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: the layers of a Terrain3D are a list in the Inspector that grows, and Save writes the new layer" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var h = try Harness.create(.{ .gpa = alloc, .text = terrain_scene });
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Terrain3D");
+    h.click(try markCentre(h, "list:Terrain3D.layers"));
+    h.click(try markCentre(h, "add:Terrain3D.layers"));
+    const grown = doc.world().get(render3d_comps.Terrain3D, doc.entity(1).?).?.layers;
+    try std.testing.expectEqual(@as(usize, 2), grown.len);
+    try std.testing.expectEqualStrings("terrain/grass.png", grown[0].albedo);
+    const saved = try doc.sceneBytes();
+    defer alloc.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, ".albedo = \"terrain/grass.png\"") != null);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, saved, ".roughness = 0.9"));
+    try doc.undo();
+    try std.testing.expectEqual(@as(usize, 1), doc.world().get(render3d_comps.Terrain3D, doc.entity(1).?).?.layers.len);
+}
+
+const turned_terrain_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "island", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 0, -1, 0 }, .rot_deg = .{ 10, 30, 0 }, .scale = .{ 0.5, 1, 0.5 } },
+    \\            .Terrain3D = .{ .resolution = 17, .size = .{ 32, 32 } },
+    \\        } },
+    \\        .{ .id = 2, .name = "lamp", .components = .{ .Transform3D = .{ .pos = .{ 0, 6, 0 } }, .PointLight3D = .{} } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: a click on a turned and scaled terrain selects it, and its selection box is its grid's turned box" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = turned_terrain_scene });
+    defer h.deinit();
+    h.wideCamera();
+    const e = h.ed.doc.entity(1).?;
+    const t = scene3.terrainOf(h.ed.doc.world(), e).?;
+    h.click(h.screen(t.samplePos(12, 10)));
+    try std.testing.expectEqual(@as(?u32, 1), h.ed.doc.primary());
+    const b = scene3.boxOf(h.ed.doc.world(), e).?;
+    const inv = b.world.inverse();
+    for ([_][2]u32{ .{ 0, 0 }, .{ 16, 0 }, .{ 0, 16 }, .{ 16, 16 }, .{ 12, 10 } }) |ij| {
+        const l = inv.transformPoint(t.samplePos(ij[0], ij[1]));
+        try std.testing.expect(l.x >= b.local.min.x - 1e-3 and l.x <= b.local.max.x + 1e-3);
+        try std.testing.expect(l.z >= b.local.min.z - 1e-3 and l.z <= b.local.max.z + 1e-3);
+    }
+    try expectNear(16, b.local.max.x, 1e-4);
+    try expectNear(-16, b.local.min.z, 1e-4);
+    h.click(.{ .x = h.ed.viewport.scene.pos.x + 30, .y = h.ed.viewport.scene.pos.y + 30 });
+    try std.testing.expectEqual(@as(?u32, null), h.ed.doc.primary());
+}
+
 const material_scene =
     \\.{
     \\    .version = 1,

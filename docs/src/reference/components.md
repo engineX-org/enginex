@@ -305,6 +305,28 @@ Only in 3D games.
 | `max_distance` | f32 | `100` | Metres from the centre the capture sees; farther meshes are not drawn. |
 | `cull_mask` | u32 | `1048575` | The capture draws a mesh when the two share a bit of this and the mesh's `layers`. Twenty bits. |
 
+## Terrain3D
+
+A heightmap terrain on an entity with a `Transform3D`, which moves, turns and scales it (each scale above 0). `render3d.install` draws it with shadows, the lights, reflection probes, SSR and fog, and `physics3d.install` gives it a static height field collider when `collision_layer` names a layer of the game.
+
+Only in 3D games.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `heights` | string | `""` | The height image, relative to the asset root: a PNG of 16 or 8 bits (a colour one is read as its luminance), or a `.r16` file of little-endian 16-bit samples. Square, with one more than a power of two pixels a side (17 to 4097). Black is `height_min`, white `height_max`. Empty is a flat grid of `resolution` samples a side. |
+| `resolution` | u32 | `65` | Samples a side of the flat grid when `heights` names no file. |
+| `size` | Vec2 | `.{ 64, 64 }` | Metres the grid covers along x and along z, before the entity's scale. |
+| `height_min` | f32 | `0` | The height of black, in metres above the entity before its scale. |
+| `height_max` | f32 | `10` | The height of white, in metres above the entity before its scale. |
+| `splat` | string | `""` | The splat map (linear RGBA), relative to the asset root, any size, stretched over the grid: red is the weight of layer 0, green of layer 1, blue of 2, alpha of 3. The weights are divided by their sum. Empty is layer 0 everywhere. |
+| `layers` | []Layer | `.{}` | The surfaces, at most 4 (`max_layers`); the splat map's channel of a layer that is not here weighs nothing. None draws a light grey. |
+| `lod_distance` | f32 | `0` | World metres from the camera within which the finest level of detail draws. Each coarser level reaches twice as far. Distances below twice the diagonal of a chunk are raised to it, so that neighbouring chunks never differ by more than one level. 0 is that least distance. |
+| `visible` | bool | `true` | False hides the terrain from the camera. It still casts a shadow while `cast_shadows` is true. |
+| `cast_shadows` | bool | `true` | The terrain casts a shadow from the sun and the lights. |
+| `render_layers` | u32 | `1` | The layers the terrain is on, a bit each, as `Mesh3D.layers`: a `Decal` marks it only when the two share a bit with its `mask`, a reflection probe captures it when they share one with the probe's `cull_mask`. |
+| `collision_layer` | string | `""` | The collision layer of the height field collider: a tag of the enum the game gives `physics3d.install`. Empty is no collider; a name the enum lacks logs a warning and makes none. |
+| `friction` | f32 | `0.6` | The friction of the collider, as `Collider3D.friction`. |
+
 ## GpuParticles3D
 
 A GPU particle emitter at the entity's `Transform3D`: 8 small soft dots that live a second, with no velocity and gravity pulling them down.
