@@ -19,6 +19,7 @@ const render3d_assets = @import("../render3d/assets.zig");
 const render3d_attach = @import("../render3d/attach.zig");
 const render3d_comps = @import("../render3d/components.zig");
 const render3d_render = @import("../render3d/render.zig");
+const rg = @import("../rendergraph/rendergraph.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
@@ -2622,4 +2623,68 @@ test "editor: the points of a Line3D are a list in the Inspector that grows and 
     defer alloc.free(saved);
     try std.testing.expect(std.mem.find(u8, saved, "Mesh3D") == null);
     try std.testing.expect(std.mem.find(u8, saved, ".points = .{ .{ 0, 1, 0 }, .{ 1, 0.5, 0 }, .{ 2, 1, 0 } }") != null);
+}
+
+const material_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "rock", .components = .{
+    \\            .Transform3D = .{},
+    \\            .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/pbr.material" },
+    \\        } },
+    \\    },
+    \\}
+;
+
+test "editor: the Inspector edits the parameters of a Mesh3D's material, the renderer draws with the edit, and Save writes a file that loads with it" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = material_scene });
+    defer h.deinit();
+    const template = "tools/enginex/templates/3d/src/";
+    for ([_][]const u8{ "render.zon", "materials/pbr.material", "materials/ssao.material", "materials/ssao_blur.material", "materials/tonemap.material" }) |rel| {
+        var pb: [256]u8 = undefined;
+        const src = try std.mem.printSentinel(&pb, "{s}{s}", .{ template, rel }, 0);
+        const bytes = fileio.readFile(src) orelse return error.TestUnexpectedResult;
+        defer fileio.alloc.free(bytes);
+        try h.scratch.write(rel, bytes);
+    }
+    var gb: [512]u8 = undefined;
+    try std.testing.expect(h.gx.setupHeadless(.{ .name = "render.zon", .path = try h.scratch.pathOf(&gb, "render.zon") }));
+    const effect = h.gx.ensureMaterial("materials/pbr.material") orelse return error.TestUnexpectedResult;
+    const mat = h.gx.graphHost().?.findMaterial("materials/pbr.material").?;
+    const before = mat.get("detail_scale").?[0];
+
+    h.inspector = true;
+    h.ed.doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Mesh3D");
+    h.click(try markCentre(h, "mesh_material"));
+    h.mouseTo(.{ .x = 800, .y = 400 });
+    for (0..20) |_| {
+        const r = h.ed.inspector.marks.rect("save_material") orelse return error.TestUnexpectedResult;
+        if (r[1] + r[3] < 680) break;
+        c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, -1);
+        h.settle();
+    }
+    const q = h.ed.inspector.marks.rect("param:detail_scale") orelse return error.TestUnexpectedResult;
+    h.click(.{ .x = q[0] + 60, .y = q[1] + q[3] * 0.5 });
+    const after = mat.get("detail_scale").?[0];
+    log.debug("detail_scale {d} -> {d}", .{ before, after });
+    try std.testing.expect(after > 2 * before and after < 128);
+
+    var drawn: ?f32 = null;
+    for (h.gx.effectDesc(effect).blocks) |b| for (b.fields) |f| if (std.mem.eql(u8, f.name, "detail_scale")) {
+        drawn = f.default[0];
+    };
+    try std.testing.expectEqual(after, drawn.?);
+
+    h.click(try markCentre(h, "save_material"));
+    const saved_bytes = try h.scratch.read("materials/pbr.material");
+    defer fileio.alloc.free(saved_bytes);
+    const saved_text = try alloc.dupeSentinel(u8, saved_bytes, 0);
+    defer alloc.free(saved_text);
+    var d: rg.schema.Diag = .{};
+    var saved = try rg.material.load(alloc, "pbr.material", saved_text, &h.gx.registry, &d);
+    defer saved.deinit();
+    try std.testing.expectEqual(after, saved.get("detail_scale").?[0]);
 }

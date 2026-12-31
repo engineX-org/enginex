@@ -602,6 +602,7 @@ fn materialOf(p: rg.schema.Pass) []const u8 {
     return switch (p.kind) {
         .fullscreen => |fp| fp.material,
         .present => |pp| pp.material,
+        .scene3d => |sp| sp.material,
         else => "",
     };
 }
@@ -674,10 +675,18 @@ pub fn passList(ui: *Ui, h: *rg.host.Host) void {
     }
 }
 
-fn settings(ui: *Ui, h: *rg.host.Host) void {
+pub fn settings(ui: *Ui, h: *rg.host.Host) void {
     const p = h.parsed.graph.passes[ui.selected];
     const eff_name = effectOf(p);
     if (eff_name.len == 0) {
+        const mat_name = materialOf(p);
+        const mat = if (mat_name.len > 0) h.findMaterial(mat_name) else null;
+        if (mat) |mt| {
+            ig.textf("{s}   material {s}   shader {s}", .{ p.name, mat_name, mt.file.shader });
+            c.igSeparator();
+            materialParams(.{ .h = h, .name = mat_name, .marks = &ui.marks });
+            return;
+        }
         ig.textColoredf(dim, "{s}: {s} pass, nothing to set. Its target, layer and space are in render.zon.", .{ p.name, kindName(p) });
         return;
     }
@@ -712,6 +721,23 @@ fn settings(ui: *Ui, h: *rg.host.Host) void {
         }
     };
     if (shown == 0) ig.textColoredf(dim, "This effect has no settings.", .{});
+}
+
+/// The parameters of the material `name` of `h`, each with its widget. An edit changes the material for good, as
+/// `rg.host.setMaterialParam` does: every mesh and pass that draws with it shows it, and Save material writes it.
+pub fn materialParams(o: struct { h: *rg.host.Host, name: []const u8, marks: *widgets.State }) void {
+    const mat = o.h.findMaterial(o.name) orelse return;
+    if (mat.params.len == 0) ig.textColoredf(dim, "This material has no parameters.", .{});
+    for (mat.params) |pi| {
+        const v = for (mat.values) |val| {
+            if (std.mem.eql(u8, val.name, pi.name)) break val.value;
+        } else continue;
+        const buf = o.h.gpa.dupe(f32, v) catch continue;
+        defer o.h.gpa.free(buf);
+        const changed = editFloats(pi.name, buf, pi.hint, @min(pi.floats, 4));
+        o.marks.mark("param:{s}", .{pi.name});
+        if (changed) _ = rg.host.setMaterialParam(o.h, o.name, pi.name, buf);
+    }
 }
 
 fn editChoice(name: []const u8, v: *f32, choices: []const []const u8) bool {

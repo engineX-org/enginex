@@ -17,7 +17,8 @@ instead of `.effect`, with a path relative to the folder of the graph file:
 {{#include ../../snippets/materials_and_shaders.zon:pass}}
 ```
 
-This material draws with the engine's `builtin:post` program and gives all its parameters:
+This material draws with the engine's `builtin:post` program and gives all its
+parameters:
 
 ```zig
 {{#include ../../snippets/materials/post.material}}
@@ -25,10 +26,13 @@ This material draws with the engine's `builtin:post` program and gives all its p
 
 The engine reads the uniform blocks of the shader from its GLSL source and
 checks the file against them. Every parameter is a `float`, `vec2`, `vec3`,
-`vec4` or `mat4` member of a block, or an array of `vec4` or `mat4`. The file gives all of
-them, with the right number of values, and no unknown names. A mistake comes with `file:line:col`, for
+`vec4` or `mat4` member of a block, or an array of `vec4` or `mat4`. The file
+gives all of
+them, with the right number of values, and no unknown names. A mistake comes
+with `file:line:col`, for
 example
-`post.material:2:15: error: parameter 'grain' of shader 'builtin:post' is missing`.
+`post.material:2:15: error: parameter 'grain' of shader 'builtin:post' is
+missing`.
 The [material format](../reference/material-format.md) page lists every field.
 
 A `textures` entry binds an image file to a texture of the shader and sets the
@@ -70,6 +74,38 @@ says: `metallic` 1 is metal, and `emissive` glows without a texture. Without a
 material, `builtin:cube` draws as a grey cube and `builtin:ground` as a stone
 floor.
 
+#### Detail textures
+
+A large surface, such as a shore under one texture over hundreds of metres,
+looks soft up close. A `builtin:pbr` material can tile a detail colour and a
+detail normal over it. They show near the camera and fade out with distance:
+
+```zig
+{{#include ../../snippets/materials/shore.material}}
+```
+
+- `detail_tex` is read as linear values, so leave out `srgb`. The base colour
+  is multiplied by twice the detail colour: a detail texel of 0.5 grey changes
+  nothing, a brighter one brightens the base and a darker one darkens it, and
+  the base keeps its hue.
+- `detail_normal_tex` is a tangent space normal map in the OpenGL convention,
+  like `normal_tex`. It is added to the base's normal with a whiteout blend:
+  their slopes add up.
+- `detail_scale` is how many times the detail tiles in one unit of the texture
+  coordinates, without the base texture's transform. A plane whose
+  coordinates run from 0 to 1 over 240 m tiles a detail of 2 m with 120. The
+  detail follows the mesh's own coordinates, so it moves with a moving mesh
+  and lies on a slope as the base texture does.
+- `detail_uv` picks the coordinates: 0 reads `uv0` and 1 reads `uv1`. A model
+  without a second set reads `uv0` with either.
+- `detail_fade` is where the detail fades out, in metres from the camera: all
+  of it up to the first value, none past the second, and a smooth step in
+  between, so no line shows where it ends.
+- `mips = true` keeps the tiling from shimmering before it has faded.
+
+A material can give either texture or both. Without them, the parameters do
+nothing and the mesh draws as it did without detail.
+
 ## Your own shader
 
 A shader is a sokol-shdc GLSL file with `@vs`, `@fs` and `@program`. This one
@@ -105,7 +141,8 @@ A pass draws with the material:
 
 `strength` is a parameter of the material and a uniform of the pass, so
 `ctx.gfx.setUniform(strength, 0.8)` sets it, with
-`const strength = try ctx.gfx.uniform("grade.strength");` looked up once. The engine fills the
+`const strength = try ctx.gfx.uniform("grade.strength");` looked up once. The
+engine fills the
 members named `sys_*`, such as `sys_flip` in the vertex shader above, which
 tells the shader that a sampled target is stored bottom-up. The
 [material format](../reference/material-format.md) page lists them. A program
@@ -159,7 +196,10 @@ and 19 to 31, samplers 0 and 7 to 13. Each of its own samplers binds at its
 binding, with the settings its `textures` entries give. A texture named
 `base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` takes the model's image,
 and a sampler without settings that reads only that texture takes the
-model's sampler for it.
+model's sampler for it. A texture named `detail_tex` or
+`detail_normal_tex` needs no image. Without one it reads a white or a flat
+normal texel, and `draw_b.y` or `draw_b.z` of the block `sys_fs_draw` is 0;
+with one it is 1.
 The fragment stage reads the vertex's texture coordinates in `v_uv` and `v_uv1`
 and its colour in `v_color`, white for a model without one; `builtin:pbr`
 multiplies the base colour by it.

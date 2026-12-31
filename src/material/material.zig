@@ -259,11 +259,11 @@ fn meshChecks(ctx: *Ctx, o: struct { file: File, prog: *const reflect.Program, r
     };
     for (o.prog.images) |im| {
         if (fx.MeshSlot.at(fx.mesh_views, im.slot)) |eng| ctx.at(shader, "texture '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ im.name, shader, im.slot, eng });
-        const from_model = fx.modelTexture(im.name) != null;
+        const from_model = fx.modelTexture(im.name) != null or fx.detailTexture(im.name) != null;
         const given = for (o.file.textures) |t| {
             if (std.mem.eql(u8, t.slot, im.name) and t.path.len > 0) break true;
         } else false;
-        if (!from_model and !given) ctx.at(shader, "texture '{s}' of shader '{s}' has no image: a mesh material gives it in .textures, or names it base_tex, normal_tex, orm_tex or emissive_tex for the model's", .{ im.name, shader });
+        if (!from_model and !given) ctx.at(shader, "texture '{s}' of shader '{s}' has no image: a mesh material gives it in .textures, names it base_tex, normal_tex, orm_tex or emissive_tex for the model's, or detail_tex or detail_normal_tex for none", .{ im.name, shader });
     }
     for (o.prog.samplers) |sm| if (fx.MeshSlot.at(fx.mesh_samplers, sm.slot)) |eng| {
         ctx.at(shader, "sampler '{s}' of shader '{s}' has binding {d}, which the engine's '{s}' holds (enginex/mesh.glsl)", .{ sm.name, shader, sm.slot, eng });

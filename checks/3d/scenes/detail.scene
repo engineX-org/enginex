@@ -1,0 +1,60 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.8, 30 }, .rot_deg = .{ -12, 0, 0 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -35, 150, 0 } },
+                .DirectionalLight3D = .{ .intensity = 2, .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .zenith = .{ 0.68820333, 0.76431364, 0.8553662 }, .horizon = .{ 0.7716357, 0.8205323, 0.8762218 }, .ground = .{ 0.5142316, 0.5263194, 0.5532369 }, .sun_size_deg = 0 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "detail",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 40, 1, 40 } },
+                .Mesh3D = .{ .mesh = "builtin:ground", .material = "materials/detail_on.material", .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "detail normal",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 40, 1, 40 } },
+                .Mesh3D = .{ .mesh = "builtin:ground", .material = "materials/detail_normal.material", .visible = false, .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "no detail",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 40, 1, 40 } },
+                .Mesh3D = .{ .mesh = "builtin:ground", .material = "materials/detail_off.material", .visible = false, .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "unbound detail",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 40, 1, 40 } },
+                .Mesh3D = .{ .mesh = "builtin:ground", .material = "materials/detail_unbound.material", .visible = false, .cast_shadows = false },
+            },
+        },
+    },
+}

@@ -7,6 +7,12 @@
 // textures (base_tex is sRGB, the others are linear: normal_tex in OpenGL convention, orm_tex has
 // occlusion in R, roughness in G, metalness in B), each with its sampler, which the model's file gives. The
 // vertex colour multiplies the base colour.
+//
+// The detail textures are the material file's: detail_tex (linear, 0.5 grey changes nothing) and detail_normal_tex
+// (OpenGL convention), tiled `detail_scale` times per unit of the coordinates `detail_uv` picks (0 uv0, 1 uv1),
+// without the base's transform. They fade out from `detail_fade.x` to `detail_fade.y` metres from the camera. The
+// base colour is multiplied by twice the detail colour; the detail normal is added to the base's in tangent space
+// (whiteout blend). A material without them, `draw_b.y` and `draw_b.z` 0, draws as if they were not there.
 @include enginex/mesh.glsl
 
 @block pbr_material
@@ -18,16 +24,22 @@ layout(binding=3) uniform fs_material {
     float roughness;       // @range 0 2
     float normal_scale;    // @range 0 2
     float occlusion;       // @range 0 1
+    float detail_scale;    // @range 0 256
+    float detail_uv;       // @range 0 1
+    vec2 detail_fade;
 };
 
 layout(binding=0) uniform texture2D base_tex;
 layout(binding=1) uniform texture2D normal_tex;
 layout(binding=2) uniform texture2D orm_tex;
 layout(binding=3) uniform texture2D emissive_tex;
+layout(binding=19) uniform texture2D detail_tex;
+layout(binding=20) uniform texture2D detail_normal_tex;
 layout(binding=0) uniform sampler base_smp;
 layout(binding=7) uniform sampler normal_smp;
 layout(binding=8) uniform sampler orm_smp;
 layout(binding=9) uniform sampler emissive_smp;
+layout(binding=10) uniform sampler detail_smp;
 
 out vec4 frag_color;
 
@@ -35,6 +47,15 @@ void main() {
     enginex_fade();
     vec4 bc = texture(sampler2D(base_tex, base_smp), enginex_uv(0)) * base_color * v_color;
     if (draw.x >= 0.0 && bc.a < draw.x) discard;
+    vec2 detail_at = vec2(0.0);
+    float detail_w = 0.0;
+    if (draw_b.y > 0.5 || draw_b.z > 0.5) {
+        detail_at = (detail_uv > 0.5 ? v_uv1 : v_uv) * detail_scale;
+        float span = max(detail_fade.y - detail_fade.x, 1e-4);
+        float t = clamp((detail_fade.y - length(v_pos - cam_pos.xyz)) / span, 0.0, 1.0);
+        detail_w = t * t * (3.0 - 2.0 * t);
+    }
+    if (draw_b.y > 0.5) bc.rgb *= mix(vec3(1.0), 2.0 * texture(sampler2D(detail_tex, detail_smp), detail_at).rgb, detail_w);
     vec3 orm = texture(sampler2D(orm_tex, orm_smp), enginex_uv(2)).rgb;
     EnginexShade s;
     s.pos = v_pos;
@@ -48,6 +69,10 @@ void main() {
     vec3 B = cross(N, T) * v_tan.w;
     vec3 nt = texture(sampler2D(normal_tex, normal_smp), enginex_uv(1)).xyz * 2.0 - 1.0;
     nt.xy *= normal_scale;
+    if (draw_b.z > 0.5) {
+        vec3 dn = mix(vec3(0.0, 0.0, 1.0), texture(sampler2D(detail_normal_tex, detail_smp), detail_at).xyz * 2.0 - 1.0, detail_w);
+        nt = vec3(nt.xy + dn.xy, nt.z * dn.z);
+    }
     N = normalize(mat3(T, B, N) * nt);
     if (!gl_FrontFacing) N = -N;
     s.normal = N;

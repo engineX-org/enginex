@@ -369,6 +369,15 @@ pub fn modelTexture(name: []const u8) ?usize {
     return null;
 }
 
+/// The detail textures of a mesh material: albedo, then normal. A material file may leave them out; the renderer then
+/// binds a default image and sets `draw_b.y` (albedo) or `draw_b.z` (normal) of `sys_fs_draw` to 0, else 1.
+pub const mesh_detail_textures = [_][]const u8{ "detail_tex", "detail_normal_tex" };
+
+pub fn detailTexture(name: []const u8) ?usize {
+    for (mesh_detail_textures, 0..) |n, i| if (std.mem.eql(u8, n, name)) return i;
+    return null;
+}
+
 /// The vertex stage of `enginex/mesh.glsl` that draws a mesh where its vertices are. A mesh program with any other
 /// vertex stage may move them, and its material names a depth and a velocity program.
 pub const mesh_vertex = "enginex_vs_mesh";

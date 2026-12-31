@@ -1,0 +1,20 @@
+.{
+    .shader = "builtin:pbr",
+    .layout = .static_mesh,
+    .textures = .{
+        .{ .slot = "detail_tex", .path = "art/sand_detail.png", .mips = true },
+        .{ .slot = "detail_normal_tex", .path = "art/sand_detail_normal.png", .mips = true },
+    },
+    .params = .{
+        .{ .name = "base_color", .value = .{ 1, 1, 1, 1 } },
+        .{ .name = "emissive", .value = .{ 0, 0, 0 } },
+        .{ .name = "emissive_strength", .value = .{1} },
+        .{ .name = "metallic", .value = .{1} },
+        .{ .name = "roughness", .value = .{1} },
+        .{ .name = "normal_scale", .value = .{1} },
+        .{ .name = "occlusion", .value = .{1} },
+        .{ .name = "detail_scale", .value = .{120} },
+        .{ .name = "detail_uv", .value = .{0} },
+        .{ .name = "detail_fade", .value = .{ 15, 40 } },
+    },
+}

@@ -1,0 +1,20 @@
+.{
+    .shader = "builtin:pbr",
+    .note = "The detail check's plane without detail textures.",
+    .layout = .static_mesh,
+    .textures = .{
+        .{ .slot = "base_tex", .path = "checks/detail/base.png", .srgb = true },
+    },
+    .params = .{
+        .{ .name = "base_color", .value = .{ 1, 1, 1, 1 } },
+        .{ .name = "emissive", .value = .{ 0, 0, 0 } },
+        .{ .name = "emissive_strength", .value = .{1} },
+        .{ .name = "metallic", .value = .{0} },
+        .{ .name = "roughness", .value = .{0.9} },
+        .{ .name = "normal_scale", .value = .{1} },
+        .{ .name = "occlusion", .value = .{1} },
+        .{ .name = "detail_scale", .value = .{4} },
+        .{ .name = "detail_uv", .value = .{0} },
+        .{ .name = "detail_fade", .value = .{ 6, 12 } },
+    },
+}

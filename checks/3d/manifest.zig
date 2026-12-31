@@ -115,6 +115,11 @@ pub const checks = [_]Check{
         .about = "Rendered check of the textures of a material: a sampler per texture, sRGB, HDR, mips and the environment's sky (window and GPU)",
     },
     .{
+        .name = "detail",
+        .scene = "scenes/detail.scene",
+        .about = "Rendered check of the detail textures of builtin:pbr: there close up, faded out far away, and none without them (window and GPU)",
+    },
+    .{
         .name = "roughness",
         .scene = "scenes/roughness.scene",
         .about = "Rendered check of the roughness limiter (window and GPU)",

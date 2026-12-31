@@ -41,7 +41,9 @@ bindings in `enginex/mesh.glsl`. Each of these is an error:
 - One of its own uniform blocks, textures or samplers is on a binding the
   engine holds.
 - A texture has no image. Images come from `textures`, or the texture is named
-  `base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` to take the model's.
+  `base_tex`, `normal_tex`, `orm_tex` or `emissive_tex` to take the model's,
+  or `detail_tex` or `detail_normal_tex`, which may have none (see
+  [detail textures](../manual/materials-and-shaders.md#detail-textures)).
 - Its vertex stage is not `enginex_vs_mesh` and `depth_shader` or
   `velocity_shader` is missing.
 

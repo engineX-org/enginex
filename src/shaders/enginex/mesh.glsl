@@ -175,7 +175,7 @@ layout(binding=2) uniform sys_fs_frame {
 };
 layout(binding=4) uniform sys_fs_draw {
     vec4 draw;             // alpha cutoff (<0: opaque), dim (0 none, 1 grey and dark), 1 to take SDFGI light, share drawn in a fade (0: all)
-    vec4 draw_b;           // layers of the mesh, 0, 0, 0
+    vec4 draw_b;           // layers of the mesh, 1 when the material binds a detail_tex, 1 when it binds a detail_normal_tex, 0
     vec4 uv_map[8];        // per material texture (base colour, normal, orm, emissive), two rows: see `enginex_uv`
 };
 
