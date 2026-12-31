@@ -2,6 +2,7 @@
 //! do and assert on the saved scene text and the world. Names start with "editor:".
 const anim = @import("../anim/anim.zig");
 const audio = @import("../audio.zig");
+const behaviour = @import("../behaviour.zig");
 const Console = @import("console.zig").Console;
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
@@ -17,6 +18,7 @@ const std = @import("std");
 const stm = @import("sokol").time;
 const test_scratch = @import("../test_scratch.zig");
 const tilemap2d = @import("../tilemap2d.zig");
+const ui = @import("../ui/ui.zig");
 
 const context_mod = @import("context.zig");
 const doc_mod = @import("doc.zig");
@@ -411,7 +413,7 @@ const Fixture = struct {
         return initWith(.{ .disk = true });
     }
 
-    fn initWith(o: struct { kind: Kind = .full, disk: bool = false, scene_text: ?[]const u8 = null }) !Fixture {
+    fn initWith(o: struct { kind: Kind = .full, disk: bool = false, scene_text: ?[]const u8 = null, doc_gpa: std.mem.Allocator = alloc }) !Fixture {
         const scratch = try alloc.create(Scratch);
         errdefer alloc.destroy(scratch);
         scratch.* = try Scratch.init();
@@ -425,7 +427,7 @@ const Fixture = struct {
             .scratch = scratch,
             .con = con,
             .game = game,
-            .doc = Doc.init(alloc, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = scratch.path(), .console = con }),
+            .doc = Doc.init(o.doc_gpa, host_mod.Host.from(Game, game), .{ .scene_path = "scenes/t.scene", .source_dir = scratch.path(), .console = con }),
             .dir = scratch.path(),
         };
     }
@@ -2607,4 +2609,106 @@ test "editor: an edit of a TileMap2D held open across frames of saves keeps the 
     try std.testing.expectEqual(after, rowOf(&f, 1));
     _ = tilesOf(&f, 1);
     try std.testing.expect(tilemap2d.Grids.of(f.doc.world()).texts() <= 3);
+}
+
+const sign_scene: [:0]const u8 =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "sign", .components = .{ .Label = .{ .text = "start" }, .OnAction = .{ .rules = .{ .{ .action = "start" } } } } },
+    \\    },
+    \\}
+    \\
+;
+
+const SignEdits = struct {
+    const texts = [_][]const u8{ "open", "a longer line of text for the sign", "shut", "press to talk", "x" };
+
+    f: *Fixture,
+    counting: *std.testing.FailingAllocator,
+
+    fn held(s: SignEdits) usize {
+        return s.counting.allocated_bytes - s.counting.freed_bytes;
+    }
+
+    fn rule(s: SignEdits) *behaviour.OnAction.Rule {
+        return &s.f.game.world.get(behaviour.OnAction, s.f.doc.entity(1).?).?.rules.buf[0];
+    }
+
+    fn labelThenRule(s: SignEdits, i: usize) !void {
+        const doc = &s.f.doc;
+        const text = texts[(i / 2) % texts.len];
+        if (i % 2 == 0) return doc.setField(1, "Label", "text", text);
+        const entry = doc.entryIndex("OnAction").?;
+        const before = try doc.takeBefore(doc.entity(1).?, entry);
+        defer doc.freeBytes(before);
+        s.rule().action = text;
+        try doc.commit(.{ .sid = 1, .entry = entry, .before = before, .merge = false, .label = "Edit OnAction" });
+        try doc.closeEdit();
+    }
+
+    fn expectAfter(s: SignEdits, n: usize) !void {
+        try std.testing.expectEqualStrings(if (n == 0) "start" else texts[((n - 1) / 2) % texts.len], try s.f.doc.getString(1, "Label", "text"));
+        try std.testing.expectEqualStrings(if (n < 2) "start" else texts[((n - 2) / 2) % texts.len], s.rule().action);
+    }
+};
+
+test "editor: three thousand edits of string fields hold no more memory than a full undo history, which still undoes and redoes each string, and a redo tail dropped by a new edit is freed" {
+    var counting = std.testing.FailingAllocator.init(alloc, .{});
+    var f = try Fixture.initWith(.{ .kind = .builtin, .scene_text = sign_scene, .doc_gpa = counting.allocator() });
+    defer f.deinit();
+    const s: SignEdits = .{ .f = &f, .counting = &counting };
+    const depth = doc_mod.max_history;
+    const total = 10 * depth;
+
+    var at_depth: usize = 0;
+    for (0..total) |i| {
+        try s.labelThenRule(i);
+        if (i + 1 == depth) at_depth = s.held();
+    }
+    try s.expectAfter(total);
+    try std.testing.expectEqual(@as(usize, depth), f.doc.undo_stack.items.len);
+    if (s.held() > at_depth) {
+        log.err("the document holds {d} bytes after {d} edits, and held {d} after {d}\n", .{ s.held(), total, at_depth, depth });
+        return error.TestUnexpectedResult;
+    }
+
+    for (0..depth) |k| {
+        try f.doc.undo();
+        try s.expectAfter(total - k - 1);
+    }
+    try std.testing.expect(!f.doc.canUndo());
+    for (0..depth) |k| {
+        try f.doc.redo();
+        try s.expectAfter(total - depth + k + 1);
+    }
+    try std.testing.expect(!f.doc.canRedo());
+
+    for (0..depth) |_| try f.doc.undo();
+    const with_tail = s.held();
+    try s.labelThenRule(total);
+    try std.testing.expect(!f.doc.canRedo());
+    const copies = (depth - 1) * 2 * @min(@sizeOf(ui.Label), @sizeOf(behaviour.OnAction));
+    if (s.held() + copies > with_tail) {
+        log.err("a new edit left {d} bytes of {d}: the {d} redo steps it dropped hold at least {d}\n", .{ s.held(), with_tail, depth - 1, copies });
+        return error.TestUnexpectedResult;
+    }
+}
+
+test "editor: closing a tab frees the copies its undo steps hold" {
+    var counting = std.testing.FailingAllocator.init(alloc, .{});
+    var f = try Fixture.initWith(.{ .kind = .builtin, .doc_gpa = counting.allocator() });
+    defer f.deinit();
+    const s: SignEdits = .{ .f = &f, .counting = &counting };
+    const tab = try f.doc.openTab("prefabs/torch.scene");
+    const steps = 50;
+    for (0..steps) |i| try f.doc.setField(doc_mod.prefab_root_id, "Lamp", "label", SignEdits.texts[i % SignEdits.texts.len]);
+    try std.testing.expectEqual(@as(usize, steps), f.doc.undo_stack.items.len);
+    const open = s.held();
+    try f.doc.closeTab(tab);
+    const copies = steps * 2 * @sizeOf(Lamp);
+    if (s.held() + copies > open) {
+        log.err("closing the tab left {d} bytes of {d}: its {d} steps hold at least {d}\n", .{ s.held(), open, steps, copies });
+        return error.TestUnexpectedResult;
+    }
 }

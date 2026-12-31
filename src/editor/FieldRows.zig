@@ -372,7 +372,7 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
     const current = scene.pick.sliceBytes(bytes);
     if (c.igBeginPopup("pick_asset", 0)) {
         if (ed.assets.pick(ed, kind, &f.hint, current)) |chosen| {
-            const dup = ed.doc.pool.allocator().dupe(u8, chosen) catch null;
+            const dup = ed.doc.keptText(chosen) catch null;
             if (dup) |d| {
                 fields.setSlice(bytes, d.ptr, d.len);
                 changed = true;
@@ -383,7 +383,7 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
     }
     if (kind == .data and !ctx.readonly and !ctx.e.isNull() and f.hint.exts.len == 1 and std.mem.eql(u8, f.hint.exts[0], data_files.anim2d)) {
         if (ed.inspector.marks.smallButton("new_sheet:{s}", .{ctx.at()}, "New sheet...")) {
-            const dup = if (ed.sheet_editor.newSheet(ed, ctx.e)) |made| ed.doc.pool.allocator().dupe(u8, made) catch null else null;
+            const dup = if (ed.sheet_editor.newSheet(ed, ctx.e)) |made| ed.doc.keptText(made) catch null else null;
             if (dup) |d| {
                 fields.setSlice(bytes, d.ptr, d.len);
                 return true;
@@ -868,7 +868,7 @@ fn pickWidget(ctx: *FieldRows, f: *const Field, bytes: []u8, pick: scene.Pick) b
     if (f.kind == .int) {
         fields.writeInt(f, bytes, std.fmt.parseInt(i64, chosen, 10) catch return false);
     } else {
-        const dup = ed.doc.pool.allocator().dupe(u8, chosen) catch return false;
+        const dup = ed.doc.keptText(chosen) catch return false;
         fields.setSlice(bytes, dup.ptr, dup.len);
     }
     if (p.set_len > 0 and ctx.parent.kind == .@"struct") {
@@ -1015,7 +1015,7 @@ fn stringWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
     if (n > 0) @memcpy(buf[0..n], sl[0..n]);
     if (c.igInputText(ui.lbl("##v"), &buf, buf.len, 0)) {
         const text = std.mem.sliceTo(&buf, 0);
-        const dup = ctx.ed.doc.pool.allocator().dupe(u8, text) catch return false;
+        const dup = ctx.ed.doc.keptText(text) catch return false;
         fields.setSlice(bytes, dup.ptr, dup.len);
         return true;
     }

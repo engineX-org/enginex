@@ -26,6 +26,13 @@ pub const Move = struct {
         return std.mem.print(buf, "{s}{s}", .{ mv.to, path[mv.from.len..] }) catch null;
     }
 
+    /// The path that `path` has after the move, copied into `a`, or `path` itself when the move
+    /// leaves it.
+    pub fn moved(mv: Move, a: Allocator, path: []const u8) Allocator.Error![]const u8 {
+        var buf: [1024]u8 = undefined;
+        return a.dupe(u8, mv.apply(&buf, path) orelse return path);
+    }
+
     pub fn back(mv: Move) Move {
         return .{ .from = mv.to, .to = mv.from, .folder = mv.folder };
     }

@@ -246,8 +246,33 @@ pub fn walk(f: *const Field, bytes: []u8, v: anytype) void {
     }
 }
 
+/// One copy of each string value given to `keep`.
+pub const Strings = struct {
+    gpa: Allocator,
+    set: std.StringHashMapUnmanaged(void) = .empty,
+
+    pub fn deinit(s: *Strings) void {
+        s.set.deinit(s.gpa);
+    }
+
+    /// The copy of `text` that `s` holds, made in `pool` the first time. Every call passes the same `pool`,
+    /// which outlives `s`.
+    pub fn keep(s: *Strings, pool: Allocator, text: []const u8) Allocator.Error![]const u8 {
+        if (text.len == 0) return "";
+        const slot = try s.set.getOrPut(s.gpa, text);
+        if (!slot.found_existing) {
+            slot.key_ptr.* = pool.dupe(u8, text) catch |err| {
+                s.set.removeByPtr(slot.key_ptr);
+                return err;
+            };
+        }
+        return slot.key_ptr.*;
+    }
+};
+
 const PoolCopy = struct {
     pool: Allocator,
+    shared: ?*Strings,
     failed: bool = false,
 
     fn visit(s: *PoolCopy, f: *const Field, bytes: []u8) void {
@@ -255,7 +280,7 @@ const PoolCopy = struct {
             .string => {
                 const sl = scene.pick.sliceBytes(bytes);
                 if (sl.len == 0) return;
-                const dup = s.pool.dupe(u8, sl) catch {
+                const dup = (if (s.shared) |shared| shared.keep(s.pool, sl) else s.pool.dupe(u8, sl)) catch {
                     s.failed = true;
                     return;
                 };
@@ -307,11 +332,12 @@ const PoolCopy = struct {
     }
 };
 
-/// Makes the strings and slices inside `bytes` (a copy of a component) point at memory of `pool`, so the
-/// copy stays valid when the scene it came from is unloaded.
-pub fn detach(f: *const Field, bytes: []u8, pool: Allocator) bool {
-    var s: PoolCopy = .{ .pool = pool };
-    walk(f, bytes, &s);
+/// Makes the strings and slices inside `bytes` (a copy of a value that `f` describes) point at memory of
+/// `pool`, so the copy stays valid when the memory it was copied from is freed. With `shared`, a string
+/// is the copy `shared` keeps of its text. False when `pool` is out of memory.
+pub fn detach(o: struct { f: *const Field, bytes: []u8, pool: Allocator, shared: ?*Strings = null }) bool {
+    var s: PoolCopy = .{ .pool = o.pool, .shared = o.shared };
+    walk(o.f, o.bytes, &s);
     return !s.failed;
 }
 
