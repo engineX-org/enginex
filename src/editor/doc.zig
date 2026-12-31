@@ -12,8 +12,10 @@
 //!     trees and everything the game derives are right by construction. Scene files are small.
 //!   * a rename keeps the old and new name.
 //!
-//! Bytes in commands own their strings (`detach`) and name entities by scene id, so a command
-//! stays valid after the world was rebuilt: undo works across Play and Stop.
+//! Bytes in commands own their strings (`Copy`) and name entities by scene id, so a command
+//! stays valid after the world was rebuilt: undo works across Play and Stop. A command that leaves
+//! the history frees its copies. Undo and redo give the live value strings of its own, so nothing
+//! live names a command's memory.
 const anim = @import("../anim/anim.zig");
 const asset_refs = @import("asset_refs.zig");
 const audio = @import("../audio.zig");
@@ -122,18 +124,38 @@ pub const Options = struct {
 
 pub const Bytes = []align(16) u8;
 
-const FieldItem = struct { sid: u32, old: Bytes, new: Bytes };
+const Arena = std.heap.ArenaAllocator;
+
+const Copy = struct {
+    bytes: Bytes,
+    mem: Arena.State,
+
+    fn init(o: struct { gpa: Allocator, f: *const scene.Field, from: []const u8 }) Error!Copy {
+        var mem: Arena = .init(o.gpa);
+        errdefer mem.deinit();
+        const bytes = try mem.allocator().alignedAlloc(u8, .@"16", o.from.len);
+        @memcpy(bytes, o.from);
+        if (!fields.detach(.{ .f = o.f, .bytes = bytes, .pool = mem.allocator() })) return error.OutOfMemory;
+        return .{ .bytes = bytes, .mem = mem.state };
+    }
+
+    fn deinit(c: Copy, gpa: Allocator) void {
+        c.mem.promote(gpa).deinit();
+    }
+};
+
+const FieldItem = struct { sid: u32, old: Copy, new: Copy };
 const FieldCmd = struct { entry: u16, items: std.ArrayList(FieldItem) };
 const NameCmd = struct { sid: u32, old: ?[]const u8, new: ?[]const u8 };
 const SnapCmd = struct { before: []u8, after: []u8, sel_before: []u32, sel_after: []u32 };
 /// An edit of a data file (a style): the file's path, and its value before and after.
-const DataCmd = struct { set: u16, path: []const u8, old: Bytes, new: Bytes };
+const DataCmd = struct { set: u16, path: []const u8, old: Copy, new: Copy };
 const FileChange = struct {
     set: ?u16 = null,
     root: scene.data.Root = .source,
     path: []const u8 = "",
-    old_value: ?Bytes = null,
-    new_value: ?Bytes = null,
+    old_value: ?Copy = null,
+    new_value: ?Copy = null,
     old_text: ?[]u8 = null,
     new_text: ?[]u8 = null,
     was_dirty: bool = false,
@@ -187,6 +209,7 @@ const SaveCross = struct {
 
 pub const Command = struct {
     label: []const u8,
+    mem: Arena.State = .init,
     data: union(enum) { field: FieldCmd, name: NameCmd, snap: SnapCmd, data: DataCmd, files: FilesCmd },
     /// Set when a save of a prefab tab came right after this step.
     cross: ?SaveCross = null,
@@ -249,7 +272,7 @@ pub const FileList = struct {
     }
 };
 
-const ComponentClip = struct { entry: u16, bytes: Bytes, copied_in_tab: []const u8 };
+const ComponentClip = struct { entry: u16, copy: Copy, copied_in_tab: []const u8 };
 
 /// The scene id of the one instance in a prefab tab.
 pub const prefab_root_id: u32 = 1;
@@ -273,9 +296,8 @@ pub const Doc = struct {
     pub const StepSerial = enum(u64) { _ };
 
     gpa: Allocator,
-    /// Strings and slices that edits put into components, and the names of commands. Lives as long
-    /// as the document.
-    pool: std.heap.ArenaAllocator,
+    pool: Arena,
+    strings: fields.Strings,
     host: Host,
     reg: *const scene.Registry,
     opts: Options,
@@ -286,6 +308,7 @@ pub const Doc = struct {
     open: ?Command = null,
     /// The copies `takeBefore` gave that `freeBytes` has not taken back.
     befores: std.ArrayList([*]const u8) = .empty,
+    data_befores: std.AutoHashMapUnmanaged([*]const u8, Arena.State) = .empty,
     rebuild_pending: bool = false,
     data_buf: [16]scene.DataSet = undefined,
     graphs: scene.Store(anim.graph.Graph),
@@ -362,6 +385,7 @@ pub const Doc = struct {
         var d: Doc = .{
             .gpa = gpa,
             .pool = .init(gpa),
+            .strings = .{ .gpa = gpa },
             .graphs = .init(gpa, scene.Source.none),
             .rigs = .init(gpa, scene.Source.none),
             .sheets = .init(gpa, scene.Source.none),
@@ -401,7 +425,7 @@ pub const Doc = struct {
         if (d.snapshot) |s| d.gpa.free(s);
         d.selection.deinit(d.gpa);
         if (d.clip_text) |text| d.gpa.free(text);
-        if (d.clip_component) |held| d.gpa.free(held.bytes);
+        if (d.clip_component) |held| held.copy.deinit(d.gpa);
         for (d.tabs.items) |*t| {
             if (t.text) |x| d.gpa.free(x);
             if (t.mem_file) |x| d.gpa.free(x);
@@ -417,8 +441,12 @@ pub const Doc = struct {
         d.rigs.deinit();
         d.sheets.deinit();
         d.bonemaps.deinit();
+        d.strings.deinit();
         d.pool.deinit();
         d.befores.deinit(d.gpa);
+        var held = d.data_befores.valueIterator();
+        while (held.next()) |mem| mem.promote(d.gpa).deinit();
+        d.data_befores.deinit(d.gpa);
     }
 
     // ------------------------------------------------------------------ access
@@ -642,7 +670,9 @@ pub const Doc = struct {
         return copy;
     }
 
+    /// Takes back a copy that `takeBefore` or `takeDataBefore` gave.
     pub fn freeBytes(d: *Doc, b: Bytes) void {
+        if (d.data_befores.fetchRemove(b.ptr)) |held| return held.value.promote(d.gpa).deinit();
         if (std.mem.findScalar([*]const u8, d.befores.items, b.ptr)) |i| {
             _ = d.befores.swapRemove(i);
             d.pinTexts();
@@ -653,6 +683,16 @@ pub const Doc = struct {
     fn pinTexts(d: *Doc) void {
         if (d.world().resource(tilemap2d.Grids)) |g| g.pins = d.befores.items.len;
         if (d.world().resource(ui.Texts)) |t| t.pins = d.befores.items.len;
+    }
+
+    /// The document's copy of `text`, the same one for the same text. It lives as long as the document,
+    /// so a live component or data file can name it.
+    pub fn keptText(d: *Doc, text: []const u8) Allocator.Error![]const u8 {
+        return d.strings.keep(d.pool.allocator(), text);
+    }
+
+    fn ownStrings(d: *Doc, f: *const scene.Field, bytes: []u8) Error!void {
+        if (!fields.detach(.{ .f = f, .bytes = bytes, .pool = d.pool.allocator(), .shared = &d.strings })) return error.OutOfMemory;
     }
 
     /// Records that the live bytes of component `entry` of entity `sid` changed from `before`. With
@@ -680,22 +720,24 @@ pub const Doc = struct {
         }
         const joins = same_entry and (o.extend or (o.merge and held != null));
         if (!joins) try d.closeEdit();
-        const new = try d.snapshotBytes(o.entry, now);
-        errdefer d.gpa.free(new);
+        const new = try d.dupeBytes(o.entry, now);
+        errdefer new.deinit(d.gpa);
         if (joins and held != null) {
-            d.gpa.free(held.?.new);
+            held.?.new.deinit(d.gpa);
             held.?.new = new;
         } else {
             const old = try d.dupeBytes(o.entry, o.before);
-            errdefer d.gpa.free(old);
+            errdefer old.deinit(d.gpa);
             if (joins) {
                 try d.open.?.data.field.items.append(d.gpa, .{ .sid = o.sid, .old = old, .new = new });
             } else {
-                const label = try d.pool.allocator().dupe(u8, o.label);
+                var mem: Arena = .init(d.gpa);
+                errdefer mem.deinit();
+                const label = try mem.allocator().dupe(u8, o.label);
                 var items: std.ArrayList(FieldItem) = .empty;
                 errdefer items.deinit(d.gpa);
                 try items.append(d.gpa, .{ .sid = o.sid, .old = old, .new = new });
-                d.open = .{ .label = label, .data = .{ .field = .{ .entry = @intCast(o.entry), .items = items } } };
+                d.open = .{ .label = label, .mem = mem.state, .data = .{ .field = .{ .entry = @intCast(o.entry), .items = items } } };
             }
         }
         d.dirty = true;
@@ -743,18 +785,10 @@ pub const Doc = struct {
         }
     }
 
-    fn dupeBytes(d: *Doc, entry: usize, b: []const u8) Error!Bytes {
-        const copy = try d.gpa.alignedAlloc(u8, .@"16", b.len);
-        errdefer d.gpa.free(copy);
-        @memcpy(copy, b);
-        if (!fields.detach(&d.reg.entries[entry].fields, copy, d.pool.allocator())) return error.OutOfMemory;
-        fields.mapEntities(&d.reg.entries[entry].fields, copy, d, encodeRef);
+    fn dupeBytes(d: *Doc, entry: usize, b: []const u8) Error!Copy {
+        const copy: Copy = try .init(.{ .gpa = d.gpa, .f = &d.reg.entries[entry].fields, .from = b });
+        fields.mapEntities(&d.reg.entries[entry].fields, copy.bytes, d, encodeRef);
         return copy;
-    }
-
-    /// Like `dupeBytes` for the live bytes `b`.
-    fn snapshotBytes(d: *Doc, entry: usize, b: []const u8) Error!Bytes {
-        return d.dupeBytes(entry, b);
     }
 
     fn encodeRef(d: *Doc, e: Entity) Entity {
@@ -787,7 +821,7 @@ pub const Doc = struct {
         const is_text = comptime (@typeInfo(T) == .pointer);
         if (is_text) {
             if (loc.field.kind != .string) return error.WrongValueSize;
-            const dup = try d.pool.allocator().dupe(u8, value);
+            const dup = try d.keptText(value);
             fields.setSlice(live[loc.offset..][0..loc.field.size], dup.ptr, dup.len);
         } else {
             if (@sizeOf(T) != loc.field.size) return error.WrongValueSize;
@@ -1076,7 +1110,9 @@ pub const Doc = struct {
         d.reloadTimed(.{ .bytes = after });
         const sel_after = try d.gpa.dupe(u32, d.selection.items);
         errdefer d.gpa.free(sel_after);
-        try d.pushUndo(.{ .label = try d.pool.allocator().dupe(u8, label), .data = .{ .snap = .{ .before = before, .after = after, .sel_before = sel_before, .sel_after = sel_after } } });
+        var mem: Arena = .init(d.gpa);
+        errdefer mem.deinit();
+        try d.pushUndo(.{ .label = try mem.allocator().dupe(u8, label), .mem = mem.state, .data = .{ .snap = .{ .before = before, .after = after, .sel_before = sel_before, .sel_after = sel_after } } });
         d.dirty = true;
         return made;
     }
@@ -1768,9 +1804,9 @@ pub const Doc = struct {
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         if (d.reg.entries[entry].toFile) |f| f(live);
         if (d.reg.entries[entry].sync) |f| f(live, d.world(), e);
-        const bytes = try d.dupeBytes(entry, live);
-        if (d.clip_component) |old| d.gpa.free(old.bytes);
-        d.clip_component = .{ .entry = @intCast(entry), .bytes = bytes, .copied_in_tab = d.activePath() };
+        const copy = try d.dupeBytes(entry, live);
+        if (d.clip_component) |old| old.copy.deinit(d.gpa);
+        d.clip_component = .{ .entry = @intCast(entry), .copy = copy, .copied_in_tab = d.activePath() };
     }
 
     /// The name of the component `copyComponent` holds, or null before the first copy.
@@ -1809,7 +1845,8 @@ pub const Doc = struct {
             if (en.toFile) |f| f(live);
             const before = try d.takeBefore(e, held.entry);
             defer d.freeBytes(before);
-            @memcpy(live, held.bytes);
+            @memcpy(live, held.copy.bytes);
+            try d.ownStrings(&en.fields, live);
             if (same_tab) fields.mapEntities(&en.fields, live, d, decodeRef) else fields.mapEntities(&en.fields, live, d, noRef);
             if (en.fromFile) |f| f(live);
             try d.commit(.{ .sid = sid, .entry = held.entry, .before = before, .merge = false, .extend = true, .label = "Paste component values" });
@@ -2119,17 +2156,20 @@ pub const Doc = struct {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
         try d.closeEdit();
         const w = d.world();
-        const old: ?[]const u8 = if (w.get(scene.Name, e)) |n| try d.pool.allocator().dupe(u8, n.str) else null;
-        const new: ?[]const u8 = if (name.len > 0) try d.pool.allocator().dupe(u8, name) else null;
-        d.applyName(e, new);
-        try d.pushUndo(.{ .label = "Rename", .data = .{ .name = .{ .sid = sid, .old = old, .new = new } } });
+        var mem: Arena = .init(d.gpa);
+        errdefer mem.deinit();
+        const old: ?[]const u8 = if (w.get(scene.Name, e)) |n| try mem.allocator().dupe(u8, n.str) else null;
+        const new: ?[]const u8 = if (name.len > 0) try mem.allocator().dupe(u8, name) else null;
+        try d.applyName(e, new);
+        try d.pushUndo(.{ .label = "Rename", .mem = mem.state, .data = .{ .name = .{ .sid = sid, .old = old, .new = new } } });
         d.dirty = true;
     }
 
-    fn applyName(d: *Doc, e: Entity, name: ?[]const u8) void {
+    fn applyName(d: *Doc, e: Entity, name: ?[]const u8) Error!void {
         const w = d.world();
         if (name) |s| {
-            if (w.get(scene.Name, e)) |n| n.str = s else w.add(e, scene.Name{ .str = s });
+            const kept = try d.keptText(s);
+            if (w.get(scene.Name, e)) |n| n.str = kept else w.add(e, scene.Name{ .str = kept });
         } else if (w.has(scene.Name, e)) w.remove(e, scene.Name);
     }
 
@@ -2139,8 +2179,8 @@ pub const Doc = struct {
         switch (c.data) {
             .field => |*f| {
                 for (f.items.items) |it| {
-                    d.gpa.free(it.old);
-                    d.gpa.free(it.new);
+                    it.old.deinit(d.gpa);
+                    it.new.deinit(d.gpa);
                 }
                 f.items.deinit(d.gpa);
             },
@@ -2152,18 +2192,19 @@ pub const Doc = struct {
                 d.gpa.free(s.sel_after);
             },
             .data => |x| {
-                d.gpa.free(x.old);
-                d.gpa.free(x.new);
+                x.old.deinit(d.gpa);
+                x.new.deinit(d.gpa);
             },
             .files => |x| d.freeFiles(x),
         }
         if (c.cross) |x| d.freeCross(x);
+        c.mem.promote(d.gpa).deinit();
     }
 
     fn freeFiles(d: *Doc, x: FilesCmd) void {
         for (x.files) |f| {
-            if (f.old_value) |b| d.gpa.free(b);
-            if (f.new_value) |b| d.gpa.free(b);
+            if (f.old_value) |b| b.deinit(d.gpa);
+            if (f.new_value) |b| b.deinit(d.gpa);
             if (f.old_text) |t| d.gpa.free(t);
             if (f.new_text) |t| d.gpa.free(t);
         }
@@ -2277,7 +2318,8 @@ pub const Doc = struct {
                 for (f.items.items) |it| {
                     const e = d.entity(it.sid) orelse return error.NoSuchEntity;
                     const live = d.world().componentBytes(e, d.reg.ids[f.entry]) orelse return error.LacksComponent;
-                    @memcpy(live, if (o.backwards) it.old else it.new);
+                    @memcpy(live, if (o.backwards) it.old.bytes else it.new.bytes);
+                    try d.ownStrings(&d.reg.entries[f.entry].fields, live);
                     fields.mapEntities(&d.reg.entries[f.entry].fields, live, d, decodeRef);
                     if (d.host.finalize) |fin| {
                         if (fin(d.host.ctx, e) == .scene) rebuilds = true;
@@ -2289,7 +2331,7 @@ pub const Doc = struct {
             },
             .name => |n| {
                 const e = d.entity(n.sid) orelse return error.NoSuchEntity;
-                d.applyName(e, if (o.backwards) n.old else n.new);
+                try d.applyName(e, if (o.backwards) n.old else n.new);
             },
             .snap => |s| {
                 d.reloadTimed(.{ .bytes = if (o.backwards) s.before else s.after });
@@ -2297,13 +2339,16 @@ pub const Doc = struct {
             },
             .data => |x| {
                 const live = try d.dataBytes(x.set, x.path);
-                @memcpy(live, if (o.backwards) x.old else x.new);
+                @memcpy(live, if (o.backwards) x.old.bytes else x.new.bytes);
+                try d.ownStrings(&d.dataSets()[x.set].fields, live);
                 d.touchData(x.set, x.path);
             },
             .files => |x| {
                 for (x.files) |f| {
                     const value = (if (o.backwards) f.old_value else f.new_value) orelse continue;
-                    @memcpy(try d.dataBytes(f.set.?, f.path), value);
+                    const live = try d.dataBytes(f.set.?, f.path);
+                    @memcpy(live, value.bytes);
+                    try d.ownStrings(&d.dataSets()[f.set.?].fields, live);
                 }
                 for (x.files) |f| {
                     const writes = (if (o.backwards) f.old_text else f.new_text) != null;
@@ -2347,11 +2392,6 @@ pub const Doc = struct {
         return if (root == .assets) d.assetRoot() else d.opts.source_dir;
     }
 
-    fn movedPath(d: *Doc, mv: asset_refs.Move, path: []const u8) Error![]const u8 {
-        var buf: [1024]u8 = undefined;
-        return d.pool.allocator().dupe(u8, mv.apply(&buf, path) orelse return path);
-    }
-
     fn moveFiles(d: *Doc, o: struct { moves: []const FileMove, backwards: bool }) Error!void {
         for (0..o.moves.len) |k| {
             const fm = o.moves[if (o.backwards) o.moves.len - 1 - k else k];
@@ -2373,13 +2413,14 @@ pub const Doc = struct {
             try d.path_changes.append(d.gpa, .{ .root = fm.root, .move = mv });
             try d.renameInHistory(fm.root, mv);
             if (fm.root != .source and !d.oneFolder()) continue;
-            d.opts.scene_path = try d.movedPath(mv, d.opts.scene_path);
+            const pool = d.pool.allocator();
+            d.opts.scene_path = try mv.moved(pool, d.opts.scene_path);
             for (d.tabs.items) |*t| {
-                t.path = try d.movedPath(mv, t.path);
-                if (t.context) |c| t.context = try d.movedPath(mv, c);
-                for (t.candidates.items[0..t.candidates.len]) |*c| c.* = try d.movedPath(mv, c.*);
+                t.path = try mv.moved(pool, t.path);
+                if (t.context) |c| t.context = try mv.moved(pool, c);
+                for (t.candidates.items[0..t.candidates.len]) |*c| c.* = try mv.moved(pool, c.*);
             }
-            for (d.written.items) |*f| f.path = try d.movedPath(mv, f.path);
+            for (d.written.items) |*f| f.path = try mv.moved(pool, f.path);
             d.syncEditorFiles();
         }
     }
@@ -2447,11 +2488,14 @@ pub const Doc = struct {
         }
         const same = d.oneFolder();
         for (lists.items) |steps| for (steps) |*c| {
+            var mem = c.mem.promote(d.gpa);
+            defer c.mem = mem.state;
+            const a = mem.allocator();
             switch (c.data) {
                 .name => {},
                 .field => |x| for (x.items.items) |it| {
-                    for ([_]Bytes{ it.old, it.new }) |bytes| {
-                        if (!fields.renamePaths(.{ .f = &d.reg.entries[x.entry].fields, .bytes = bytes, .pool = d.pool.allocator(), .move = mv })) return error.OutOfMemory;
+                    for ([_]Bytes{ it.old.bytes, it.new.bytes }) |bytes| {
+                        if (!fields.renamePaths(.{ .f = &d.reg.entries[x.entry].fields, .bytes = bytes, .pool = a, .move = mv })) return error.OutOfMemory;
                     }
                 },
                 .snap => |*snap| {
@@ -2460,9 +2504,9 @@ pub const Doc = struct {
                 },
                 .data => |*x| {
                     const ds = d.dataSets()[x.set];
-                    if (same or ds.root == root) x.path = try d.movedPath(mv, x.path);
-                    for ([_]Bytes{ x.old, x.new }) |bytes| {
-                        if (!fields.renamePaths(.{ .f = &ds.fields, .bytes = bytes, .pool = d.pool.allocator(), .move = mv })) return error.OutOfMemory;
+                    if (same or ds.root == root) x.path = try mv.moved(a, x.path);
+                    for ([_]Bytes{ x.old.bytes, x.new.bytes }) |bytes| {
+                        if (!fields.renamePaths(.{ .f = &ds.fields, .bytes = bytes, .pool = a, .move = mv })) return error.OutOfMemory;
                     }
                 },
                 .files => |x| {
@@ -2472,27 +2516,29 @@ pub const Doc = struct {
                             if (f.old_text) |*text| try d.reword(mv, text);
                             if (f.new_text) |*text| try d.reword(mv, text);
                         }
-                        if (same or f_root == root) f.path = try d.movedPath(mv, f.path);
+                        if (same or f_root == root) f.path = try mv.moved(a, f.path);
                     }
                     for (x.tabs) |*t| {
-                        if (same or root == .source) t.path = try d.movedPath(mv, t.path);
+                        if (same or root == .source) t.path = try mv.moved(a, t.path);
                         try d.reword(mv, &t.old);
                         try d.reword(mv, &t.new);
                     }
                     for (x.moves) |*older| {
                         if (!same and older.root != root) continue;
-                        older.move.from = try d.movedPath(mv, older.move.from);
-                        older.move.to = try d.movedPath(mv, older.move.to);
+                        older.move.from = try mv.moved(a, older.move.from);
+                        older.move.to = try mv.moved(a, older.move.to);
                     }
                 },
             }
             if (c.cross) |*x| {
-                if (same or root == .source) x.path = try d.movedPath(mv, x.path);
+                if (same or root == .source) x.path = try mv.moved(a, x.path);
                 for ([_]*[]u8{ &x.before_file, &x.after_file, &x.before_text, &x.after_text }) |text| try d.reword(mv, text);
             }
         };
-        if (d.clip_component) |held| {
-            if (!fields.renamePaths(.{ .f = &d.reg.entries[held.entry].fields, .bytes = held.bytes, .pool = d.pool.allocator(), .move = mv })) return error.OutOfMemory;
+        if (d.clip_component) |*held| {
+            var mem = held.copy.mem.promote(d.gpa);
+            defer held.copy.mem = mem.state;
+            if (!fields.renamePaths(.{ .f = &d.reg.entries[held.entry].fields, .bytes = held.copy.bytes, .pool = mem.allocator(), .move = mv })) return error.OutOfMemory;
         }
         var arena: std.heap.ArenaAllocator = .init(d.gpa);
         defer arena.deinit();
@@ -2674,12 +2720,16 @@ pub const Doc = struct {
         try d.closeEdit();
         var cmd: FilesCmd = .{ .files = &.{}, .tabs = &.{} };
         var pushed = false;
-        errdefer if (!pushed) d.freeFiles(cmd);
+        var mem: Arena = .init(d.gpa);
+        errdefer if (!pushed) {
+            d.freeFiles(cmd);
+            mem.deinit();
+        };
         cmd.files = d.gpa.alloc(FileChange, o.edits.len) catch return error.OutOfMemory;
         @memset(cmd.files, .{});
         cmd.tabs = d.gpa.alloc(TabChange, o.tabs.len) catch return error.OutOfMemory;
         @memset(cmd.tabs, .{});
-        const pool = d.pool.allocator();
+        const pool = mem.allocator();
         for (o.tabs, cmd.tabs) |e, *t| {
             if (e.tab >= d.tabCount()) return error.NoSuchTab;
             t.path = try pool.dupe(u8, d.tabPath(e.tab));
@@ -2718,7 +2768,7 @@ pub const Doc = struct {
             d.writeFiles(.{ .files = cmd.files, .backwards = true }) catch |undo_err| d.opts.console.err("cannot restore the files: {s}", .{@errorName(undo_err)});
             return err;
         };
-        try d.pushUndo(.{ .label = try pool.dupe(u8, o.label), .data = .{ .files = cmd } });
+        try d.pushUndo(.{ .label = try pool.dupe(u8, o.label), .mem = mem.state, .data = .{ .files = cmd } });
         pushed = true;
         d.revision +%= 1;
         d.reportFiles(.{ .prefix = "", .label = o.label, .verb = "wrote", .files = cmd.files, .skipped = o.skipped });
@@ -3015,18 +3065,18 @@ pub const Doc = struct {
         };
     }
 
-    fn dupeData(d: *Doc, set: usize, b: []const u8) Error!Bytes {
-        const copy = try d.gpa.alignedAlloc(u8, .@"16", b.len);
-        errdefer d.gpa.free(copy);
-        @memcpy(copy, b);
-        if (!fields.detach(&d.dataSets()[set].fields, copy, d.pool.allocator())) return error.OutOfMemory;
-        return copy;
+    fn dupeData(d: *Doc, set: usize, b: []const u8) Error!Copy {
+        return .init(.{ .gpa = d.gpa, .f = &d.dataSets()[set].fields, .from = b });
     }
 
-    /// A copy of the live value of a data file as it is now, for `commitData`.
+    /// A copy of the live value of a data file as it is now, for `commitData`. Hand it back with
+    /// `freeBytes`.
     pub fn takeDataBefore(d: *Doc, set: usize, path: []const u8) Error!Bytes {
         const live = try d.dataBytes(set, path);
-        return d.dupeData(set, live);
+        const copy = try d.dupeData(set, live);
+        errdefer copy.deinit(d.gpa);
+        try d.data_befores.put(d.gpa, copy.bytes.ptr, copy.mem);
+        return copy.bytes;
     }
 
     /// Records that the live value of data file `path` changed from `before` (the data twin of
@@ -3040,14 +3090,16 @@ pub const Doc = struct {
         if (!joins) try d.closeEdit();
         const new = try d.dupeData(o.set, live);
         if (joins) {
-            d.gpa.free(d.open.?.data.data.new);
+            d.open.?.data.data.new.deinit(d.gpa);
             d.open.?.data.data.new = new;
         } else {
-            errdefer d.gpa.free(new);
+            errdefer new.deinit(d.gpa);
             const old = try d.dupeData(o.set, o.before);
-            errdefer d.gpa.free(old);
-            const pool = d.pool.allocator();
-            d.open = .{ .label = try pool.dupe(u8, o.label), .data = .{ .data = .{ .set = @intCast(o.set), .path = try pool.dupe(u8, o.path), .old = old, .new = new } } };
+            errdefer old.deinit(d.gpa);
+            var mem: Arena = .init(d.gpa);
+            errdefer mem.deinit();
+            const a = mem.allocator();
+            d.open = .{ .label = try a.dupe(u8, o.label), .mem = mem.state, .data = .{ .data = .{ .set = @intCast(o.set), .path = try a.dupe(u8, o.path), .old = old, .new = new } } };
         }
         d.touchData(o.set, o.path);
     }
@@ -3073,7 +3125,7 @@ pub const Doc = struct {
         const T = @TypeOf(value);
         if (comptime (@typeInfo(T) == .pointer)) {
             if (loc.field.kind != .string) return error.WrongValueSize;
-            const dup = try d.pool.allocator().dupe(u8, value);
+            const dup = try d.keptText(value);
             fields.setSlice(live[loc.offset..][0..loc.field.size], dup.ptr, dup.len);
         } else {
             if (@sizeOf(T) != loc.field.size) return error.WrongValueSize;
