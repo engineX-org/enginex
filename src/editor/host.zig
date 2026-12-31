@@ -10,6 +10,7 @@
 //!
 //!     pub fn editorFinalize(g: *Game, e: ecs.Entity) editor.Rebuild   // after an edit: rebuild derived state
 //!     pub fn editorPlay(g: *Game) void                                // after Play reloaded the scene
+//!     pub fn editorCollisions(g: *Game, rows: []const project.Collision) void // the collision layers of Project Settings, for the physics the next reload installs; copy the rows
 //!     pub fn editorShapes(g: *Game, e: ecs.Entity, out: *editor.ShapeList) void // outlines to pick by, added to those of the engine's sprites, meshes and skeletons
 //!     pub fn editorData(g: *Game) []const scene.DataSet               // data files (styles) the Inspector can edit
 //!     pub fn editorDataChanged(g: *Game, set: usize, path: []const u8) editor.Rebuild
@@ -41,6 +42,7 @@ const context_mod = @import("context.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
 const m = @import("../math.zig");
+const project = @import("../project.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
 
@@ -187,6 +189,11 @@ pub const Host = struct {
     reload: *const fn (ctx: *anyopaque, o: Reload) void,
     /// The slot the game reads ahead of its own source (see the top of this file). The editor sets it.
     files: *const fn (ctx: *anyopaque) *scene.Source,
+    /// Takes the `.collisions` of `project.zon` each time the editor reads the file (the first read, and after
+    /// every edit, undo or reload from disk), without the layers that a collider type of the game lacks, for
+    /// the physics the game installs at its next reload. `rows` are valid only during the call: copy them.
+    /// Null: an edit of the collision layers shows the next time the game starts.
+    collisions: ?*const fn (ctx: *anyopaque, rows: []const project.Collision) void = null,
     finalize: ?*const fn (ctx: *anyopaque, e: ecs.Entity) Rebuild = null,
     play: ?*const fn (ctx: *anyopaque) void = null,
     shapes: ?*const fn (ctx: *anyopaque, e: ecs.Entity, out: *ShapeList) void = null,
@@ -227,6 +234,9 @@ pub const Host = struct {
             fn play(ctx: *anyopaque) void {
                 G.editorPlay(cast(ctx));
             }
+            fn collisions(ctx: *anyopaque, rows: []const project.Collision) void {
+                G.editorCollisions(cast(ctx), rows);
+            }
             fn shapes(ctx: *anyopaque, e: ecs.Entity, out: *ShapeList) void {
                 G.editorShapes(cast(ctx), e, out);
             }
@@ -260,6 +270,7 @@ pub const Host = struct {
             .files = T.files,
             .finalize = if (@hasDecl(G, "editorFinalize")) T.finalize else null,
             .play = if (@hasDecl(G, "editorPlay")) T.play else null,
+            .collisions = if (@hasDecl(G, "editorCollisions")) T.collisions else null,
             .shapes = if (@hasDecl(G, "editorShapes")) T.shapes else null,
             .data = if (@hasDecl(G, "editorData")) T.data else null,
             .dataChanged = if (@hasDecl(G, "editorDataChanged")) T.dataChanged else null,

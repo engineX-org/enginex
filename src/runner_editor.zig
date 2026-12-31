@@ -4,6 +4,7 @@ const editor = @import("editor/api.zig");
 const fileio = @import("fileio.zig");
 const gfx = @import("gfx.zig");
 const host_mod = @import("editor/host.zig");
+const project = @import("project.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
 
@@ -14,10 +15,18 @@ fn selfHosted(G: type) bool {
 /// A tier 1 game's host reads the runner's world and scene and forwards the optional `editor*` methods;
 /// a tier 2 game is its own host (see `bind`) and sets `scene_path` in `configureEditor`.
 pub fn options(R: type, G: type, r: *R) editor.Options {
+    const collider_layers = comptime blk: {
+        var out: []const editor.ColliderLayers = &.{};
+        for (if (@hasDecl(G, "components")) G.components else .{}) |T| {
+            if (@hasDecl(T, "LayerType") and @hasDecl(T, "scene_name")) out = out ++ [_]editor.ColliderLayers{.{ .collider = T.scene_name, .layers = @typeInfo(T.LayerType).@"enum".field_names }};
+        }
+        break :blk out;
+    };
     const o: editor.Options = .{
         .host = if (comptime selfHosted(G)) null else host(R, G, r),
         .scene_path = if (r.project.start_scene.len != 0) r.sceneFile() else "",
         .actions = R.action_names,
+        .collider_layers = collider_layers,
         .new_entity_components = r.opts.editor.new_entity_components,
         .grid = r.opts.editor.grid,
         .world_layer = r.opts.editor.world_layer,
@@ -54,6 +63,9 @@ fn host(R: type, G: type, r: *R) host_mod.Host {
         }
         fn files(ctx: *anyopaque) *scene.Source {
             return &cast(ctx).edited.first;
+        }
+        fn collisions(ctx: *anyopaque, rows: []const project.Collision) void {
+            cast(ctx).setCollisions(rows);
         }
         fn finalize(ctx: *anyopaque, e: ecs.Entity) host_mod.Rebuild {
             const s = cast(ctx);
@@ -102,6 +114,7 @@ fn host(R: type, G: type, r: *R) host_mod.Host {
         .scene = T.sceneRefs,
         .reload = T.reload,
         .files = T.files,
+        .collisions = T.collisions,
         .finalize = if (@hasDecl(G, "editorFinalize")) T.finalize else null,
         .play = if (@hasDecl(G, "editorPlay")) T.play else null,
         .shapes = if (@hasDecl(G, "editorShapes")) T.shapes else null,

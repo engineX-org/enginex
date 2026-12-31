@@ -100,7 +100,8 @@ type has. The third is a layer in the file that the enum given to
 
 ## In the editor
 
-Window, Project Settings opens a panel with the same four sections. Each edit
+Window, Project Settings opens a panel with the window, the view, the start
+scene, the input actions and the collision layers. Each edit
 writes `project.zon` at once and is one undo step. A change to the view shows
 in the Game view in the same frame. The start scene is picked from the scene
 files of the project. Add key waits for the next key press and binds it, and
@@ -108,16 +109,30 @@ the two lists beside it add a mouse button or a gamepad button. Reset takes an
 action out of the file, so it has the bindings of the game's code again. An
 axis binding is written in the file by hand, and the panel keeps it.
 
-The panel does not show `.collisions`. They are written in the file by hand,
-and the panel keeps them.
+Collision layers is a grid of checkboxes with a row and a column for each
+layer of the enum the game makes its colliders with. A tick makes the two
+layers touch. The cell of player and pickup and the cell of pickup and player
+show the same pair, so a click on either changes both. To make two layers
+touch, the panel adds the second layer to the row of the first in
+`.collisions`, or to the row of the second when only that one is in the file.
+To part them, it takes each layer out of the row of the other, and a row left
+empty goes out of the file.
 
-The window, the start scene, the actions and the collisions take effect the
-next time the game starts.
+A game with `Collider2D` and `Collider3D` in its components has one grid, since
+both physics read the same rows. The grid has the layers both enums have. A
+layer of the file that the game lacks is listed in red below the grid. The
+panel keeps its rows until Remove takes the layer out of the file.
+
+The window, the start scene and the actions take effect the next time the game
+starts. The collision layers take effect at the next Play: a Play that is
+running keeps its matrix until it stops. Play leaves out the layers the game
+lacks. A game that is its own editor host takes the rows in `editorCollisions`.
 
 ## Reading the file in a tool
 
 `e.project.Project.parse` reads the text of a file, and `write` gives the text
-the editor saves. A game reads its own settings as `ctx.project`.
+the editor saves. `touches` says whether the file lets two layers touch, as in
+`p.touches("player", "pickup")`. A game reads its own settings as `ctx.project`.
 
 ```zig
 {{#include ../../snippets/project_settings.zig:read}}

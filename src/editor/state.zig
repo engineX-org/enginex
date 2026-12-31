@@ -12,6 +12,13 @@ const transform = @import("../transform.zig");
 
 const Vec2 = m.Vec2;
 
+/// A collider type of the game and the tags of the enum it takes its layers from.
+pub const ColliderLayers = struct {
+    /// The name of the component in a scene file: `Collider2D` or `Collider3D`.
+    collider: []const u8,
+    layers: []const []const u8,
+};
+
 pub const Options = struct {
     /// The host the editor edits through. Null until `Editor.bind` sets it for a game that is its own host.
     host: ?host_mod.Host = null,
@@ -33,6 +40,9 @@ pub const Options = struct {
     world_layer: []const u8 = "world",
     /// The actions of the game, for the Project Settings panel: the tags of its `input.ActionMap` enums.
     actions: []const []const u8 = &.{},
+    /// One entry for each collider type in the game's components. The Project Settings grid shows the
+    /// layers they all have, and the rows given to `Host.collisions` leave out the layers any of them lacks.
+    collider_layers: []const ColliderLayers = &.{},
     /// The name of the entity the session opens with selected (`--select=<name>`). Empty selects none.
     select: []const u8 = "",
     /// A scripted session (`--editor-shots=<dir>` in the examples): the editor calls the hook once per frame
