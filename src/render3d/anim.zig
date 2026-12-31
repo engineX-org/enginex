@@ -148,10 +148,15 @@ fn laneRest(sk: *const pose_mod.Skeleton, j: usize) Vec3 {
     return .{ .x = pose_mod.kernel.laneGet(g.t[0], l), .y = pose_mod.kernel.laneGet(g.t[1], l), .z = pose_mod.kernel.laneGet(g.t[2], l) };
 }
 
+/// Where the clip puts the origin of `joint` at `time`, in the space of its parent joint: model space for a root.
 pub fn rootTranslation(o: struct { md: *const Model, clip: *const Clip, time: f32, joint: usize }) Vec3 {
     const sk = if (o.md.skeleton) |*s| s else return .{};
-    const j = o.clip.baked.sampleJoint(o.joint, o.time) orelse return laneRest(sk, o.joint);
-    return .{ .x = j.t[0], .y = j.t[1], .z = j.t[2] };
+    const t = if (o.clip.baked.sampleJoint(o.joint, o.time)) |j| j.t else rest: {
+        const r = laneRest(sk, o.joint);
+        break :rest [3]f32{ r.x, r.y, r.z };
+    };
+    const p = sk.placed(o.joint, t);
+    return .{ .x = p[0], .y = p[1], .z = p[2] };
 }
 
 pub fn clipsOf(a: *const Animator3D, md: *const Model) []const Clip {
@@ -216,14 +221,11 @@ pub fn resolveClips(w: *ecs.World, clips: *clip_library.Clips, a: *Animator3D, m
     }
 }
 
-fn sampleClip(clip: *const Clip, time: f32, pose: pose_mod.Pose, lock_root: ?usize) void {
-    clip.baked.sample(pose, time);
-    const rj = lock_root orelse return;
-    const j0 = clip.baked.sampleJoint(rj, 0) orelse return;
-    var j = pose.joint(rj);
-    j.t[0] = j0.t[0];
-    j.t[2] = j0.t[2];
-    pose.setJoint(rj, j);
+fn sampleClip(o: struct { sk: *const pose_mod.Skeleton, clip: *const Clip, time: f32, pose: pose_mod.Pose, lock_root: ?usize }) void {
+    o.clip.baked.sample(o.pose, o.time);
+    const rj = o.lock_root orelse return;
+    const j0 = o.clip.baked.sampleJoint(rj, 0) orelse return;
+    o.sk.holdHorizontal(o.pose, rj, j0.t);
 }
 
 /// One of the two clips being played.
@@ -509,10 +511,10 @@ fn posedBy(a: *const Animator3D, md: *const Model, arena: *pose_mod.PoseArena) ?
     var pose = arena.pose(sk);
     const lock: ?usize = if (a.root_motion == .off) a.rootJoint(md) else null;
     const clips = clipsOf(a, md);
-    if (a.cur.clip >= 0 and a.cur.clip < clips.len) sampleClip(&clips[@intCast(a.cur.clip)], a.cur.time, pose, lock);
+    if (a.cur.clip >= 0 and a.cur.clip < clips.len) sampleClip(.{ .sk = sk, .clip = &clips[@intCast(a.cur.clip)], .time = a.cur.time, .pose = pose, .lock_root = lock });
     if (a.fade_dur > 0 and a.prev.clip >= 0 and a.prev.clip < clips.len) {
         const old = arena.pose(sk);
-        sampleClip(&clips[@intCast(a.prev.clip)], a.prev.time, old, lock);
+        sampleClip(.{ .sk = sk, .clip = &clips[@intCast(a.prev.clip)], .time = a.prev.time, .pose = old, .lock_root = lock });
         const w = std.math.clamp(a.fade_t / a.fade_dur, 0, 1);
         const smooth = w * w * (3 - 2 * w);
         pose_mod.Pose.blend(old, old, pose, smooth);

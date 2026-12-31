@@ -48,6 +48,9 @@ pub const DirectionalLight3D = lights.DirectionalLight3D;
 pub const PointLight3D = lights.PointLight3D;
 pub const SpotLight3D = lights.SpotLight3D;
 pub const install = render.install;
+pub const modelBounds = render.modelBounds;
+pub const ModelBounds = render.ModelBounds;
+pub const model_import = @import("model_import.zig");
 pub const Render3d = render.Render3d;
 
 test {
@@ -63,4 +66,5 @@ test {
     _ = @import("clip_library_test.zig");
     _ = @import("retarget_test.zig");
     _ = @import("line_test.zig");
+    _ = @import("model_import_test.zig");
 }

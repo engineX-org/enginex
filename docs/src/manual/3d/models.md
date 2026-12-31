@@ -2,7 +2,8 @@
 
 A `Mesh3D` draws a model at its entity's world transform. `mesh` is a glTF 2.0
 file, `.glb` or `.gltf`, relative to the asset root, one of the meshes the
-engine makes, or a model the game makes. `material` names a `.material` file that replaces the material
+engine makes, or a model the game makes. `material` names a `.material` file
+that replaces the material
 of the pass for this entity ([Mesh
 materials](../materials-and-shaders.md#mesh-materials)).
 
@@ -39,6 +40,50 @@ A file that breaks a limit fails to load with an error that names it:
 A vertex keeps up to 8 joint weights from `JOINTS_0` and `JOINTS_1`. A file
 with more sets keeps the 8 largest weights of each vertex.
 
+## Import settings
+
+Models from different sources come in at different sizes, turned different
+ways and with their origins in different places. A file beside the model,
+named after it with `.import` added, sets how the model loads: `boat.glb` reads
+`boat.glb.import`. It is ZON, and a field left out changes nothing:
+
+```zig
+{{#include ../../../snippets/models_boat.glb.import}}
+```
+
+The settings apply in this order:
+
+1. `up` is the axis that points up in the file: `.y`, as glTF has it, or `.z`,
+   which turns the model by -90 degrees about x so that its +z points up.
+2. `scale` is the scale along x, y and z. Three equal numbers scale the model
+   evenly. Each is above 0.
+3. `rot_deg` turns the model by a pitch, a yaw and a roll in degrees, as
+   `Transform3D.rot_deg` does.
+4. `origin` moves the model's origin: `.file` keeps the file's, `.center`
+   puts it at the centre of the model's box and `.bottom_center` at the middle
+   of the box's bottom, so the model stands on y = 0. The box is the one after
+   the steps above.
+5. `offset` is added to that move.
+
+The model loads already corrected. Its meshes, skins, joints, clips, box,
+root motion and the colliders made from it are all those of the corrected
+model, so nothing that uses it needs to know. A file that does not parse, or
+that sets a scale of 0 or less, is reported once in the log and the model
+loads as the file has it.
+
+`e.render3d.modelBounds` gives the box of an entity's model in its bind pose,
+after the import settings, in the model's space (`local`) and where the
+entity's world transform puts it (`world`). It loads the model when the
+renderer has not loaded it yet:
+
+```zig
+{{#include ../../../snippets/models.zig:bounds}}
+```
+
+The editor's Inspector shows the import settings of a `Mesh3D`'s model below
+the component. Save writes the `.import` file as one undo step, and the model
+loads again with them.
+
 ## Built-in meshes
 
 Two meshes need no file:
@@ -58,7 +103,8 @@ the way it names a file. A `Mesh3D` whose model the game has not made yet
 draws nothing and shows the model once it exists. Normals, uvs, a second
 set of uvs (`uvs1`) and vertex colours (`colors`, linear RGBA that
 multiplies the base colour) are optional: without normals each vertex takes
-the normals of its triangles, weighted by their areas. `material` sets the colour, metallic, roughness,
+the normals of its triangles, weighted by their areas. `material` sets the
+colour, metallic, roughness,
 emission and whether both sides are drawn.
 
 This flag is a 2 x 2 m cloth of 3 x 3 points that waves every tick. A

@@ -18,6 +18,7 @@ const p3 = @import("../physics3d/physics3d.zig");
 const render3d_assets = @import("../render3d/assets.zig");
 const render3d_attach = @import("../render3d/attach.zig");
 const render3d_comps = @import("../render3d/components.zig");
+const render3d_import = @import("../render3d/model_import.zig");
 const render3d_render = @import("../render3d/render.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
 const RunAssets = @import("../Assets.zig");
@@ -283,7 +284,7 @@ pub const Harness = struct {
         return create(.{ .gpa = alloc, .text = text, .disk = true });
     }
 
-    pub fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{}, asset_root: []const u8 = "" }) !*Harness {
+    pub fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{}, asset_root: []const u8 = "", scratch_assets: bool = false }) !*Harness {
         const h = try o.gpa.create(Harness);
         errdefer o.gpa.destroy(h);
         h.gpa = o.gpa;
@@ -305,7 +306,7 @@ pub const Harness = struct {
         h.game.shapes = .{};
         h.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         h.loaded = try RunAssets.create(.{ .gpa = alloc });
-        h.loaded.files.setRoot(o.asset_root);
+        h.loaded.files.setRoot(if (o.scratch_assets) source_dir else o.asset_root);
         h.game.link = .{ .gpa = alloc, .gfx = h.gx, .assets = h.loaded };
         h.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &h.game.reg, .source = h.game.ownSource() });
         try h.game.load(o.text);
@@ -2687,4 +2688,59 @@ test "editor: the Inspector edits the parameters of a Mesh3D's material, the ren
     var saved = try rg.material.load(alloc, "pbr.material", saved_text, &h.gx.registry, &d);
     defer saved.deinit();
     try std.testing.expectEqual(after, saved.get("detail_scale").?[0]);
+}
+
+const import_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "quads", .components = .{
+    \\            .Transform3D = .{},
+    \\            .Mesh3D = .{ .mesh = "quads.glb" },
+    \\        } },
+    \\    },
+    \\}
+;
+
+test "editor: the Inspector edits the import settings of a Mesh3D's model, Save writes its sidecar, and the model loads again with the new box" {
+    const glb = fileio.readFile("assets/3d/checks/uv1_quads.glb") orelse return error.TestUnexpectedResult;
+    defer fileio.alloc.free(glb);
+    const glb_z = try alloc.dupeSentinel(u8, glb, 0);
+    defer alloc.free(glb_z);
+    var h = try Harness.create(.{ .gpa = alloc, .text = import_scene, .files = &.{.{ .path = "quads.glb", .bytes = glb_z }}, .scratch_assets = true });
+    defer h.deinit();
+    const before = (render3d_render.modelBounds(.{ .w = h.ed.doc.world(), .e = h.ed.doc.entity(1).? }) orelse return error.TestUnexpectedResult).local;
+    try std.testing.expect(before.min.y < -0.01);
+
+    h.inspector = true;
+    h.ed.doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Mesh3D");
+    h.click(try markCentre(h, "import"));
+    h.mouseTo(.{ .x = 800, .y = 400 });
+    for (0..20) |_| {
+        const r = h.ed.inspector.marks.rect("import_save") orelse return error.TestUnexpectedResult;
+        if (r[1] + r[3] < 680) break;
+        c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, -1);
+        h.settle();
+    }
+    h.click(try markCentre(h, "import_up:z"));
+    h.click(try markCentre(h, "import_origin:bottom_center"));
+    try std.testing.expectEqual(render3d_import.Settings.Up.z, h.ed.inspector.import_draft.up);
+    h.click(try markCentre(h, "import_save"));
+    h.settle();
+
+    const text = try h.scratch.read("quads.glb.import");
+    defer fileio.alloc.free(text);
+    try std.testing.expect(std.mem.find(u8, text, ".up = .z") != null);
+    try std.testing.expect(std.mem.find(u8, text, ".origin = .bottom_center") != null);
+    const after = (render3d_render.modelBounds(.{ .w = h.ed.doc.world(), .e = h.ed.doc.entity(1).? }) orelse return error.TestUnexpectedResult).local;
+    try std.testing.expectApproxEqAbs(@as(f32, 0), after.min.y, 1e-4);
+    try std.testing.expectApproxEqAbs(before.max.z - before.min.z, after.max.y, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), after.center().x, 1e-4);
+
+    try h.ed.doc.undo();
+    h.settle();
+    const undone = (render3d_render.modelBounds(.{ .w = h.ed.doc.world(), .e = h.ed.doc.entity(1).? }) orelse return error.TestUnexpectedResult).local;
+    try std.testing.expect(undone.min.approx(before.min, 1e-4) and undone.max.approx(before.max, 1e-4));
 }

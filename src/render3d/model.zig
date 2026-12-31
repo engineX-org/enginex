@@ -15,6 +15,7 @@ const fileio = @import("../fileio.zig");
 const lod = @import("lod.zig");
 const log = @import("../log.zig");
 const m3 = @import("../math3d.zig");
+const model_import = @import("model_import.zig");
 const std = @import("std");
 
 pub const Vec3 = m3.Vec3;
@@ -338,6 +339,13 @@ pub const Model = struct {
     morph_clips: bool = false,
     /// The names of the morph targets, in order, when the file gives them (glTF `extras.targetNames`), else empty.
     morph_names: []const []const u8 = &.{},
+    /// The import settings the model loaded with (`model_import.zig`), from the sidecar beside the file.
+    import: model_import.Settings = .{},
+    /// The correction those settings made: the matrix from the file's space to the model's. `bounds` and every
+    /// mesh, joint and clip are in the model's space.
+    import_matrix: Mat4 = Mat4.identity,
+    /// Why the sidecar was not used, printed once when the model loaded; empty when it was, or when there is none.
+    import_problem: []const u8 = "",
 
     pub fn deinit(md: *Model) void {
         const gpa = fileio.alloc;
@@ -437,6 +445,8 @@ pub const Model = struct {
     /// Reads the model at `path` below the asset root of `files`, or makes the `builtin:` mesh of that name. A
     /// `runtime:` name is `error.NotFound`: only `Models.fromVertices` makes those.
     /// `lod` generates levels of detail at import. `diag` takes the reason of a failed load; null prints it.
+    /// The sidecar `<path>.import` beside the file, when there is one, sets the import settings (`model_import.zig`).
+    /// One that does not parse is reported in `import_problem` and printed, and the model loads as the file has it.
     pub fn load(o: struct { gpa: std.mem.Allocator, files: *const fileio.AssetFiles, path: []const u8, lod: lod.Settings = .{}, keep_raw: bool = false, diag: ?*Diag = null }) LoadError!Model {
         if (std.mem.startsWith(u8, o.path, "builtin:")) return builtin(o.gpa, o.path, o.diag);
         if (std.mem.startsWith(u8, o.path, runtime_prefix)) {
@@ -447,12 +457,37 @@ pub const Model = struct {
             problem(o.diag, "model: cannot read {s}\n", .{o.path});
             return error.NotFound;
         };
-        return loadBytes(.{ .gpa = o.gpa, .files = o.files, .path = o.path, .data = data, .lod = o.lod, .keep_raw = o.keep_raw, .diag = o.diag });
+        var why_buf: [512]u8 = undefined;
+        var why = std.Io.Writer.fixed(&why_buf);
+        const settings: ?model_import.Settings = readImport(.{ .gpa = o.gpa, .files = o.files, .path = o.path, .why = &why }) catch |err| switch (err) {
+            error.OutOfMemory => {
+                fileio.alloc.free(data);
+                return error.OutOfMemory;
+            },
+            error.Invalid => null,
+        };
+        var md = try loadBytes(.{ .gpa = o.gpa, .files = o.files, .path = o.path, .data = data, .lod = o.lod, .keep_raw = o.keep_raw, .diag = o.diag, .import = settings orelse .{} });
+        if (settings == null) {
+            md.import_problem = md.arena.allocator().print("model: {s}: the import settings are not used: {s}\n", .{ o.path, why.buffered() }) catch "";
+            log.err("{s}", .{md.import_problem});
+        }
+        return md;
+    }
+
+    fn readImport(o: struct { gpa: std.mem.Allocator, files: *const fileio.AssetFiles, path: []const u8, why: *std.Io.Writer }) model_import.Settings.ParseError!model_import.Settings {
+        var buf: [1024]u8 = undefined;
+        const side = model_import.pathOf(&buf, o.path) orelse return .{};
+        const bytes = o.files.read(side) orelse return .{};
+        defer fileio.alloc.free(bytes);
+        const text = try o.gpa.dupeSentinel(u8, bytes, 0);
+        defer o.gpa.free(text);
+        return model_import.Settings.parse(.{ .gpa = o.gpa, .name = side, .text = text, .why = o.why });
     }
 
     /// `load` from the bytes of the file. Takes ownership of `data` (allocated with `fileio.alloc`). `files` is
-    /// where a `.gltf` finds its buffer files; null for bytes that hold their buffers.
-    pub fn loadBytes(o: struct { gpa: std.mem.Allocator, files: ?*const fileio.AssetFiles = null, path: []const u8, data: []u8, lod: lod.Settings = .{}, keep_raw: bool = false, diag: ?*Diag = null }) LoadError!Model {
+    /// where a `.gltf` finds its buffer files; null for bytes that hold their buffers. `import` corrects the model as
+    /// a sidecar does; no sidecar is read.
+    pub fn loadBytes(o: struct { gpa: std.mem.Allocator, files: ?*const fileio.AssetFiles = null, path: []const u8, data: []u8, lod: lod.Settings = .{}, keep_raw: bool = false, diag: ?*Diag = null, import: model_import.Settings = .{} }) LoadError!Model {
         const gpa = o.gpa;
         const rel_path = o.path;
         const data = o.data;
@@ -475,6 +510,14 @@ pub const Model = struct {
             problem(o.diag, "model: {s}: glTF validation failed\n", .{rel_path});
             return error.Invalid;
         }
+        var xf = o.import.matrix(.{});
+        if (o.import.origin != .file) {
+            var turned_arena = std.heap.ArenaAllocator.init(gpa);
+            defer turned_arena.deinit();
+            var turned: Model = .{ .arena = undefined, .file = data, .path = rel_path, .meshes = &.{}, .materials = &.{}, .images = &.{}, .nodes = &.{}, .order = &.{}, .instances = &.{}, .skin = null, .clips = &.{}, .bounds = .{} };
+            try turned.build(.{ .a = turned_arena.allocator(), .gpa = gpa, .g = g, .rel = rel_path, .lod = .{}, .keep_raw = false, .diag = o.diag, .xf = o.import.linear() });
+            xf = o.import.matrix(turned.bounds);
+        }
         var arena = std.heap.ArenaAllocator.init(gpa);
         errdefer arena.deinit();
         const a = arena.allocator();
@@ -491,13 +534,15 @@ pub const Model = struct {
             .skin = null,
             .clips = &.{},
             .bounds = .{},
+            .import = o.import,
+            .import_matrix = xf,
         };
-        try md.build(.{ .a = a, .gpa = gpa, .g = g, .rel = rel_path, .lod = o.lod, .keep_raw = o.keep_raw, .diag = o.diag });
+        try md.build(.{ .a = a, .gpa = gpa, .g = g, .rel = rel_path, .lod = o.lod, .keep_raw = o.keep_raw, .diag = o.diag, .xf = xf });
         md.arena = arena;
         return md;
     }
 
-    fn build(md: *Model, args: struct { a: std.mem.Allocator, gpa: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8, lod: lod.Settings, keep_raw: bool, diag: ?*Diag }) LoadError!void {
+    fn build(md: *Model, args: struct { a: std.mem.Allocator, gpa: std.mem.Allocator, g: *c.cgltf_data, rel: []const u8, lod: lod.Settings, keep_raw: bool, diag: ?*Diag, xf: Mat4 }) LoadError!void {
         // Images.
         md.images = try args.a.alloc(Image, args.g.images_count);
         for (md.images, 0..) |*im, i| {
@@ -600,11 +645,12 @@ pub const Model = struct {
             if (n != md.nodes.len) return error.Invalid;
         }
 
+        const corrected = !std.meta.eql(args.xf.m, Mat4.identity.m);
         const world = try args.a.alloc(Mat4, md.nodes.len);
         for (md.order) |ni| {
             const nd = md.nodes[ni];
             const local = Mat4.compose(nd.t, nd.r, nd.s);
-            world[ni] = if (nd.parent >= 0) world[@intCast(nd.parent)].mul(local) else local;
+            world[ni] = if (nd.parent >= 0) world[@intCast(nd.parent)].mul(local) else if (corrected) args.xf.mul(local) else local;
         }
 
         const skins_count = args.g.skins_count;
@@ -650,6 +696,11 @@ pub const Model = struct {
             }
         }
 
+        if (corrected) {
+            const undo = args.xf.inverse();
+            for (maps.items) |*sm| sm.bind = args.xf.mul(sm.bind orelse Mat4.identity);
+            for (ibm.items) |*m| m.* = m.mul(undo);
+        }
         const skin_joints = joints.items.len;
         const map_of = try args.a.alloc(i32, md.nodes.len);
         for (md.nodes, map_of) |nd, *mo| mo.* = nd.skin;
@@ -722,7 +773,7 @@ pub const Model = struct {
             try buildMesh(.{ .a = args.a, .src = &args.g.meshes[src_m], .g = args.g, .rel = args.rel, .skin = skin, .rigid_to_node_joint = ms >= skins_count, .out = mesh, .warned_influences = &warned_influences, .diag = args.diag });
         }
 
-        try md.buildSkeleton(args.a, world);
+        try md.buildSkeleton(.{ .a = args.a, .world = world, .xf = if (corrected) args.xf else null });
         const lod_node = try args.a.alloc(bool, md.nodes.len);
         @memset(lod_node, false);
         try attachNodeLods(args.a, md, args.g, world, lod_node);
@@ -856,12 +907,7 @@ pub const Model = struct {
                     arena.reset();
                     const pose = arena.pose(sk);
                     clip.baked.sample(pose, clip.duration * @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(n - 1)));
-                    if (j0) |r0| {
-                        var j = pose.joint(lock.?);
-                        j.t[0] = r0.t[0];
-                        j.t[2] = r0.t[2];
-                        pose.setJoint(lock.?, j);
-                    }
+                    if (j0) |r0| sk.holdHorizontal(pose, lock.?, r0.t);
                     sk.palette(pose, rows);
                     for (boxes, rows) |b, r| {
                         if (b.isEmpty()) continue;
@@ -891,7 +937,9 @@ pub const Model = struct {
         md.root_bounds = roots.items;
     }
 
-    fn buildSkeleton(md: *Model, a: std.mem.Allocator, world: []const Mat4) LoadError!void {
+    fn buildSkeleton(md: *Model, args: struct { a: std.mem.Allocator, world: []const Mat4, xf: ?Mat4 }) LoadError!void {
+        const a = args.a;
+        const world = args.world;
         const sk = md.skin orelse return;
         const nj = sk.joints.len;
         const joint_of = try a.alloc(i32, md.nodes.len);
@@ -919,7 +967,10 @@ pub const Model = struct {
                 const rel_m = if (p >= 0) world[@intCast(p)].inverseAffine().mul(pw) else pw;
                 base[j] = rel_m.rows3x4();
                 has_base |= @as(anim_pose.JointBits, 1) << @intCast(j);
-            }
+            } else if (direct < 0) if (args.xf) |xf| {
+                base[j] = xf.rows3x4();
+                has_base |= @as(anim_pose.JointBits, 1) << @intCast(j);
+            };
         }
         const order = try a.alloc(u16, nj);
         for (order, 0..) |*o, i| o.* = @intCast(i);

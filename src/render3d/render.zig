@@ -417,6 +417,23 @@ pub fn resolveOne(o: struct { assets: *Assets, pool: ?*jobs.Pool, gfx: ?*gfx.Gfx
     }
 }
 
+/// The box of a model: in the model's own space, after its import settings, and around it where an entity puts it.
+pub const ModelBounds = struct { local: Aabb, world: Aabb };
+
+/// The box of the model of entity `e`'s `Mesh3D` in its bind pose, after the model's import settings
+/// (`model_import.zig`), in the model's space and at the entity's world transform. Loads the model when the renderer
+/// has not yet. Null when `e` has no `Mesh3D`, no `Transform3D` or a model that does not load, or while a streamed
+/// model is still loading.
+pub fn modelBounds(o: struct { w: *ecs.World, e: ecs.Entity }) ?ModelBounds {
+    const mr = o.w.get(Mesh3D, o.e) orelse return null;
+    const loaded = Assets.of(o.w) orelse return null;
+    resolveOne(.{ .assets = loaded, .pool = o.w.pool, .gfx = null, .mr = mr });
+    if (mr.rt.asset == assets.invalid) return null;
+    const local = loaded.models.get(mr.rt.asset).model.bounds;
+    const g = tr.computeWorld3D(o.w, o.e) orelse return null;
+    return .{ .local = local, .world = local.transformed(g.matrix()) };
+}
+
 const AnimateCtx = struct { models: []const ?*assets.Asset, palettes: *anim.FramePalettes, dt: f32 };
 
 // zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads

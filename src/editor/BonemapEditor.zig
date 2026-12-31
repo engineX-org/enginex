@@ -818,12 +818,7 @@ fn posePreview(ui: *Ui, doc: *Doc, sub: *const Subject, clip: *const model_mod.C
     arena.reset();
     const pose = arena.pose(sk);
     clip.baked.sample(pose, ui.time);
-    if (clip.baked.sampleJoint(sk.root_joint, 0)) |j0| {
-        var j = pose.joint(sk.root_joint);
-        j.t[0] = j0.t[0];
-        j.t[2] = j0.t[2];
-        pose.setJoint(sk.root_joint, j);
-    }
+    if (clip.baked.sampleJoint(sk.root_joint, 0)) |j0| sk.holdHorizontal(pose, sk.root_joint, j0.t);
     sk.palette(pose, pal);
 }
 
