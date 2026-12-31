@@ -1064,14 +1064,15 @@ fn dynamicWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
     const ops = f.dyn.?;
     const pool = ctx.ed.doc.pool.allocator();
     const held = ops.index(bytes);
+    const kept = if (ops.kept) |get| get(bytes) else null;
     var pb: [64]u8 = undefined;
     var changed = false;
-    const open = c.igBeginCombo(ui.lbl("##type"), ig.labelf(&pb, "{s}", .{if (held) |i| ops.name(i) else "none"}).ptr, 0);
+    const open = c.igBeginCombo(ui.lbl("##type"), ig.labelf(&pb, "{s}", .{if (held) |i| ops.name(i) else if (kept) |k| k.name else "none"}).ptr, 0);
     ui.marks.mark("type:{s}", .{ctx.at()});
     if (open) {
-        const none_hit = c.igSelectableEx("none", held == null, 0, ig.v2(0, 0));
+        const none_hit = c.igSelectableEx("none", held == null and kept == null, 0, ig.v2(0, 0));
         ui.marks.mark("opt:none", .{});
-        if (none_hit and held != null) {
+        if (none_hit and (held != null or kept != null)) {
             ops.set(bytes, null, &.{});
             changed = true;
         }
@@ -1088,7 +1089,16 @@ fn dynamicWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
         }
         c.igEndCombo();
     }
-    const now = ops.index(bytes) orelse return changed;
+    const now = ops.index(bytes) orelse {
+        const k = (if (ops.kept) |get| get(bytes) else null) orelse return changed;
+        ig.textColoredf(ig.v4(1, 0.5, 0.45, 1), "this build has no {s} {s}: kept as the file has it", .{ ops.what, k.name });
+        ui.marks.mark("unread:{s}", .{ctx.at()});
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.igBeginDisabled(true);
+        ig.textf("{s}", .{k.text});
+        c.igEndDisabled();
+        return changed;
+    };
     const ef = ops.field(now);
     const live = ops.payload(bytes);
     const scratch = (ctx.ed.gpa.rawAlloc(live.len, ops.alignment(now), @returnAddress()) orelse return changed)[0..live.len];

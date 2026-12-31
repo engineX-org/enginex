@@ -6,6 +6,8 @@
 //!
 //!     pub const components = .{ Mover, Enemy };            // the game's own components; the engine's are
 //!                                                          // `scene.builtin_components`, listing one is a compile error
+//!     pub const actions = .{AddPoints};                    // the game's own rule actions, each registered with
+//!                                                          // `behaviour.registerAction` before a scene loads
 //!     pub const Flags = struct { demo: bool = false };     // the game's own flags: `--demo`, `--shot-tick=3`
 //!     pub fn install(ctx: *Ctx[, flags: Flags]) void       // tier 1: world made, scene not loaded yet
 //!     pub fn create(o: struct { gpa: Allocator, ctx: *Ctx[, flags: Flags] }) !*G // allocates the game with `o.gpa`; the scene is loaded
@@ -513,6 +515,7 @@ fn Runner(G: type) type {
                 if (err == error.InvalidProject) log.err("{s}\n", .{project_diag.message()});
                 return err;
             };
+            inline for (if (@hasDecl(G, "actions")) G.actions else .{}) |T| behaviour.registerAction(T);
             const mixer = try audio.Mixer.create(.{ .gpa = o.gpa });
             errdefer mixer.destroy();
             const stats = try profiler.Stats.create(.{ .gpa = o.gpa });

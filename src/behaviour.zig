@@ -65,6 +65,20 @@
 //!             game.get().score += seeds.get(Seed, s.entity).?.points;
 //!         }
 //!     }
+//!
+//! A game adds actions of its own. One is a struct whose fields a scene file saves, with a `run`:
+//!
+//!     pub const AddPoints = struct {
+//!         points: u32 = 1,
+//!
+//!         pub fn run(a: *const AddPoints, r: *behaviour.Run) void {
+//!             r.w.resource(Score).?.points += a.points;
+//!         }
+//!     };
+//!
+//! The game lists it in `pub const actions = .{AddPoints};`, beside its `components`, or calls
+//! `registerAction`. A rule takes it in its `game` action, by the name of the type:
+//! `.{ .game = .{ .AddPoints = .{ .points = 5 } } }` in a file, `.{ .game = .of(AddPoints, .{ .points = 5 }) }` in code.
 const anim = @import("anim/anim.zig");
 const audio = @import("audio.zig");
 const ecs = @import("ecs/ecs.zig");
@@ -77,6 +91,7 @@ const registry = @import("scene/registry.zig");
 const report = @import("report.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
+const sync = @import("platform/sync.zig");
 const timer = @import("timer.zig");
 const transform = @import("transform.zig");
 
@@ -254,7 +269,7 @@ pub const Spawn = struct {
         if (a.prefab.len == 0) return r.fail("spawn", "it names no prefab file");
         const e = r.entityOf(.{ .target = a.target, .entity = a.entity, .action = "spawn" }) orelse return;
         var diag: scene.Diag = .{};
-        const template = r.b.prefabs.get(a.prefab, &diag) catch |err| {
+        const template = r.w.resource(Behaviour).?.prefabs.get(a.prefab, &diag) catch |err| {
             var buf: [report.Reports.line_len]u8 = undefined;
             const why = if (err == error.FileNotFound) std.mem.print(&buf, "no prefab file '{s}'", .{a.prefab}) else std.mem.print(&buf, "{s}", .{if (diag.len > 0) diag.message() else @errorName(err)});
             return r.fail("spawn", why catch buf[0..]);
@@ -262,7 +277,7 @@ pub const Spawn = struct {
         const at: Place = if (transform.world2D(r.w, e)) |g| .{ .flat = g.pos } else if (transform.world3D(r.w, e)) |g| .{ .space = g.pos } else .none;
         const scope: u32 = if (r.w.get(scene.SceneId, r.self)) |id| id.scope else if (r.w.get(scene.InScene, r.self)) |in| in.scope else 0;
         var cmd = r.w.commands();
-        cmd.buf.record(cmd.sys, cmd.job, Queued, Queued.make, .{ .prefabs = r.b.prefabs, .rule = r.trigger, .path = template.path, .at = at, .offset = a.offset, .scope = scope });
+        cmd.buf.record(cmd.sys, cmd.job, Queued, Queued.make, .{ .prefabs = r.w.resource(Behaviour).?.prefabs, .rule = r.trigger, .path = template.path, .at = at, .offset = a.offset, .scope = scope });
     }
 };
 
@@ -323,7 +338,7 @@ pub const ChangeScene = struct {
     fn run(a: *const ChangeScene, r: *Run) void {
         if (a.scene.len == 0) return r.fail("change_scene", "it names no scene file");
         var buf: [report.Reports.line_len]u8 = undefined;
-        const b = r.b;
+        const b = r.w.resource(Behaviour).?;
         b.next_scene.clearRetainingCapacity();
         b.next_rule.clearRetainingCapacity();
         b.next_scene.appendSlice(std.heap.c_allocator, a.scene) catch @panic("behaviour: out of memory");
@@ -353,7 +368,7 @@ pub const Send = struct {
 
     fn run(a: *const Send, r: *Run) void {
         if (a.name.len == 0) return r.fail("send", "it has no name");
-        r.w.resource(ecs.Events(Signal)).?.send(.{ .name = r.b.signalName(a.name), .entity = r.self, .other = if (r.other.isNull()) null else r.other });
+        r.w.resource(ecs.Events(Signal)).?.send(.{ .name = r.w.resource(Behaviour).?.signalName(a.name), .entity = r.self, .other = if (r.other.isNull()) null else r.other });
     }
 
     fn listNames(req: *const pick.Request, out: pick.ChoiceSink) pick.Answer {
@@ -378,9 +393,192 @@ pub const Send = struct {
     }
 };
 
+const ActionType = struct {
+    name: []const u8,
+    alignment: std.mem.Alignment,
+    fields: reflect.Field,
+    run: *const fn (value: *const anyopaque, r: *Run) void,
+    initDefault: *const fn (bytes: []u8) void,
+    read: *const fn (ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8) reflect.ReadError!void,
+    write: *const fn (w: *std.Io.Writer, names: reflect.EntityNames, bytes: []const u8) reflect.WriteError!void,
+    eql: *const fn (a: []const u8, b: []const u8) bool,
+
+    fn of(T: type) *const ActionType {
+        if (@typeInfo(T) != .@"struct") @compileError("behaviour: an action type is a struct: " ++ @typeName(T));
+        if (!@hasDecl(T, "run") or @TypeOf(T.run) != fn (*const T, *Run) void) {
+            @compileError("behaviour: " ++ @typeName(T) ++ " needs `pub fn run(a: *const " ++ @typeName(T) ++ ", r: *behaviour.Run) void`");
+        }
+        const name = comptime if (@hasDecl(T, "scene_name")) T.scene_name else reflect.shortTypeName(T);
+        comptime reflect.validate(T, name);
+        const S = struct {
+            fn run(value: *const anyopaque, r: *Run) void {
+                T.run(@ptrCast(@alignCast(value)), r);
+            }
+            fn initDefault(bytes: []u8) void {
+                const p: *T = @ptrCast(@alignCast(bytes.ptr));
+                p.* = reflect.zeroed(T);
+                reflect.applyDefaults(T, p);
+            }
+            fn read(ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8) reflect.ReadError!void {
+                try reflect.readValue(T, .{ .ctx = ctx, .node = node, .out = @ptrCast(@alignCast(bytes.ptr)), .into = .fresh });
+            }
+            fn write(w: *std.Io.Writer, names: reflect.EntityNames, bytes: []const u8) reflect.WriteError!void {
+                try reflect.writeValue(T, w, names, @ptrCast(@alignCast(bytes.ptr)));
+            }
+            fn eql(a: []const u8, b: []const u8) bool {
+                return reflect.eql(T, @ptrCast(@alignCast(a.ptr)), @ptrCast(@alignCast(b.ptr)));
+            }
+            const entry: ActionType = .{
+                .name = name,
+                .alignment = .of(T),
+                .fields = reflect.describe(T, name, .{}),
+                .run = run,
+                .initDefault = initDefault,
+                .read = read,
+                .write = write,
+                .eql = eql,
+            };
+        };
+        return &S.entry;
+    }
+};
+
+const action_types = struct {
+    // zlinter-disable-next-line no_global_vars - action types belong to the types of the program, not to a run or a world
+    var list: std.ArrayList(*const ActionType) = .empty;
+    // zlinter-disable-next-line no_global_vars - action types belong to the types of the program, not to a run or a world
+    var lock: sync.Mutex = .{};
+
+    fn at(i: usize) *const ActionType {
+        lock.lock();
+        defer lock.unlock();
+        return list.items[i];
+    }
+};
+
+/// Registers the action type `T` of a game, so scene files and the editor know it by its name (`scene_name`, or
+/// the short type name). The game runner registers each type of the game's `pub const actions = .{ ... };`
+/// before it loads a scene; a game that owns its world calls this before it loads one. Registering a type
+/// twice does nothing, and registering a different type with the same name panics. `T` is a struct with
+/// `pub fn run(a: *const T, r: *behaviour.Run) void`, which runs when a rule that holds the action does. Its
+/// fields are what a scene file saves, and it takes `scene_hints` as a component does.
+pub fn registerAction(T: type) void {
+    const ty = ActionType.of(T);
+    action_types.lock.lock();
+    defer action_types.lock.unlock();
+    for (action_types.list.items) |have| {
+        if (have == ty) return;
+        if (std.mem.eql(u8, have.name, ty.name)) std.debug.panic("behaviour: two action types are called {s}", .{ty.name});
+    }
+    action_types.list.append(std.heap.c_allocator, ty) catch @panic("behaviour: out of memory");
+}
+
+/// An action of a type the game registered with `registerAction`. A scene file writes it by the name of the
+/// type, as `.{ .AddPoints = .{ .points = 5 } }`. A file with an action this build has not registered still
+/// loads: the action keeps the text of the file, a save writes it back, and it is reported once when its rule
+/// runs.
+pub const GameAction = struct {
+    kind: ?*const ActionType = null,
+    value: ?*const anyopaque = null,
+    unread: ?*const reflect.DynamicOps.Kept = null,
+
+    pub const scene_dynamic: reflect.DynamicOps = .{
+        .what = "action type",
+        .missing = "register it with `behaviour.registerAction` before the scene loads",
+        .count = count,
+        .name = name,
+        .field = field,
+        .alignment = alignment,
+        .initDefault = initDefault,
+        .read = read,
+        .write = write,
+        .eql = eql,
+        .index = index,
+        .payload = payload,
+        .set = set,
+        .keep = keep,
+        .kept = kept,
+    };
+
+    /// The action `T` with the fields of `value`. Registers `T`.
+    pub fn of(T: type, comptime value: T) GameAction {
+        registerAction(T);
+        const held = struct {
+            const v: T = value;
+        };
+        return .{ .kind = ActionType.of(T), .value = &held.v };
+    }
+
+    /// The action as a `T`, or null when it holds another type or none.
+    pub fn as(a: *const GameAction, T: type) ?*const T {
+        if (a.kind != ActionType.of(T)) return null;
+        return @ptrCast(@alignCast(a.value.?));
+    }
+
+    fn run(a: *const GameAction, r: *Run) void {
+        if (a.unread) |u| {
+            var buf: [report.Reports.line_len]u8 = undefined;
+            return r.fail("game", std.mem.print(&buf, "this build has no action '{s}'", .{u.name}) catch buf[0..]);
+        }
+        const ty = a.kind orelse return r.fail("game", "it names no action of the game");
+        ty.run(a.value.?, r);
+    }
+
+    fn count() usize {
+        action_types.lock.lock();
+        defer action_types.lock.unlock();
+        return action_types.list.items.len;
+    }
+    fn name(i: usize) []const u8 {
+        return action_types.at(i).name;
+    }
+    fn field(i: usize) *const reflect.Field {
+        return &action_types.at(i).fields;
+    }
+    fn alignment(i: usize) std.mem.Alignment {
+        return action_types.at(i).alignment;
+    }
+    fn initDefault(i: usize, bytes: []u8) void {
+        action_types.at(i).initDefault(bytes);
+    }
+    fn read(i: usize, ctx: *reflect.ReadCtx, node: std.zig.Zoir.Node.Index, bytes: []u8) reflect.ReadError!void {
+        try action_types.at(i).read(ctx, node, bytes);
+    }
+    fn write(i: usize, w: *std.Io.Writer, names: reflect.EntityNames, bytes: []const u8) reflect.WriteError!void {
+        try action_types.at(i).write(w, names, bytes);
+    }
+    fn eql(i: usize, a: []const u8, b: []const u8) bool {
+        return action_types.at(i).eql(a, b);
+    }
+    fn index(bytes: []const u8) ?usize {
+        const a: *const GameAction = @ptrCast(@alignCast(bytes.ptr));
+        const ty = a.kind orelse return null;
+        action_types.lock.lock();
+        defer action_types.lock.unlock();
+        return std.mem.findScalar(*const ActionType, action_types.list.items, ty);
+    }
+    fn payload(bytes: []const u8) []const u8 {
+        const a: *const GameAction = @ptrCast(@alignCast(bytes.ptr));
+        const ty = a.kind orelse return &.{};
+        return @as([*]const u8, @ptrCast(a.value.?))[0..ty.fields.size];
+    }
+    fn set(bytes: []u8, i: ?usize, mem: []u8) void {
+        const a: *GameAction = @ptrCast(@alignCast(bytes.ptr));
+        a.* = if (i) |k| .{ .kind = action_types.at(k), .value = mem.ptr } else .{};
+    }
+    fn keep(bytes: []u8, held: *const reflect.DynamicOps.Kept) void {
+        const a: *GameAction = @ptrCast(@alignCast(bytes.ptr));
+        a.* = .{ .unread = held };
+    }
+    fn kept(bytes: []const u8) ?*const reflect.DynamicOps.Kept {
+        const a: *const GameAction = @ptrCast(@alignCast(bytes.ptr));
+        return a.unread;
+    }
+};
+
 /// What a rule does. `set`, `tween` and `play_clip` need `anim.install`, and `play_timeline` a
-/// `TimelinePlayer`, which needs it too. An action that cannot run is reported once and skipped; the
-/// actions after it still run.
+/// `TimelinePlayer`, which needs it too. `game` is an action of the game's own. An action that cannot run is
+/// reported once and skipped; the actions after it still run.
 pub const Action = union(enum) {
     destroy: Destroy,
     set: Set,
@@ -391,6 +589,7 @@ pub const Action = union(enum) {
     play_sound: PlaySound,
     change_scene: ChangeScene,
     send: Send,
+    game: GameAction,
 
     fn notes(o: struct { list: []const Action, w: *ecs.World, e: Entity, out: *registry.Notes, other: bool, rule: ?usize = null }) void {
         const w = o.w;
@@ -402,7 +601,7 @@ pub const Action = union(enum) {
         }
         for (o.list, 0..) |action, i| {
             const target: Target, const entity: Entity = switch (action) {
-                .change_scene, .send => .{ .self, Entity.null_entity },
+                .change_scene, .send, .game => .{ .self, Entity.null_entity },
                 .play_sound => |a| if (a.positional) .{ a.target, a.entity } else .{ .self, Entity.null_entity },
                 inline .destroy, .set, .tween, .play_timeline, .play_clip, .spawn => |a| .{ a.target, a.entity },
             };
@@ -427,6 +626,12 @@ pub const Action = union(enum) {
                     if (a.name.len == 0) out.problem("{s}actions[{d}]: no name: type the name the send action sends", .{ in, i });
                     continue;
                 },
+                .game => |a| {
+                    if (a.unread) |u| {
+                        out.problem("{s}actions[{d}]: this build has no action '{s}': it is kept as the file has it and does not run", .{ in, i, u.name });
+                    } else if (a.kind == null) out.problem("{s}actions[{d}]: no action: pick the one of the game the rule runs", .{ in, i });
+                    continue;
+                },
                 .set => |a| .{ a.path, a.to },
                 .tween => |a| .{ a.path, a.to },
                 .play_clip => .{ "", null },
@@ -447,11 +652,14 @@ pub const Action = union(enum) {
     }
 };
 
-const Run = struct {
+/// What an action runs with: the `run` of an action type of the game takes it.
+pub const Run = struct {
     w: *ecs.World,
-    b: *Behaviour,
+    /// The name of the component of the rule, such as `OnTouch`.
     trigger: []const u8,
+    /// The entity of the rule.
     self: Entity,
+    /// The other entity of the trigger, the null entity in a rule that has none.
     other: Entity = Entity.null_entity,
 
     fn actions(r: *Run, list: []const Action) void {
@@ -460,7 +668,9 @@ const Run = struct {
         };
     }
 
-    fn entityOf(r: *Run, o: struct { target: Target, entity: Entity, action: []const u8 }) ?Entity {
+    /// The entity `target` names; `entity` is the one `.entity` uses. Null, reported as `fail` reports, when `target`
+    /// is `.other` and the rule has none, or the entity is null or gone. `action` is the name the report gives the action.
+    pub fn entityOf(r: *Run, o: struct { target: Target, entity: Entity, action: []const u8 }) ?Entity {
         if (o.target == .other and r.other.isNull()) {
             r.fail(o.action, "the rule has no other entity");
             return null;
@@ -486,9 +696,10 @@ const Run = struct {
         return made catch buf;
     }
 
-    fn fail(r: *Run, action: []const u8, why: []const u8) void {
+    /// Reports that the action called `action` did nothing and `why`, once for each rule entity and text.
+    pub fn fail(r: *Run, action: []const u8, why: []const u8) void {
         var buf: [report.Reports.line_len]u8 = undefined;
-        r.b.reportOnce(r.w, "{s}: the {s} action does nothing: {s}", .{ r.who(&buf), action, why });
+        r.w.resource(Behaviour).?.reportOnce(r.w, "{s}: the {s} action does nothing: {s}", .{ r.who(&buf), action, why });
     }
 };
 
@@ -540,7 +751,7 @@ pub const OnTouch = struct {
         for (t.rules.slice()) |*rule| {
             if (rule.on != o.on) continue;
             if (!b.otherFits(.{ .w = w, .trigger = "OnTouch", .other_has = rule.other_has, .other = o.other.entity() })) continue;
-            var run: Run = .{ .w = w, .b = b, .trigger = "OnTouch", .self = o.go.entity(), .other = o.other.entity() };
+            var run: Run = .{ .w = w, .trigger = "OnTouch", .self = o.go.entity(), .other = o.other.entity() };
             run.actions(rule.actions.slice());
         }
     }
@@ -613,7 +824,7 @@ pub const OnAction = struct {
         var it = w.query(.{OnAction}).chunks();
         while (it.next()) |ch| for (ch.entities(), ch.slice(OnAction)) |e, *on| {
             for (on.rules.slice()) |*rule| {
-                var run: Run = .{ .w = w, .b = b, .trigger = "OnAction", .self = e };
+                var run: Run = .{ .w = w, .trigger = "OnAction", .self = e };
                 var buf: [report.Reports.line_len]u8 = undefined;
                 const found = if (w.resource(input.Actions)) |a| a.find(rule.action) else null;
                 const at = found orelse {
@@ -684,7 +895,7 @@ pub const OnAnimEvent = struct {
         while (it.next()) |ch| for (ch.entities(), ch.slice(OnAnimEvent)) |e, *on| {
             for (on.rules.slice()) |*rule| {
                 if (rule.event.len > 0) continue;
-                var run: Run = .{ .w = w, .b = b, .trigger = "OnAnimEvent", .self = e };
+                var run: Run = .{ .w = w, .trigger = "OnAnimEvent", .self = e };
                 var buf: [report.Reports.line_len]u8 = undefined;
                 b.reportOnce(w, "{s}: a rule names no event, so it never runs", .{run.who(&buf)});
             }
@@ -698,7 +909,7 @@ pub const OnAnimEvent = struct {
             const on = w.get(OnAnimEvent, ev.entity) orelse continue;
             for (on.rules.slice()) |*rule| {
                 if (!std.mem.eql(u8, rule.event, ev.name)) continue;
-                var run: Run = .{ .w = w, .b = b, .trigger = "OnAnimEvent", .self = ev.entity };
+                var run: Run = .{ .w = w, .trigger = "OnAnimEvent", .self = ev.entity };
                 run.actions(rule.actions.slice());
             }
         }
@@ -735,11 +946,11 @@ pub const OnStart = struct {
 
     pub fn start(t: *OnStart, go: ecs.GameObject) void {
         const w = go.world();
-        const b = w.resource(Behaviour) orelse return;
+        if (w.resource(Behaviour) == null) return;
         if (t.ran) return;
         t.ran = true;
         for (t.rules.slice()) |*rule| {
-            var run: Run = .{ .w = w, .b = b, .trigger = "OnStart", .self = go.entity() };
+            var run: Run = .{ .w = w, .trigger = "OnStart", .self = go.entity() };
             run.actions(rule.actions.slice());
         }
     }
@@ -811,7 +1022,7 @@ pub const OnTimer = struct {
             const due = made.ran_before + (timers.firedCount(made.id) orelse 0);
             while (on.runs[at.rule] < due) {
                 on.runs[at.rule] += 1;
-                var run: Run = .{ .w = w, .b = b, .trigger = "OnTimer", .self = at.entity };
+                var run: Run = .{ .w = w, .trigger = "OnTimer", .self = at.entity };
                 run.actions(rule.actions.slice());
             }
             if (rule.times != 0 and on.runs[at.rule] >= rule.times) continue;

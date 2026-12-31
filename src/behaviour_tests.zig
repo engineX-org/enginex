@@ -289,6 +289,116 @@ test "behaviour: a touch sends seed_eaten once with the seed and the player, and
     try std.testing.expect(std.mem.find(u8, saved, ".actions = .{ .{ .send = .{ .name = \"seed_eaten\" } } }") != null);
 }
 
+const AddPoints = struct {
+    points: u32 = 1,
+
+    pub fn run(a: *const AddPoints, r: *behaviour.Run) void {
+        const game = r.w.resource(Points).?;
+        game.score += a.points;
+        if (!r.other.isNull() and r.w.has(Player, r.other)) game.from_player += 1;
+    }
+};
+
+const Points = struct {
+    pub const components = .{ physics2d.Layers(Layer).Collider2D, Player };
+    pub const actions = .{AddPoints};
+
+    score: u32 = 0,
+    from_player: u32 = 0,
+
+    pub fn install(ctx: *app.Ctx) void {
+        var touch = physics2d.Layers(Layer).Matrix.none();
+        touch.collide(.mover, .seed);
+        physics2d.install(ctx.world, .{ .layers = touch, .gravity = math.v2(0, 0) });
+        behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
+    }
+};
+
+test "behaviour: an action type of the game runs from a touch rule a scene file holds, with its fields and the other entity, before the destroy after it; a rule made in code runs it too, and the scene is saved with it" {
+    const R = Rules(.@"2d");
+    var h = try app.Harness(Points).init(std.testing.allocator, .{
+        .name = "behaviour-test",
+        .files = &.{
+            .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" },
+            .{ .path = "main.scene", .bytes = ".{ .version = 1, .entities = .{\n" ++
+                comptime R.seed(1, 1, ".{ .other_has = \"Player\", .actions = .{ .{ .game = .{ .AddPoints = .{ .points = 5 } } }, .{ .destroy = .{} } } }") ++
+                    R.seed(2, 2, ".{ .actions = .{ .{ .game = .{ .AddPoints = .{} } } } }") ++
+                    R.mover(3, 0, ", .Player = .{}") ++ "} }" },
+        },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    const w = h.ctx.world;
+    const loaded = h.ctx.scenes.first().?;
+    const saved = try h.saveScene(std.testing.allocator);
+    defer std.testing.allocator.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, ".actions = .{ .{ .game = .{ .AddPoints = .{ .points = 5 } } }, .{ .destroy = .{ .target = .self, .entity = null } } }") != null);
+    try std.testing.expect(std.mem.find(u8, saved, ".actions = .{ .{ .game = .{ .AddPoints = .{ .points = 1 } } } }") != null);
+    h.tick(60);
+    try std.testing.expect(!w.isAlive(loaded.find(1).?) and w.isAlive(loaded.find(2).?));
+    try std.testing.expectEqual([2]u32{ 6, 2 }, [2]u32{ h.game.score, h.game.from_player });
+    _ = w.spawn(.{behaviour.OnStart{ .rules = .init(&.{.{ .actions = .init(&.{.{ .game = .of(AddPoints, .{ .points = 20 }) }}) }}) }});
+    h.tick(2);
+    try std.testing.expectEqual([2]u32{ 26, 2 }, [2]u32{ h.game.score, h.game.from_player });
+    try std.testing.expectEqual(@as(usize, 0), report.of(w).total);
+}
+
+const unread_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "spikes",
+    \\            .components = .{
+    \\                .OnStart = .{ .rules = .{ .{ .actions = .{ .{ .game = .{ .LoseLife = .{ .lives = 1, .why = "spikes", .at = .{ 2, 3 } } } }, .{ .game = .{ .AddPoints = .{ .points = 4 } } }, .{ .game = null } } } } },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 2,
+    \\            .name = "pit",
+    \\            .prefab = "pit.scene",
+    \\            .components = .{},
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+test "behaviour: a scene and a prefab with an action this build has not registered load and are saved as they were read; the action is reported once when its rule runs, as is one that names none, and the actions after them run" {
+    var h = try app.Harness(Points).init(std.testing.allocator, .{
+        .name = "behaviour-test",
+        .files = &.{
+            .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" },
+            .{ .path = "main.scene", .bytes = unread_scene },
+            .{ .path = "pit.scene", .bytes = ".{ .version = 1, .components = .{ .OnStart = .{ .rules = .{ .{ .actions = .{ .{ .game = .{ .Fall = .{ .depth = 3 } } }, .{ .game = .{ .AddPoints = .{} } } } } } } } }" },
+        },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    const w = h.ctx.world;
+    {
+        const saved = try h.saveScene(std.testing.allocator);
+        defer std.testing.allocator.free(saved);
+        try std.testing.expectEqualStrings(unread_scene, saved);
+    }
+    h.tick(3);
+    try std.testing.expectEqual(@as(u32, 5), h.game.score);
+    const r = report.of(w);
+    try std.testing.expectEqual(@as(usize, 3), r.total);
+    var buf: [3][]const u8 = undefined;
+    for (&buf, 0..) |*line, i| line.* = r.at(i);
+    const lines: []const []const u8 = &buf;
+    try std.testing.expect(has(lines, "OnStart of 'spikes': the game action does nothing: this build has no action 'LoseLife'"));
+    try std.testing.expect(has(lines, "OnStart of 'spikes': the game action does nothing: it names no action of the game"));
+    try std.testing.expect(has(lines, "OnStart of 'pit': the game action does nothing: this build has no action 'Fall'"));
+    const saved = try h.saveScene(std.testing.allocator);
+    defer std.testing.allocator.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, ".{ .game = .{ .LoseLife = .{ .lives = 1, .why = \"spikes\", .at = .{ 2, 3 } } } }") != null);
+}
+
 const SceneGame = struct {
     pub const components = .{Player};
 };

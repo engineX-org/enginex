@@ -213,8 +213,10 @@ it:
 | `.play_sound` | Plays the sound file `.sound` once, at `.volume_db` and `.pitch`, on `.bus`. With `.positional` it is heard from where the target is, at `.min_distance`, `.max_distance` and `.rolloff`. |
 | `.change_scene` | Changes to the scene file `.scene` once the world update of the tick is over. |
 | `.send` | Sends a signal called `.name` to game code, with the entity of the rule and the other entity. |
+| `.game` | Runs an action the game wrote, as [Your own actions](#your-own-actions) describes. |
 
-Each action but `.change_scene` and `.send` names its entity with `.target`:
+Each action but `.change_scene`, `.send` and `.game` names its entity with
+`.target`:
 
 | `.target` | The entity |
 | --- | --- |
@@ -284,8 +286,9 @@ update. It returns true when the scenes changed:
 
 ### A signal to game code
 
-A rule cannot add to a score, because the score is state of the game. `.send`
-tells the game that the rule ran, and the game does the rest. This seed sends
+The score is state of the game, so no action of the engine adds to it. `.send`
+tells the game that the rule ran, and the game does the rest. [Your own
+actions](#your-own-actions) shows the other way, an action the game writes. This seed sends
 `seed_eaten` when the player touches it, then goes:
 
 ```zig
@@ -368,6 +371,50 @@ OnAction: the world has no input.Actions, so the rules never run
 OnAnimEvent of 'walker': a rule names no event, so it never runs
 ```
 
+## Your own actions
+
+A game writes an action of its own when the engine's actions do not cover what
+a rule has to do. The action is a struct with a `run` function. This one adds
+points to the score the game keeps:
+
+```zig
+{{#include ../../snippets/behaviour.zig:own_action}}
+```
+
+- The fields of the struct are what a scene file saves. They take
+  `scene_hints` as the fields of a component do, and a `///` comment on a
+  field is its tooltip in the Inspector.
+- `run` gets the action and an `e.behaviour.Run`. `r.w` is the world,
+  `r.self` the entity of the rule and `r.other` the other entity of the
+  trigger, the null entity in a rule that has none.
+- `r.fail` reports once that the action did nothing, with the name of the
+  action and the reason. `r.entityOf` turns a `behaviour.Target` field and an
+  entity field into the entity, as the engine's actions do.
+- `pub const actions` lists the action types of the game, next to
+  `components`. The game runner registers them before it loads a scene. A game
+  that owns its world calls `behaviour.registerAction(AddPoints)` before it
+  loads one.
+
+A rule holds the action in `.game`, by the name of its type. A type with
+`pub const scene_name` has that name instead:
+
+```zig
+{{#include ../../snippets/behaviour_points.scene:coin}}
+```
+
+The actions of a rule run in order, so the coin gives its points before
+`.destroy` removes it.
+
+Two action types with one name stop the game when the second is registered.
+A scene file with an action the build has not registered still loads. The
+action keeps the text the file has and a save writes it back, so a file from
+a newer build of the game loses nothing. The rule skips the action and
+reports it once:
+
+```text
+OnTouch of 'coin': the game action does nothing: this build has no action 'AddPoints'
+```
+
 ## Install
 
 ```zig
@@ -418,6 +465,13 @@ A seed that sends `seed_eaten`:
 
 ```zig
 {{#include ../../snippets/behaviour.zig:send}}
+```
+
+A coin with the game's own action. `.of` takes the fields as a value known at
+compile time and registers the type:
+
+```zig
+{{#include ../../snippets/behaviour.zig:own_action_code}}
 ```
 
 A spawner whose timer rule waits in real time:
@@ -472,6 +526,10 @@ Add component lists `OnTouch`, `OnAction`, `OnAnimEvent`, `OnStart` and
   asset folder. A name with no file is drawn in red.
 - `min_distance`, `max_distance` and `rolloff` of a `play_sound` action show
   while `positional` is on.
+- A `game` action has a list of the action types the game registered. Pick
+  one and the row shows its fields, with the lists their `scene_hints` name.
+  An action the build has not registered shows its name and the text the file
+  has, and takes no edit. Pick another type or remove the row to replace it.
 - `name` of a `send` action lists the names the `send` actions of the open
   tabs have already, so two rules send the same name without a typing slip.
   For a new name, type it in the filter box and pick "Use" below it.
@@ -497,6 +555,7 @@ The Inspector notes what stops the rule from running:
 - A `spawn` action has no prefab, a `play_sound` action no sound, a
   `change_scene` action no scene or a `send` action no name.
 - An action needs `anim.install` and the game does not call it.
+- A `game` action has no type picked, or one the build has not registered.
 - The game does not call `behaviour.install`.
 
 A running game reports a rule whose `other_has` names no component once, and
@@ -506,5 +565,5 @@ that rule never runs.
 
 - There is no rule for the release of an input action.
 - The condition is one component of the other entity.
-- Rules hold no game state such as a score. A rule sends a signal, and the
-  game keeps the score.
+- Rules hold no game state such as a score. A rule sends a signal or runs an
+  action of the game, and the game keeps the score.

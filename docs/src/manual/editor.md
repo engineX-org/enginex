@@ -526,7 +526,7 @@ gives the bytes of the file. The File menu has:
   descendants and their prefab trees as a scene file, and replaces them with
   an instance of that file;
 - Rescan assets (the Assets list also rescans by itself), and Reload files from disk;
-- New component and Rebuild and restart, see
+- New component, New action and Rebuild and restart, see
   [Changing the game's code](#changing-the-games-code).
 
 Save selection as scene suggests `prefabs/<name>.scene` from the name of the
@@ -608,6 +608,19 @@ File > New component asks for a name and writes a component for it:
   Console says what to add by hand.
 
 The component is in Add component after Rebuild and restart.
+
+File > New action does the same for a [rule action of the
+game](behaviour.md#your-own-actions):
+
+- The file holds a struct of that name with one field to replace and an empty
+  `run`. A name a registered action has is refused.
+- The first `pub const actions = .{ ... };` of the root source file gets the
+  new type as its last element. A root file without one gets
+  `pub const actions = .{@import("add_points.zig").AddPoints};` on the line
+  after its `pub const components`. A root file with neither gets the file
+  only, and the Console says what to add by hand.
+
+The action is in the list of a `game` action after Rebuild and restart.
 
 ## Tabs
 

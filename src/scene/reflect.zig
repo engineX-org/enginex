@@ -9,6 +9,8 @@
 //! A struct with `pub const scene_dynamic: DynamicOps` is a dynamic value: it points at a value of a type
 //! picked at run time from a list that can grow, such as the audio effects a game registered. A file
 //! writes it as `.{ .TypeName = value }`, or `null` when it holds none; its value lives in the scene's arena.
+//! A file that names a type the list lacks fails to load, unless the value can keep what the file has
+//! (`DynamicOps.keep`): it then holds the name and the text, and a save writes them back.
 //!
 //! A struct lists the fields that are runtime state with `pub const scene_skip = .{ "rt", "cache" };`.
 //! Skipped fields are never written or read and keep their default (or zero). Any other field of an
@@ -323,6 +325,18 @@ pub const DynamicOps = struct {
     payload: *const fn (bytes: []const u8) []const u8,
     /// Makes it hold `payload`, memory of type `index` that outlives it, or nothing when `index` is null.
     set: *const fn (bytes: []u8, index: ?usize, payload: []u8) void,
+    /// Makes it hold `kept`, which outlives it: what a file has for a type the list lacks. Null: such a file
+    /// fails to load.
+    keep: ?*const fn (bytes: []u8, kept: *const Kept) void = null,
+    /// What `keep` made it hold, or null.
+    kept: ?*const fn (bytes: []const u8) ?*const Kept = null,
+
+    /// A value of a type the list lacks, as its file has it.
+    pub const Kept = struct {
+        name: []const u8,
+        /// The ZON text of the value.
+        text: []const u8,
+    };
 
     pub fn find(ops: *const DynamicOps, name_: []const u8) ?usize {
         for (0..ops.count()) |i| if (std.mem.eql(u8, ops.name(i), name_)) return i;
@@ -596,7 +610,10 @@ pub fn validate(T: type, comptime path: []const u8) void {
     comptime {
         @setEvalBranchQuota(100_000);
         if (T == m.Vec2 or T == m3.Vec3 or T == m3.Quat or T == m.Color or T == m.Rect or T == Entity) return;
-        if (kindOf(T) == .dynamic) return;
+        if (kindOf(T) == .dynamic) {
+            if ((T.scene_dynamic.keep == null) != (T.scene_dynamic.kept == null)) @compileError("scene: " ++ @typeName(T) ++ ".scene_dynamic sets one of `keep` and `kept`; it needs both or neither");
+            return;
+        }
         if (kindOf(T) == .list) return validate(@FieldType(T, "buf"), path);
         switch (@typeInfo(T)) {
             .bool, .int, .float, .void => {},
@@ -885,6 +902,11 @@ fn readDynamic(ops: *const DynamicOps, ctx: *ReadCtx, node: Zoir.Node.Index, byt
             if (s.names.len != 1) return ctx.failAt(node, "write one {s} as .{{ .Name = .{{ ... }} }}", .{ops.what});
             const name = s.names[0].get(ctx.doc.zoir);
             const i = ops.find(name) orelse {
+                if (ops.keep) |keep| {
+                    const kept = try ctx.arena.create(DynamicOps.Kept);
+                    kept.* = .{ .name = try ctx.arena.dupe(u8, name), .text = try ctx.arena.dupe(u8, ctx.doc.text(s.vals.at(0))) };
+                    return keep(bytes, kept);
+                }
                 var list: [512]u8 = undefined;
                 var n: usize = 0;
                 for (0..ops.count()) |k| {
@@ -1081,7 +1103,12 @@ fn eqlFields(T: type, a: *const T, b: *const T) bool {
             const ia = ops.index(std.mem.asBytes(a));
             const ib = ops.index(std.mem.asBytes(b));
             if (ia != ib) return false;
-            const i = ia orelse return true;
+            const i = ia orelse {
+                const kept = ops.kept orelse return true;
+                const ka = kept(std.mem.asBytes(a)) orelse return kept(std.mem.asBytes(b)) == null;
+                const kb = kept(std.mem.asBytes(b)) orelse return false;
+                return std.mem.eql(u8, ka.name, kb.name) and std.mem.eql(u8, ka.text, kb.text);
+            };
             return ops.eql(i, ops.payload(std.mem.asBytes(a)), ops.payload(std.mem.asBytes(b)));
         },
         .@"union" => {
@@ -1251,7 +1278,11 @@ pub fn writeValue(T: type, w: *Writer, names: EntityNames, v: *const T) WriteErr
         .optional => if (v.*) |*p| try writeValue(@typeInfo(T).optional.child, w, names, p) else try w.writeAll("null"),
         .dynamic => {
             const ops = &T.scene_dynamic;
-            const i = ops.index(std.mem.asBytes(v)) orelse return w.writeAll("null");
+            const i = ops.index(std.mem.asBytes(v)) orelse {
+                const kept = if (ops.kept) |get| get(std.mem.asBytes(v)) else null;
+                const k = kept orelse return w.writeAll("null");
+                return w.print(".{{ .{f} = {s} }}", .{ std.zig.fmtId(k.name), k.text });
+            };
             try w.print(".{{ .{f} = ", .{std.zig.fmtId(ops.name(i))});
             try ops.write(i, w, names, ops.payload(std.mem.asBytes(v)));
             try w.writeAll(" }");

@@ -818,7 +818,8 @@ pub fn mainMenu(e: *Editor) void {
         if (e.menuItem(.{ .label = "Rescan assets" })) e.assets.scan(e);
         if (e.menuItem(.{ .label = "Reload files from disk", .enabled = d.editable() })) e.report("reload files", d.reloadFiles());
         c.igSeparator();
-        if (e.menuItem(.{ .label = "New component...", .enabled = d.editable() and e.opts.game_root.len > 0 })) e.new_component.open();
+        if (e.menuItem(.{ .label = "New component...", .enabled = d.editable() and e.opts.game_root.len > 0 })) e.new_component.open(.component);
+        if (e.menuItem(.{ .label = "New action...", .enabled = d.editable() and e.opts.game_root.len > 0 })) e.new_component.open(.action);
         if (e.menuItem(.{ .label = "Rebuild and restart", .shortcut = .restart, .enabled = e.restart.spec != null and !e.restart.building() })) e.restart.request(e);
         c.igEndMenu();
     }
