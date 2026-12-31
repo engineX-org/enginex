@@ -152,7 +152,7 @@ const NoteWalk = struct {
     }
 
     fn check(s: *NoteWalk, o: struct { parent: *const Field, parent_bytes: []u8, f: *const Field, p: scene.Pick, value: []const u8 }) void {
-        if (o.value.len == 0 or o.p == .entity_with) return;
+        if (o.value.len == 0 or o.p == .entity_with or o.p == .signal) return;
         const req = pickRequest(.{ .reg = s.reg, .w = s.w, .e = s.e, .p = o.p, .f = o.f, .parent = o.parent, .parent_bytes = o.parent_bytes });
         if (req.accepts(o.value) orelse true) return;
         const at = s.where();
@@ -166,7 +166,7 @@ const NoteWalk = struct {
             .component => s.out.problem("{s}: the game has no component '{s}'", .{ at, o.value }),
             .action => s.out.problem("{s}: the game has no input action '{s}'", .{ at, o.value }),
             .anim_event => s.out.problem("{s}: the animations of this entity send no event '{s}'", .{ at, o.value }),
-            .entity_with => {},
+            .entity_with, .signal => {},
         }
     }
 };

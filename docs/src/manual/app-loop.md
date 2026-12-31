@@ -142,6 +142,10 @@ A game that grows past a few entities splits its code this way:
   [Time, timers and pause](time.md) describes.
 - Events carry what happened from the system that saw it to the systems
   that act on it, as [ECS](ecs.md#events) describes.
+- A [rule](behaviour.md) of a scene tells the game what happened with a
+  `send` action, and a system reads the signal as it reads any event. [A
+  signal to game code](behaviour.md#a-signal-to-game-code) shows a seed whose
+  rule sends `seed_eaten` and the system that adds its points to the score.
 - `tick` keeps the work that needs `ctx`: input, scene changes, quitting.
 
 ```zig

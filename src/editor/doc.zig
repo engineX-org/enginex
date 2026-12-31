@@ -31,6 +31,7 @@ const mesh2d = @import("../mesh2d.zig");
 const profile = @import("../profile.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
+const signal_names = @import("signal_names.zig");
 const sokol_time = @import("sokol").time;
 const sprite2d = @import("../sprite2d.zig");
 const sprite_anim = @import("../anim/sprite_anim.zig");
@@ -226,6 +227,9 @@ pub const Tab = struct {
     /// from when that scene holds the file, else with the scene the editor was started on when that one
     /// does, else with none.
     context: ?[]const u8 = null,
+    signals: std.ArrayList([]u8) = .empty,
+    signal_files: std.ArrayList([]u8) = .empty,
+    signals_of: ?u64 = null,
 };
 
 /// A short list of file paths.
@@ -401,6 +405,7 @@ pub const Doc = struct {
         for (d.tabs.items) |*t| {
             if (t.text) |x| d.gpa.free(x);
             if (t.mem_file) |x| d.gpa.free(x);
+            d.dropSignals(t);
             t.selection.deinit(d.gpa);
             d.clearStack(&t.undo);
             d.clearStack(&t.redo);
@@ -3255,6 +3260,55 @@ pub const Doc = struct {
         return if (i == d.active_tab) d.selection.items else d.tabs.items[i].selection.items;
     }
 
+    fn dropSignals(d: *Doc, t: *Tab) void {
+        for (t.signals.items) |name| d.gpa.free(name);
+        for (t.signal_files.items) |path| d.gpa.free(path);
+        t.signals.deinit(d.gpa);
+        t.signal_files.deinit(d.gpa);
+        t.signals = .empty;
+        t.signal_files = .empty;
+        t.signals_of = null;
+    }
+
+    fn prefabText(d: *Doc, path: []const u8) Allocator.Error!?[:0]u8 {
+        for (d.tabs.items) |*t| {
+            if (t.kind == .prefab and std.mem.eql(u8, t.path, path)) if (t.mem_file) |held| return try scene.dupeZ(d.gpa, held);
+        }
+        if (d.overlayBytes(path)) |held| return try scene.dupeZ(d.gpa, held);
+        return d.refs().prefabs.source.read(d.gpa, path);
+    }
+
+    fn signalsHash(d: *Doc, t: *const Tab) Allocator.Error!u64 {
+        var hash: std.hash.Wyhash = .init(0);
+        hash.update(t.text.?);
+        for (t.signal_files.items) |path| {
+            const bytes = try d.prefabText(path) orelse continue;
+            defer d.gpa.free(bytes);
+            hash.update(path);
+            hash.update(bytes);
+        }
+        return hash.final();
+    }
+
+    pub fn tabSignals(d: *Doc, i: usize) Allocator.Error![]const []const u8 {
+        if (i >= d.tabs.items.len or i == d.active_tab) return &.{};
+        const t = &d.tabs.items[i];
+        const text = t.text orelse return &.{};
+        if (t.signals_of == try d.signalsHash(t)) return t.signals.items;
+        d.dropSignals(t);
+        const own = try scene.dupeZ(d.gpa, text);
+        defer d.gpa.free(own);
+        try signal_names.collect(.{ .gpa = d.gpa, .text = own, .names = &t.signals, .prefabs = &t.signal_files });
+        var at: usize = 0;
+        while (at < t.signal_files.items.len) : (at += 1) {
+            const bytes = try d.prefabText(t.signal_files.items[at]) orelse continue;
+            defer d.gpa.free(bytes);
+            try signal_names.collect(.{ .gpa = d.gpa, .text = bytes, .names = &t.signals, .prefabs = &t.signal_files });
+        }
+        t.signals_of = try d.signalsHash(t);
+        return t.signals.items;
+    }
+
     /// The file the active tab edits, relative to the source directory.
     pub fn activePath(d: *const Doc) []const u8 {
         return d.tabPath(d.active_tab);
@@ -3562,6 +3616,7 @@ pub const Doc = struct {
         var t = d.tabs.orderedRemove(i);
         if (t.text) |x| d.gpa.free(x);
         if (t.mem_file) |x| d.gpa.free(x);
+        d.dropSignals(&t);
         t.selection.deinit(d.gpa);
         d.clearStack(&t.undo);
         d.clearStack(&t.redo);

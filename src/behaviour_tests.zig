@@ -216,6 +216,79 @@ test "behaviour: twenty rules that each name another missing component are repor
     try std.testing.expectEqual(@as(usize, 20), report.of(h.ctx.world).total);
 }
 
+const Seed = struct { points: u32 = 1 };
+
+const Seeds = struct {
+    pub const components = .{ physics2d.Layers(Layer).Collider2D, Player, Seed };
+
+    score: u32 = 0,
+    eaten: u32 = 0,
+    ready: u32 = 0,
+    cursor: ecs.Events(behaviour.Signal).Cursor = .{},
+    heard: u32 = 0,
+    heard_gone: u32 = 0,
+    heard_from_player: u32 = 0,
+
+    pub fn install(ctx: *app.Ctx) void {
+        var touch = physics2d.Layers(Layer).Matrix.none();
+        touch.collide(.mover, .seed);
+        physics2d.install(ctx.world, .{ .layers = touch, .gravity = math.v2(0, 0) });
+        behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
+        ctx.world.addSystemIn(.post_update, .react, "count", count);
+    }
+
+    pub fn tick(g: *Seeds, ctx: *app.Ctx, _: f32) void {
+        const w = ctx.world;
+        for (w.resource(ecs.Events(behaviour.Signal)).?.read(&g.cursor)) |s| {
+            if (!std.mem.eql(u8, s.name, "seed_eaten")) continue;
+            g.heard += 1;
+            if (!w.isAlive(s.entity) and w.get(Seed, s.entity) == null) g.heard_gone += 1;
+            if (w.has(Player, s.other.?)) g.heard_from_player += 1;
+        }
+    }
+
+    fn count(in: ecs.EventReader(behaviour.Signal), seeds: ecs.Lookup(.{Seed}), game: ecs.ResMut(Seeds)) void {
+        for (in.read()) |s| {
+            if (std.mem.eql(u8, s.name, "ready")) {
+                if (s.other == null) game.get().ready += 1;
+                continue;
+            }
+            game.get().eaten += 1;
+            game.get().score += seeds.get(Seed, s.entity).?.points;
+        }
+    }
+};
+
+test "behaviour: a touch sends seed_eaten once with the seed and the player, and a system of the same phase adds the points of the seed the rule destroys; a reader in the game's tick sees each signal once, the destroyed seed gone; a start rule sends with no other entity, and a send with no name is reported once" {
+    const R = Rules(.@"2d");
+    const seed = ".layer = .seed, .is_trigger = true }, .Body2D = .{ .kind = .static }, .Seed = .{ .points = ";
+    var h = try app.Harness(Seeds).init(std.testing.allocator, .{
+        .name = "behaviour-test",
+        .files = &.{
+            .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" },
+            .{ .path = "main.scene", .bytes = ".{ .version = 1, .entities = .{\n" ++
+                comptime R.entity(1, 1, seed ++ "5 }, .OnTouch = .{ .rules = .{ .{ .other_has = \"Player\", .actions = .{ .{ .send = .{ .name = \"seed_eaten\" } }, .{ .destroy = .{} } } } } }") ++
+                    R.entity(2, 2, seed ++ "3 }, .OnTouch = .{ .rules = .{ .{ .other_has = \"Player\", .actions = .{ .{ .send = .{ .name = \"seed_eaten\" } } } } } }") ++
+                    R.mover(3, 0, ", .Player = .{}") ++ R.mover(4, -1, "") ++
+                    "    .{ .id = 5, .name = \"gate\", .components = .{ .OnStart = .{ .rules = .{ .{ .actions = .{ .{ .send = .{ .name = \"ready\" } }, .{ .send = .{} } } } } } } },\n" ++ "} }" },
+        },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    const w = h.ctx.world;
+    const loaded = h.ctx.scenes.first().?;
+    h.tick(60);
+    try std.testing.expect(!w.isAlive(loaded.find(1).?) and w.isAlive(loaded.find(2).?));
+    try std.testing.expectEqual([3]u32{ 2, 8, 1 }, [3]u32{ h.game.eaten, h.game.score, h.game.ready });
+    try std.testing.expectEqual([3]u32{ 2, 1, 2 }, [3]u32{ h.game.heard, h.game.heard_gone, h.game.heard_from_player });
+    try std.testing.expectEqual(@as(usize, 1), report.of(w).total);
+    try std.testing.expectEqualStrings("OnStart of 'gate': the send action does nothing: it has no name", h.ctx.lastReport().?);
+    const saved = try h.saveScene(std.testing.allocator);
+    defer std.testing.allocator.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, ".actions = .{ .{ .send = .{ .name = \"seed_eaten\" } } }") != null);
+}
+
 const SceneGame = struct {
     pub const components = .{Player};
 };
