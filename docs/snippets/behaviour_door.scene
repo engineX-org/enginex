@@ -11,9 +11,11 @@
                 .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
                 .Sprite2D = .{ .texture = "art/plate.png" },
                 .SpriteAnimator2D = .{ .sheet = "anim/plate.anim2d", .clip = "idle" },
-                .OnTouch = .{ .other_has = "Player", .actions = .{
-                    .{ .tween = .{ .target = .entity, .entity = 2, .path = "Transform2D.pos.y", .to = .{ .float = -64 }, .seconds = 0.5, .ease = .out_quad } },
-                    .{ .play_clip = .{ .clip = "pressed" } },
+                .OnTouch = .{ .rules = .{
+                    .{ .other_has = "Player", .actions = .{
+                        .{ .tween = .{ .target = .entity, .entity = 2, .path = "Transform2D.pos.y", .to = .{ .float = -64 }, .seconds = 0.5, .ease = .out_quad } },
+                        .{ .play_clip = .{ .clip = "pressed" } },
+                    } },
                 } },
             },
         },

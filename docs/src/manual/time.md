@@ -41,6 +41,9 @@ and systems all call it:
   and a pause stops it. `.clock = .unscaled` runs on real time, through a
   hit-stop or a pause.
 - `.tag` is a number of the game's, handed back in the event.
+- `.send = false` keeps the firings out of the event queue. A system that runs
+  after the step asks `timers.firedCount(id)` how many times the timer has
+  fired. It is null once the timer ended in an earlier tick.
 
 Each firing sends one `e.timer.Fired`, with the timer's `entity`, `id`,
 `tag`, `count` (1 on the first firing) and `last`. A system reads it with
@@ -59,6 +62,9 @@ it on the same tick. `timers.after` puts it on an entity of its own, which goes
 when the timer ends. A `Timer` that a scene puts on another entity ends by
 removing only the component. A timer loaded without an `id` gets the next free
 one when the step first sees it, in the order the timers were made.
+
+A scene waits without code through the rules of an `OnTimer`, which
+[Rules](behaviour.md#the-start-of-an-entity-and-a-timer) describes.
 
 ## Pause
 

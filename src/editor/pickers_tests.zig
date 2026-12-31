@@ -21,6 +21,7 @@ const sprite_anim = @import("../anim/sprite_anim.zig");
 const state = @import("state.zig");
 const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
+const timer = @import("../timer.zig");
 const transform = @import("../transform.zig");
 const value = @import("../anim/value.zig");
 const widgets = @import("widgets.zig");
@@ -56,8 +57,18 @@ const Lamp = struct {
     label: []const u8 = "",
 };
 
+const Stop = struct {
+    wait: f32 = 1.5,
+    loop: bool = true,
+    name: []const u8 = "",
+};
+
+const Route = struct {
+    stops: []const Stop = &.{},
+};
+
 fn registry() scene.Registry {
-    return scene.Registry.init(.{ Transform2D, Lamp, camera2d.Camera2D, camera2d.CameraFollow2D, nav2d.NavAgent2D, physics2d.Body2D } ++ sprite2d.components ++ lights2d.components ++ anim.components ++ audio.components ++ behaviour.components);
+    return scene.Registry.init(.{ Transform2D, Lamp, Route, camera2d.Camera2D, camera2d.CameraFollow2D, nav2d.NavAgent2D, physics2d.Body2D } ++ sprite2d.components ++ lights2d.components ++ anim.components ++ audio.components ++ behaviour.components);
 }
 
 const hero_sheet: [:0]const u8 =
@@ -1105,14 +1116,14 @@ test "editor: an OnTouch with a tween action in a game that never calls anim.ins
     var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
     var diag: scene.Diag = .{};
-    var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .OnTouch = .{ .actions = .{ .{ .destroy = .{} }, .{ .tween = .{ .path = \"Transform2D.pos.x\" } } } } } } } }", .{ .diag = &diag });
+    var loaded = try scene.loadBytes(&world, &prefabs, "s.scene", ".{ .version = 1, .entities = .{ .{ .id = 1, .components = .{ .OnTouch = .{ .rules = .{ .{ .actions = .{ .{ .destroy = .{} }, .{ .tween = .{ .path = \"Transform2D.pos.x\" } } } } } } } } } }", .{ .diag = &diag });
     defer loaded.deinit();
     const en = &reg.entries[reg.find("OnTouch").?];
 
     var notes: scene.Notes = .{};
     fields.notesOf(en, &world, loaded.find(1).?, &notes);
-    try expect(problem(&notes, "actions[1]: tween needs anim.install, which this game has not called"));
-    try expect(!problem(&notes, "actions[0]"));
+    try expect(problem(&notes, "rules[0].actions[1]: tween needs anim.install, which this game has not called"));
+    try expect(!problem(&notes, "rules[0].actions[0]"));
 
     anim.install(&world, .{ .registry = &reg, .source = source.source() });
     var after: scene.Notes = .{};
@@ -1743,7 +1754,7 @@ test "editor: New component... finds the components tuple in a root file of any 
     }
 }
 
-test "editor: an OnTouch added in the Inspector picks its component from the game's, its own first, takes a destroy action, is saved, and says what stops the rule" {
+test "editor: an OnTouch added in the Inspector takes a rule that picks its component from the game's, its own first, runs on exit, takes a destroy action, is saved, and says what stops the rule" {
     const r = try Rig.open();
     defer r.close();
     const doc = &r.ed.doc;
@@ -1755,45 +1766,51 @@ test "editor: an OnTouch added in the Inspector picks its component from the gam
     {
         const n = r.notes(4, "OnTouch");
         try expect(problem(&n, "no body and no collider: nothing touches this entity"));
-        try expect(problem(&n, "no actions: the rule does nothing"));
+        try expect(problem(&n, "no rules: the component does nothing"));
         try expectEqual(@as(usize, 2), problems(&n));
     }
-
-    var names = try Names.of(&r.request(4, "OnTouch", "other_has"));
-    defer names.deinit();
-    try expectEqualStrings("Lamp", names.list.items[0]);
-    try expect(names.has("Transform2D") and names.has("Body2D") and names.has("OnTouch"));
-    try expectEqual(doc.reg.entries.len, names.list.items.len);
-
-    try r.click("pick:OnTouch.other_has");
-    try expect(r.has("opt:Lamp") and r.has("opt:Transform2D"));
-    try r.click("opt:Lamp");
-    try r.click("list:OnTouch.actions");
-    try r.click("add:OnTouch.actions");
+    try r.click("list:OnTouch.rules");
+    try r.click("add:OnTouch.rules");
     r.settle();
-    const rule = r.world().get(behaviour.OnTouch, r.entity(4)).?;
+    try expect(problem(&r.notes(4, "OnTouch"), "rules[0]: no actions: the rule does nothing"));
+
+    try r.click("pick:OnTouch.rules[0].other_has");
+    try expect(r.has("opt:Lamp") and r.has("opt:Transform2D") and r.has("opt:Body2D") and r.has("opt:OnTouch"));
+    for ([_][]const u8{ "opt:Transform2D", "opt:Body2D", "opt:OnTouch" }) |key| {
+        try expect(r.ed.inspector.marks.rect(key).?[1] > r.ed.inspector.marks.rect("opt:Lamp").?[1]);
+    }
+    try r.click("opt:Lamp");
+    try r.click("list:OnTouch.rules[0].actions");
+    try r.click("add:OnTouch.rules[0].actions");
+    r.settle();
+    const rule = r.world().get(behaviour.OnTouch, r.entity(4)).?.rules.slice()[0];
     try expectEqualStrings("Lamp", rule.other_has);
+    try expectEqual(behaviour.OnTouch.On.enter, rule.on);
     try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .{} }}, rule.actions.slice());
-    try expect(!r.has("missing:OnTouch.other_has"));
-    try r.click("enum:OnTouch.actions[0].target");
+    try expect(!r.has("missing:OnTouch.rules[0].other_has"));
+    try r.click("enum:OnTouch.rules[0].on");
+    try expect(r.has("opt:enter") and r.has("opt:exit"));
+    try r.click("opt:exit");
+    try r.click("enum:OnTouch.rules[0].actions[0].target");
     try r.click("opt:other");
     r.settle();
-    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .{ .target = .other } }}, r.world().get(behaviour.OnTouch, r.entity(4)).?.actions.slice());
+    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .{ .target = .other } }}, r.world().get(behaviour.OnTouch, r.entity(4)).?.rules.slice()[0].actions.slice());
     try doc.save();
     {
         const saved = try r.scratch.read("scenes/t.scene");
         defer fileio.alloc.free(saved);
-        try expect(std.mem.find(u8, saved, ".OnTouch = .{ .other_has = \"Lamp\", .actions = .{ .{ .destroy = .{ .target = .other, .entity = null } } } }") != null);
+        try expect(std.mem.find(u8, saved, ".OnTouch = .{ .rules = .{ .{ .on = .exit, .other_has = \"Lamp\", .actions = .{ .{ .destroy = .{ .target = .other, .entity = null } } } } } }") != null);
     }
 
-    try doc.setField(4, "OnTouch", "other_has", @as([]const u8, "Gone"));
     try doc.addComponent(.{ .ids = &.{4}, .comp = "Body2D" });
     r.select(4);
+    r.world().get(behaviour.OnTouch, r.entity(4)).?.rules.buf[0].other_has = "Gone";
+    r.settle();
     const n = r.notes(4, "OnTouch");
-    try expect(problem(&n, "other_has: the game has no component 'Gone'"));
+    try expect(problem(&n, "rules[0].other_has: the game has no component 'Gone'"));
     try expect(problem(&n, "no Collider2D: the body has no shape, so nothing touches this entity"));
     try expectEqual(@as(usize, 2), problems(&n));
-    try expect(r.has("missing:OnTouch.other_has"));
+    try expect(r.has("missing:OnTouch.rules[0].other_has"));
 }
 
 test "editor: a tween action added to an OnTouch in the Inspector picks its entity, its path and its ease from lists, takes typed numbers, is saved and reloads; a play_clip action lists the clips of its entity" {
@@ -1803,90 +1820,92 @@ test "editor: a tween action added to an OnTouch in the Inspector picks its enti
     try doc.addComponent(.{ .ids = &.{4}, .comp = "OnTouch" });
     try doc.addComponent(.{ .ids = &.{4}, .comp = "Transform2D" });
     r.select(4);
-    try r.click("list:OnTouch.actions");
-    try r.click("add:OnTouch.actions");
-    try r.click("variant:OnTouch.actions[0]");
+    try r.click("list:OnTouch.rules");
+    try r.click("add:OnTouch.rules");
+    try r.click("list:OnTouch.rules[0].actions");
+    try r.click("add:OnTouch.rules[0].actions");
+    try r.click("variant:OnTouch.rules[0].actions[0]");
     try expect(r.has("opt:destroy") and r.has("opt:set") and r.has("opt:tween") and r.has("opt:play_timeline") and r.has("opt:play_clip"));
     try r.click("opt:tween");
     r.settle();
-    try expect(!r.has("entity:OnTouch.actions[0].entity"));
+    try expect(!r.has("entity:OnTouch.rules[0].actions[0].entity"));
     {
         const n = r.notes(4, "OnTouch");
-        try expect(!problem(&n, "actions[0]: no entity: pick the one the tween action changes"));
-        try expect(problem(&n, "actions[0]: no path: pick the field the tween action changes"));
+        try expect(!problem(&n, "rules[0].actions[0]: no entity: pick the one the tween action changes"));
+        try expect(problem(&n, "rules[0].actions[0]: no path: pick the field the tween action changes"));
     }
-    try r.click("pick:OnTouch.actions[0].path");
+    try r.click("pick:OnTouch.rules[0].actions[0].path");
     try expect(r.has("opt:Transform2D.pos.x") and !r.has("opt:Lamp.energy") and !r.has("opt:Lamp.tint.a"));
     r.press(c.ImGuiKey_Escape);
     r.press(c.ImGuiKey_Escape);
-    try r.click("enum:OnTouch.actions[0].target");
+    try r.click("enum:OnTouch.rules[0].actions[0].target");
     try expect(r.has("opt:self") and r.has("opt:other") and r.has("opt:entity"));
     try r.click("opt:other");
-    try r.click("pick:OnTouch.actions[0].path");
+    try r.click("pick:OnTouch.rules[0].actions[0].path");
     try expect(r.has("opt:Transform2D.pos.x") and r.has("opt:Lamp.energy") and r.has("opt:Lamp.tint.a"));
     r.typeText("Lamp.en");
     try r.click("opt:Lamp.energy");
     r.settle();
     try expectEqual(@as(usize, 1), problems(&r.notes(4, "OnTouch")));
-    try r.click("enum:OnTouch.actions[0].target");
+    try r.click("enum:OnTouch.rules[0].actions[0].target");
     try r.click("opt:self");
     r.settle();
-    try expect(problem(&r.notes(4, "OnTouch"), "actions[0]: anim: 'Lamp.energy': the entity has no Lamp"));
-    try r.click("enum:OnTouch.actions[0].target");
+    try expect(problem(&r.notes(4, "OnTouch"), "rules[0].actions[0]: anim: 'Lamp.energy': the entity has no Lamp"));
+    try r.click("enum:OnTouch.rules[0].actions[0].target");
     try r.click("opt:entity");
     r.settle();
     {
         const n = r.notes(4, "OnTouch");
-        try expect(problem(&n, "actions[0]: no entity: pick the one the tween action changes"));
+        try expect(problem(&n, "rules[0].actions[0]: no entity: pick the one the tween action changes"));
     }
-    try r.click("entity:OnTouch.actions[0].entity");
+    try r.click("entity:OnTouch.rules[0].actions[0].entity");
     try expect(r.has("opt:lamp  #2") and !r.has("opt:hero  #5") and !r.has("opt:driver  #3"));
     try r.click("opt:lamp  #2");
-    try r.click("pick:OnTouch.actions[0].path");
+    try r.click("pick:OnTouch.rules[0].actions[0].path");
     try expect(r.has("opt:Lamp.energy") and r.has("opt:Transform2D.pos.x") and !r.has("opt:Sprite2D.z"));
     r.typeText("Lamp.en");
     try r.click("opt:Lamp.energy");
     r.settle();
     {
-        const a = r.world().get(behaviour.OnTouch, r.entity(4)).?.actions.slice()[0].tween;
+        const a = r.world().get(behaviour.OnTouch, r.entity(4)).?.rules.slice()[0].actions.slice()[0].tween;
         try expect(a.entity.eql(r.entity(2)));
         try expectEqualStrings("Lamp.energy", a.path);
         try expectEqual(anim.Value{ .float = 7 }, a.to);
     }
-    try r.click("variant:OnTouch.actions[0].to");
+    try r.click("variant:OnTouch.rules[0].actions[0].to");
     try expect(r.has("opt:float") and r.has("opt:int") and !r.has("opt:vec2"));
     r.press(c.ImGuiKey_Escape);
-    try r.typeInto("num:OnTouch.actions[0].to", "2");
-    try r.typeInto("num:OnTouch.actions[0].seconds", "0.5");
-    try r.click("enum:OnTouch.actions[0].ease");
+    try r.typeInto("num:OnTouch.rules[0].actions[0].to", "2");
+    try r.typeInto("num:OnTouch.rules[0].actions[0].seconds", "0.5");
+    try r.click("enum:OnTouch.rules[0].actions[0].ease");
     try r.click("opt:out_quad");
     r.settle();
     try expectLampTween(r);
 
-    try r.click("add:OnTouch.actions");
-    try r.click("variant:OnTouch.actions[1]");
+    try r.click("add:OnTouch.rules[0].actions");
+    try r.click("variant:OnTouch.rules[0].actions[1]");
     try r.click("opt:play_clip");
     r.settle();
-    try expect(!r.has("pick:OnTouch.actions[1].path"));
-    try r.click("enum:OnTouch.actions[1].target");
+    try expect(!r.has("pick:OnTouch.rules[0].actions[1].path"));
+    try r.click("enum:OnTouch.rules[0].actions[1].target");
     try r.click("opt:entity");
-    try r.click("entity:OnTouch.actions[1].entity");
+    try r.click("entity:OnTouch.rules[0].actions[1].entity");
     try expect(r.has("opt:hero  #5") and !r.has("opt:lamp  #2"));
     try r.click("opt:hero  #5");
-    try r.click("pick:OnTouch.actions[1].clip");
+    try r.click("pick:OnTouch.rules[0].actions[1].clip");
     try expect(r.has("opt:walk") and r.has("opt:hit"));
     try r.click("opt:hit");
     r.settle();
     {
         const n = r.notes(4, "OnTouch");
-        try expect(!problem(&n, "actions[1].clip: no clip 'hit'"));
-        try expect(!problem(&n, "actions[0]: no entity: pick the one the tween action changes"));
+        try expect(!problem(&n, "rules[0].actions[1].clip: no clip 'hit'"));
+        try expect(!problem(&n, "rules[0].actions[0]: no entity: pick the one the tween action changes"));
     }
 
     try doc.save();
     const saved = try r.scratch.read("scenes/t.scene");
     defer fileio.alloc.free(saved);
-    try expect(std.mem.find(u8, saved, ".OnTouch = .{ .actions = .{ .{ .tween = .{ .target = .entity, .entity = 2, .path = \"Lamp.energy\", .to = .{ .float = 2 }, .seconds = 0.5, .ease = .out_quad } }, .{ .play_clip = .{ .target = .entity, .entity = 5, .clip = \"hit\" } } } }") != null);
+    try expect(std.mem.find(u8, saved, ".OnTouch = .{ .rules = .{ .{ .on = .enter, .other_has = \"\", .actions = .{ .{ .tween = .{ .target = .entity, .entity = 2, .path = \"Lamp.energy\", .to = .{ .float = 2 }, .seconds = 0.5, .ease = .out_quad } }, .{ .play_clip = .{ .target = .entity, .entity = 5, .clip = \"hit\" } } } } } }") != null);
     doc.reloadTimed(.{ .bytes = saved });
     r.settle();
     try expectLampTween(r);
@@ -1902,7 +1921,7 @@ test "editor: a tween action added to an OnTouch in the Inspector picks its enti
     try doc.removeComponent(.{ .ids = &.{2}, .comp = "Lamp" });
     r.select(4);
     const n = r.notes(4, "OnTouch");
-    try expect(problem(&n, "actions[0].entity: lamp has no Lamp"));
+    try expect(problem(&n, "rules[0].actions[0].entity: lamp has no Lamp"));
     try expectEqual(@as(usize, 2), problems(&n));
 }
 
@@ -2013,7 +2032,7 @@ test "editor: an OnAction and an OnAnimEvent added in the Inspector take a list 
 }
 
 fn actionOf(r: *Rig, i: usize) behaviour.Action {
-    return r.world().get(behaviour.OnTouch, r.entity(4)).?.actions.slice()[i];
+    return r.world().get(behaviour.OnTouch, r.entity(4)).?.rules.slice()[0].actions.slice()[i];
 }
 
 fn expectLampTween(r: *Rig) !void {
@@ -2037,39 +2056,41 @@ test "editor: spawn, play_sound and change_scene actions added to an OnTouch in 
     const doc = &r.ed.doc;
     try doc.addComponent(.{ .ids = &.{4}, .comp = "OnTouch" });
     r.select(4);
-    try r.click("list:OnTouch.actions");
+    try r.click("list:OnTouch.rules");
+    try r.click("add:OnTouch.rules");
+    try r.click("list:OnTouch.rules[0].actions");
 
-    try r.click("add:OnTouch.actions");
-    try r.click("variant:OnTouch.actions[0]");
+    try r.click("add:OnTouch.rules[0].actions");
+    try r.click("variant:OnTouch.rules[0].actions[0]");
     try expect(r.has("opt:spawn") and r.has("opt:play_sound") and r.has("opt:change_scene"));
     try r.click("opt:spawn");
     r.settle();
-    try expect(problem(&r.notes(4, "OnTouch"), "actions[0]: no prefab: pick the file the spawn action makes"));
-    try expect(r.has("enum:OnTouch.actions[0].target"));
-    try r.click("asset:OnTouch.actions[0].prefab");
+    try expect(problem(&r.notes(4, "OnTouch"), "rules[0].actions[0]: no prefab: pick the file the spawn action makes"));
+    try expect(r.has("enum:OnTouch.rules[0].actions[0].target"));
+    try r.click("asset:OnTouch.rules[0].actions[0].prefab");
     try expect(r.has("file:prefabs/box.scene") and r.has("file:scenes/other.scene") and !r.has("file:sfx/step.wav"));
     try r.click("file:prefabs/box.scene");
     r.settle();
-    try expect(!problem(&r.notes(4, "OnTouch"), "actions[0]"));
+    try expect(!problem(&r.notes(4, "OnTouch"), "rules[0].actions[0]"));
 
-    try r.click("add:OnTouch.actions");
-    try r.click("variant:OnTouch.actions[1]");
+    try r.click("add:OnTouch.rules[0].actions");
+    try r.click("variant:OnTouch.rules[0].actions[1]");
     try r.click("opt:play_sound");
     r.settle();
-    try expect(problem(&r.notes(4, "OnTouch"), "actions[1]: no sound: pick the file the play_sound action plays"));
-    try r.click("asset:OnTouch.actions[1].sound");
+    try expect(problem(&r.notes(4, "OnTouch"), "rules[0].actions[1]: no sound: pick the file the play_sound action plays"));
+    try r.click("asset:OnTouch.rules[0].actions[1].sound");
     try expect(r.has("file:sfx/step.wav") and !r.has("file:prefabs/box.scene"));
     try r.click("file:sfx/step.wav");
     r.settle();
-    try expect(!r.has("missing:OnTouch.actions[1].sound"));
+    try expect(!r.has("missing:OnTouch.rules[0].actions[1].sound"));
 
-    try r.click("add:OnTouch.actions");
-    try r.click("variant:OnTouch.actions[2]");
+    try r.click("add:OnTouch.rules[0].actions");
+    try r.click("variant:OnTouch.rules[0].actions[2]");
     try r.click("opt:change_scene");
     r.settle();
-    try expect(problem(&r.notes(4, "OnTouch"), "actions[2]: no scene: pick the file the change_scene action changes to"));
-    try expect(!r.has("enum:OnTouch.actions[2].target") and !r.has("entity:OnTouch.actions[2].entity"));
-    try r.click("asset:OnTouch.actions[2].scene");
+    try expect(problem(&r.notes(4, "OnTouch"), "rules[0].actions[2]: no scene: pick the file the change_scene action changes to"));
+    try expect(!r.has("enum:OnTouch.rules[0].actions[2].target") and !r.has("entity:OnTouch.rules[0].actions[2].entity"));
+    try r.click("asset:OnTouch.rules[0].actions[2].scene");
     try r.click("file:scenes/other.scene");
     r.settle();
     try expectWorldActions(r);
@@ -2090,14 +2111,14 @@ test "editor: spawn, play_sound and change_scene actions added to an OnTouch in 
     try expectWorldActions(r);
 
     r.select(4);
-    try expect(r.has("asset:OnTouch.actions[2].scene") and !r.has("missing:OnTouch.actions[2].scene"));
-    try expect(!r.has("enum:OnTouch.actions[1].rolloff"));
+    try expect(r.has("asset:OnTouch.rules[0].actions[2].scene") and !r.has("missing:OnTouch.rules[0].actions[2].scene"));
+    try expect(!r.has("enum:OnTouch.rules[0].actions[1].rolloff"));
     const live = r.world().get(behaviour.OnTouch, r.entity(4)).?;
-    live.actions.buf[1].play_sound.positional = true;
-    live.actions.buf[2].change_scene.scene = "scenes/gone.scene";
+    live.rules.buf[0].actions.buf[1].play_sound.positional = true;
+    live.rules.buf[0].actions.buf[2].change_scene.scene = "scenes/gone.scene";
     r.settle();
-    try expect(r.has("enum:OnTouch.actions[1].rolloff"));
-    try expect(r.has("missing:OnTouch.actions[2].scene"));
+    try expect(r.has("enum:OnTouch.rules[0].actions[1].rolloff"));
+    try expect(r.has("missing:OnTouch.rules[0].actions[2].scene"));
 }
 
 fn expectWorldActions(r: *Rig) !void {
@@ -2105,4 +2126,94 @@ fn expectWorldActions(r: *Rig) !void {
     try expectEqual(behaviour.Target.self, actionOf(r, 0).spawn.target);
     try expectEqualStrings("sfx/step.wav", actionOf(r, 1).play_sound.sound);
     try expectEqualStrings("scenes/other.scene", actionOf(r, 2).change_scene.scene);
+}
+
+test "editor: an OnStart and an OnTimer added in the Inspector take a list of rules; a timer rule takes its seconds, its times and its clock; both are saved and reload, the state they keep while the game runs is not listed, and a rule with no actions or an action on the other entity is noted" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    r.select(4);
+    for ([_][]const u8{ "OnStart", "OnTimer" }) |comp| {
+        const entry = doc.reg.find(comp).?;
+        r.clickAt(r.ed.inspector.add_button.x, r.ed.inspector.add_button.y);
+        r.clickAt(r.ed.inspector.add_option[entry].x, r.ed.inspector.add_option[entry].y);
+    }
+    try expect(r.world().has(behaviour.OnStart, r.entity(4)) and r.world().has(behaviour.OnTimer, r.entity(4)));
+    try expect(problem(&r.notes(4, "OnStart"), "no rules: the component does nothing"));
+    try expect(problem(&r.notes(4, "OnTimer"), "no rules: the component does nothing"));
+
+    try r.click("list:OnStart.rules");
+    try r.click("add:OnStart.rules");
+    r.settle();
+    try expect(problem(&r.notes(4, "OnStart"), "rules[0]: no actions: the rule does nothing"));
+    try r.click("list:OnStart.rules[0].actions");
+    try r.click("add:OnStart.rules[0].actions");
+    r.settle();
+    try expectEqual(@as(usize, 0), problems(&r.notes(4, "OnStart")));
+    try r.click("enum:OnStart.rules[0].actions[0].target");
+    try r.click("opt:other");
+    r.settle();
+    try expect(problem(&r.notes(4, "OnStart"), "rules[0].actions[0]: no other entity: this rule has none, so the destroy action does nothing"));
+
+    try r.click("list:OnTimer.rules");
+    try r.click("add:OnTimer.rules");
+    try r.click("add:OnTimer.rules");
+    r.settle();
+    try r.typeInto("num:OnTimer.rules[0].seconds", "0.5");
+    try r.typeInto("num:OnTimer.rules[0].times", "0");
+    try r.click("enum:OnTimer.rules[0].clock");
+    try expect(r.has("opt:scaled") and r.has("opt:unscaled"));
+    try r.click("opt:unscaled");
+    try r.click("list:OnTimer.rules[0].actions");
+    try r.click("add:OnTimer.rules[0].actions");
+    r.settle();
+    {
+        const n = r.notes(4, "OnTimer");
+        try expect(problem(&n, "rules[1]: no actions: the rule does nothing"));
+        try expectEqual(@as(usize, 1), problems(&n));
+    }
+    try expect(r.has("label:OnTimer.rules[0].seconds") and r.has("list:OnStart.rules"));
+    try expect(!r.has("label:OnStart.ran"));
+    for ([_][]const u8{ "timers", "runs" }) |name| {
+        var key: [32]u8 = undefined;
+        for ([_][]const u8{ "label", "list", "num" }) |kind| try expect(!r.has(try std.mem.print(&key, "{s}:OnTimer.{s}", .{ kind, name })));
+    }
+
+    try doc.save();
+    const saved = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.find(u8, saved, ".OnStart = .{ .rules = .{ .{ .actions = .{ .{ .destroy = .{ .target = .other, .entity = null } } } } } }") != null);
+    try expect(std.mem.find(u8, saved, ".OnTimer = .{ .rules = .{ .{ .seconds = 0.5, .times = 0, .clock = .unscaled, .actions = .{ .{ .destroy = .{ .target = .self, .entity = null } } } }, .{ .seconds = 0, .times = 1, .clock = .scaled, .actions = .{} } } }") != null);
+    doc.reloadTimed(.{ .bytes = saved });
+    r.settle();
+    const start = r.world().get(behaviour.OnStart, r.entity(4)).?;
+    try expect(!start.ran);
+    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .{ .target = .other } }}, start.rules.slice()[0].actions.slice());
+    const rules = r.world().get(behaviour.OnTimer, r.entity(4)).?.rules.slice();
+    try expectEqual(@as(usize, 2), rules.len);
+    try expectEqual(@as(f32, 0.5), rules[0].seconds);
+    try expectEqual(@as(u32, 0), rules[0].times);
+    try expectEqual(timer.Clock.unscaled, rules[0].clock);
+    try std.testing.expectEqualSlices(behaviour.Action, &.{.{ .destroy = .{} }}, rules[0].actions.slice());
+    try expectEqual(@as(u32, 1), rules[1].times);
+}
+
+test "editor: the first row added to a slice of structs in the Inspector has the defaults of the struct, and the next row is a copy of the row above" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    try doc.addComponent(.{ .ids = &.{4}, .comp = "Route" });
+    r.select(4);
+    try r.click("list:Route.stops");
+    try r.click("add:Route.stops");
+    r.settle();
+    try std.testing.expectEqualDeep(@as([]const Stop, &.{.{}}), r.world().get(Route, r.entity(4)).?.stops);
+    try r.typeInto("num:Route.stops[0].wait", "4");
+    try r.click("add:Route.stops");
+    r.settle();
+    try std.testing.expectEqualDeep(@as([]const Stop, &.{ .{ .wait = 4 }, .{ .wait = 4 } }), r.world().get(Route, r.entity(4)).?.stops);
+    try doc.save();
+    const saved = try r.scratch.read("scenes/t.scene");
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.find(u8, saved, ".Route = .{ .stops = .{ .{ .wait = 4, .loop = true, .name = \"\" }, .{ .wait = 4, .loop = true, .name = \"\" } } }") != null);
 }

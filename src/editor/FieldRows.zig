@@ -624,7 +624,7 @@ const SliceEdit = struct {
             if (n >= f.len) return false;
             f.list.?.setLen(bytes, n + 1);
             w.base = f.itemBytes(bytes);
-            if (n > 0) @memcpy(w.base[n * size ..][0..size], w.base[(n - 1) * size ..][0..size]) else {
+            if (n > 0) @memcpy(w.base[n * size ..][0..size], w.base[(n - 1) * size ..][0..size]) else if (f.elem.?.fresh) |fresh| fresh(w.base[0..size]) else {
                 @memset(w.base[0..size], 0);
                 if (f.elem.?.un) |un| un.setTag(w.base[0..size], 0);
             }
@@ -633,7 +633,7 @@ const SliceEdit = struct {
         const old = w.base[0 .. w.n * size];
         const copy = ctx.ed.gpa.alignedAlloc(u8, .@"16", old.len + size) catch return false;
         @memcpy(copy[0..old.len], old);
-        if (w.n > 0) @memcpy(copy[old.len..], old[old.len - size ..]) else {
+        if (w.n > 0) @memcpy(copy[old.len..], old[old.len - size ..]) else if (f.elem.?.fresh) |fresh| fresh(copy[old.len..]) else {
             @memset(copy[old.len..], 0);
             if (f.elem.?.un) |un| un.setTag(copy[old.len..], 0);
         }
@@ -738,6 +738,7 @@ fn intWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
     var scratch: [8]u8 align(8) = @splat(0);
     @memcpy(scratch[0..f.size], bytes[0..f.size]);
     const ch = c.igDragScalarEx(ui.lbl("##v"), dt, &scratch, speed, null, null, null, 0);
+    ui.marks.mark("num:{s}", .{ctx.at()});
     if (ch) {
         const bits_size: usize = f.size;
         @memcpy(bytes[0..bits_size], scratch[0..bits_size]);

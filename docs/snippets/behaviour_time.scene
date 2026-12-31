@@ -1,0 +1,57 @@
+.{
+    .version = 1,
+    .entities = .{
+        // ANCHOR: spawner
+        .{
+            .id = 1,
+            .name = "spawner",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 400, 0 } },
+                .OnStart = .{ .rules = .{
+                    .{ .actions = .{
+                        .{ .spawn = .{ .prefab = "prefabs/puff.scene" } },
+                    } },
+                } },
+                .OnTimer = .{ .rules = .{
+                    .{ .seconds = 0.5, .times = 0, .actions = .{
+                        .{ .spawn = .{ .prefab = "prefabs/puff.scene", .offset = .{ 0, -16, 0 } } },
+                    } },
+                    .{ .seconds = 2, .actions = .{
+                        .{ .destroy = .{} },
+                    } },
+                } },
+            },
+        },
+        // ANCHOR_END: spawner
+        // ANCHOR: pad
+        .{
+            .id = 2,
+            .name = "pad",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 30, 0 } },
+                .Body2D = .{ .kind = .static },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
+                .OnTouch = .{ .rules = .{
+                    .{ .other_has = "Player", .actions = .{
+                        .{ .set = .{ .target = .entity, .entity = 3, .path = "Door.open", .to = .{ .bool = true } } },
+                    } },
+                    .{ .on = .exit, .other_has = "Player", .actions = .{
+                        .{ .set = .{ .target = .entity, .entity = 3, .path = "Door.open", .to = .{ .bool = false } } },
+                    } },
+                } },
+            },
+        },
+        .{ .id = 3, .name = "door", .components = .{ .Door = .{} } },
+        // ANCHOR_END: pad
+        .{
+            .id = 4,
+            .name = "player",
+            .components = .{
+                .Transform2D = .{},
+                .Body2D = .{ .kind = .kinematic, .velocity = .{ 300, 0 } },
+                .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .player },
+                .Player = .{},
+            },
+        },
+    },
+}
