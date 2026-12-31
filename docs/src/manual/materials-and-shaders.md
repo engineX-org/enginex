@@ -216,6 +216,12 @@ its own. Its own vertex stage calls it, and two more vertex stages take it with
 {{#include ../../snippets/swell.glsl}}
 ```
 
+The velocity stage moves the vertex's last position with the same function
+and `time.y`. A motion that depends on more of the last frame than its time
+also defines `ENGINEX_DISPLACE_PREV` in the velocity stage and
+`vec3 enginex_displace_prev(vec3 world_pos, vec3 world_normal, float time)` in
+its block, which then moves the last position.
+
 The material names the two extra programs, so the depth prepass, the shadow
 maps and the velocity of temporal antialiasing see the moved vertices. A
 material on a program with its own vertex stage and without them is refused:

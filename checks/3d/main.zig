@@ -7,6 +7,7 @@
 //! A check module has a `Check` struct. Optional on it: `start(self, run, shots)` after it is zeroed,
 //! `ready(self, world)` once the scene is loaded, a module-level `prepare(run)` before it loads, `tick(self, world, frames, dt)` before the world updates, `step(self, world, frames, ticks) ?u8` after each
 //! rendered frame (an exit code ends the run), and `hook(self)` for the editor script of an editor entry.
+//! A check whose features the backend lacks is skipped: it exits 0, or 1 for a run that must fail.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
@@ -163,10 +164,11 @@ pub const Game = struct {
         g.ticks = 0;
         g.frames = 0;
         if (unsupported(gx, f)) |why| {
-            log.info("checks3d: skipped {s}: {s}\n", .{ f.check.?, why });
+            const must_fail = expectsFail(f);
+            if (must_fail) log.err("checks3d: FAIL {s}: skipped, so it cannot pass: {s}\n", .{ f.check.?, why }) else log.info("checks3d: skipped {s}: {s}\n", .{ f.check.?, why });
             g.stepper = null;
             g.check = null;
-            o.ctx.quit(0);
+            o.ctx.quit(if (must_fail) 1 else 0);
             return g;
         }
         try addFeatures(gx, f);

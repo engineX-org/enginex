@@ -30,7 +30,9 @@ pub fn texture(o: struct { bytes: []const u8, label: []const u8, srgb: bool, mip
         const halves = alloc.alloc(u16, chain.linear.len) catch return null;
         defer alloc.free(halves);
         for (halves, chain.linear) |*h, v| h.* = @bitCast(@as(f16, @floatCast(std.math.clamp(v, 0, std.math.floatMax(f16)))));
-        return upload(.{ .w = img.w, .h = img.h, .levels = chain.levels, .format = .RGBA16F, .bytes = std.mem.sliceAsBytes(halves) });
+        var t = upload(.{ .w = img.w, .h = img.h, .levels = chain.levels, .format = .RGBA16F, .bytes = std.mem.sliceAsBytes(halves) });
+        t.average = meanOf(base);
+        return t;
     }
     var w: c_int = 0;
     var h: c_int = 0;
@@ -44,7 +46,21 @@ pub fn texture(o: struct { bytes: []const u8, label: []const u8, srgb: bool, mip
     const uh: u32 = @intCast(h);
     const rgba = px[0 .. @as(usize, uw) * uh * 4];
     const format: sg.PixelFormat = if (o.srgb) .SRGB8A8 else .RGBA8;
-    if (!o.mips) return upload(.{ .w = uw, .h = uh, .levels = 1, .format = format, .bytes = rgba });
+    if (!o.mips) {
+        var lut: [256]f32 = undefined;
+        for (&lut, 0..) |*v, b| {
+            const unit = @as(f32, @floatFromInt(b)) / 255;
+            v.* = if (o.srgb) srgbToLinear(unit) else unit;
+        }
+        var sum: [3]f64 = .{ 0, 0, 0 };
+        for (rgba, 0..) |b, i| {
+            if (i % 4 != 3) sum[i % 4] += lut[b];
+        }
+        const n: f64 = @floatFromInt(@max(rgba.len / 4, 1));
+        var t = upload(.{ .w = uw, .h = uh, .levels = 1, .format = format, .bytes = rgba });
+        t.average = .{ @floatCast(sum[0] / n), @floatCast(sum[1] / n), @floatCast(sum[2] / n) };
+        return t;
+    }
     const base = alloc.alloc(f32, rgba.len) catch return null;
     defer alloc.free(base);
     for (base, rgba, 0..) |*v, b, i| {
@@ -60,7 +76,19 @@ pub fn texture(o: struct { bytes: []const u8, label: []const u8, srgb: bool, mip
         const unit = if (o.srgb and i % 4 != 3) linearToSrgb(v) else v;
         b.* = @intFromFloat(@round(std.math.clamp(unit, 0, 1) * 255));
     }
-    return upload(.{ .w = uw, .h = uh, .levels = chain.levels, .format = format, .bytes = bytes });
+    var t = upload(.{ .w = uw, .h = uh, .levels = chain.levels, .format = format, .bytes = bytes });
+    t.average = meanOf(base);
+    return t;
+}
+
+fn meanOf(rgba: []const f32) [3]f32 {
+    var sum: [3]f64 = .{ 0, 0, 0 };
+    var i: usize = 0;
+    while (i + 3 < rgba.len) : (i += 4) {
+        for (0..3) |k| sum[k] += rgba[i + k];
+    }
+    const n: f64 = @floatFromInt(@max(rgba.len / 4, 1));
+    return .{ @floatCast(sum[0] / n), @floatCast(sum[1] / n), @floatCast(sum[2] / n) };
 }
 
 const Chain = struct {

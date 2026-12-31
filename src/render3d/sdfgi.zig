@@ -12,7 +12,8 @@
 //! and new bounds dirty, a moved grid the slab it uncovered), and one compute thread per triangle writes its
 //! albedo (base colour times the average of the base colour texture, none for metal), normal and emission
 //! into every cell it overlaps. Skinned meshes, blended primitives and `.dynamic` or `.disabled` meshes
-//! never go in.
+//! never go in. The level 0 triangles of a visible terrain's chunks go in as patches, each with the colour of
+//! its vertices; a chunk whose triangles, colours or transform changed marks its old and new bounds dirty.
 //!
 //! Distance field. After the cells of a cascade changed, jump flooding finds the nearest solid cell of
 //! every cell; the field holds the distance to it in cells and the offset to it.
@@ -114,6 +115,22 @@ pub const Static = struct {
     effect: u16,
 };
 
+/// Triangles the voxels are made of that are not a model's: a chunk of a terrain. They give off no light.
+pub const Patch = struct {
+    id: u63,
+    /// Differs whenever the triangles or their colours changed since a frame that had the patch.
+    version: u64,
+    world: Mat4,
+    /// The box of the triangles in the world.
+    bounds: Aabb,
+    positions: []const Vec3,
+    /// The linear colour that bounces off each position, 255 for 1.
+    albedo: []const [4]u8,
+    /// Three per triangle, counter-clockwise on its front, each counted from `first_vertex`.
+    indices: []const u32,
+    first_vertex: u32,
+};
+
 pub const Sky = struct {
     /// 0 two colours, 1 image, 2 flat colour, 3 none.
     mode: u8 = 0,
@@ -135,6 +152,7 @@ pub const Run = struct {
     env: *const envm.Environment,
     cam_pos: Vec3,
     statics: []const Static,
+    patches: []const Patch,
     models: assets.Table,
     lights: []const lights_mod.Packed,
     sun_dir: ?Vec3,
@@ -581,11 +599,12 @@ const Img = struct {
 };
 
 const Entry = struct {
-    asset: assets.Handle,
-    effect: u16,
+    asset: assets.Handle = assets.invalid,
+    effect: u16 = 0,
+    version: u64 = 0,
     rows: [12]f32,
     bounds: Aabb,
-    seen: bool,
+    seen: bool = true,
 };
 
 const Box = struct { lo: [3]i32, hi: [3]i32 };
@@ -639,7 +658,7 @@ const Set = struct {
     ctl_stride: i32 = 0,
     ctl: std.ArrayList([4]u8) = .empty,
     casc: [max_cascades]Cascade = @splat(.{}),
-    table: std.AutoHashMapUnmanaged(u32, Entry) = .empty,
+    table: std.AutoHashMapUnmanaged(u64, Entry) = .empty,
     dirty: std.ArrayList(Aabb) = .empty,
     tri_data: std.ArrayList([16]f32) = .empty,
     light_hash: u64 = 0,
@@ -653,6 +672,21 @@ const Set = struct {
     warned_tris: bool = false,
     /// What the lit passes read this frame.
     look: Lookup = undefined,
+
+    fn track(s: *Set, key: u64, now: Entry) void {
+        if (s.table.getPtr(key)) |e| {
+            if (e.asset == now.asset and e.effect == now.effect and e.version == now.version and std.mem.eql(f32, &e.rows, &now.rows)) {
+                e.seen = true;
+                return;
+            }
+            s.dirty.append(alloc, e.bounds) catch @panic("oom");
+            s.dirty.append(alloc, now.bounds) catch @panic("oom");
+            e.* = now;
+        } else {
+            s.dirty.append(alloc, now.bounds) catch @panic("oom");
+            s.table.put(alloc, key, now) catch @panic("oom");
+        }
+    }
 
     fn bytes(s: *const Set) usize {
         var n: usize = 0;
@@ -820,29 +854,16 @@ fn cellSize(cell0: f32, c: usize) f32 {
 
 // ------------------------------------------------------------------------------ the statics
 
-/// Compares the statics with what the last frame voxelised; what changed marks its bounds dirty.
 fn trackStatics(s: *Set, r: *const Run) void {
     var it = s.table.valueIterator();
     while (it.next()) |e| e.seen = false;
     for (r.statics) |st| {
         const a = r.models.get(st.asset);
         if (a.skinned()) continue;
-        const rows = st.world.rows3x4();
-        const bounds = a.model.bounds.transformed(st.world);
-        if (s.table.getPtr(st.id)) |e| {
-            if (e.asset == st.asset and e.effect == st.effect and std.mem.eql(f32, &e.rows, &rows)) {
-                e.seen = true;
-                continue;
-            }
-            s.dirty.append(alloc, e.bounds) catch @panic("oom");
-            s.dirty.append(alloc, bounds) catch @panic("oom");
-            e.* = .{ .asset = st.asset, .effect = st.effect, .rows = rows, .bounds = bounds, .seen = true };
-        } else {
-            s.dirty.append(alloc, bounds) catch @panic("oom");
-            s.table.put(alloc, st.id, .{ .asset = st.asset, .effect = st.effect, .rows = rows, .bounds = bounds, .seen = true }) catch @panic("oom");
-        }
+        s.track(st.id, .{ .asset = st.asset, .effect = st.effect, .rows = st.world.rows3x4(), .bounds = a.model.bounds.transformed(st.world) });
     }
-    var gone: std.ArrayList(u32) = .empty;
+    for (r.patches) |pa| s.track(@as(u64, 1) << 63 | pa.id, .{ .version = pa.version, .rows = pa.world.rows3x4(), .bounds = pa.bounds });
+    var gone: std.ArrayList(u64) = .empty;
     defer gone.deinit(alloc);
     var it2 = s.table.iterator();
     while (it2.next()) |kv| if (!kv.value_ptr.seen) {
@@ -890,8 +911,6 @@ fn boxOf(c: *const Cascade, d: Dims, cs: f32, b: Aabb) ?Box {
     return out;
 }
 
-/// Appends the world space triangles of the statics that touch `region` to `s.tri_data`, in the layout the
-/// voxeliser reads (see `sdfgi.glsl`). Returns how many.
 fn gatherTriangles(s: *Set, r: *const Run, region: Aabb) u32 {
     const first = s.tri_data.items.len;
     for (r.statics) |st| {
@@ -937,6 +956,43 @@ fn gatherTriangles(s: *Set, r: *const Run, region: Aabb) u32 {
                     }) catch @panic("oom");
                 }
             }
+        }
+    }
+    for (r.patches) |pa| {
+        const wb = pa.bounds;
+        if (wb.max.x < region.min.x or wb.min.x > region.max.x) continue;
+        if (wb.max.y < region.min.y or wb.min.y > region.max.y) continue;
+        if (wb.max.z < region.min.z or wb.min.z > region.max.z) continue;
+        const flip = det3(pa.world) < 0;
+        var t: usize = 0;
+        while (t + 2 < pa.indices.len) : (t += 3) {
+            const ia = pa.first_vertex + pa.indices[t];
+            const ib = pa.first_vertex + pa.indices[t + (if (flip) @as(usize, 2) else 1)];
+            const ic = pa.first_vertex + pa.indices[t + (if (flip) @as(usize, 1) else 2)];
+            const p0 = pa.world.transformPoint(pa.positions[ia]);
+            const p1 = pa.world.transformPoint(pa.positions[ib]);
+            const p2 = pa.world.transformPoint(pa.positions[ic]);
+            const lo = p0.min(p1).min(p2);
+            const hi = p0.max(p1).max(p2);
+            if (hi.x < region.min.x or lo.x > region.max.x or hi.y < region.min.y or lo.y > region.max.y or hi.z < region.min.z or lo.z > region.max.z) continue;
+            if (s.tri_data.items.len - first >= max_tris) {
+                if (!s.warned_tris) {
+                    s.warned_tris = true;
+                    log.warn("sdfgi: more than {d} triangles in the cells to fill, the rest are left out\n", .{max_tris});
+                }
+                return @intCast(s.tri_data.items.len - first);
+            }
+            var col: [3]f32 = undefined;
+            for (&col, 0..) |*c, k| {
+                const sum = @as(f32, @floatFromInt(pa.albedo[ia][k])) + @as(f32, @floatFromInt(pa.albedo[ib][k])) + @as(f32, @floatFromInt(pa.albedo[ic][k]));
+                c.* = sum / (3 * 255);
+            }
+            s.tri_data.append(alloc, .{
+                p0.x, p0.y, p0.z, col[0],
+                p1.x, p1.y, p1.z, col[1],
+                p2.x, p2.y, p2.z, col[2],
+                0,    0,    0,    0,
+            }) catch @panic("oom");
         }
     }
     return @intCast(s.tri_data.items.len - first);

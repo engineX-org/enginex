@@ -9,6 +9,9 @@
 // A vertex stage that moves vertices defines `vec3 enginex_displace(vec3 world_pos, vec3 world_normal, float time)`
 // in a block of its own and has two more vertex stages: `#define ENGINEX_DEPTH` and `#define ENGINEX_VELOCITY`, each
 // followed by its block and `@include_block enginex_vs`, paired with `enginex_fs_depth` and `enginex_fs_velocity`.
+// The velocity stage moves last frame's position with the same function, unless it also has
+// `#define ENGINEX_DISPLACE_PREV` and its block defines `vec3 enginex_displace_prev(vec3 world_pos, vec3 world_normal,
+// float time)` for a motion that depends on more of last frame than `time.y`.
 @include enginex/fog.glsl
 @include enginex/shadow_filter.glsl
 @include enginex/fade.glsl
@@ -88,7 +91,11 @@ void main() {
 void main() {
     vec3 n = enginex_world_normal();
     vec4 wc = vec4(enginex_displace(enginex_world_pos(), n, time.x), 1.0);
+#ifdef ENGINEX_DISPLACE_PREV
+    vec4 wp = vec4(enginex_displace_prev(enginex_rows(prev0, prev1, prev2, ppos), n, time.y), 1.0);
+#else
     vec4 wp = vec4(enginex_displace(enginex_rows(prev0, prev1, prev2, ppos), n, time.y), 1.0);
+#endif
     gl_Position = view_proj * wc;
     vec4 c = cur_vp * wc;
     vec4 q = prev_vp * wp;
