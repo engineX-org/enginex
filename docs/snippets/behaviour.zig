@@ -39,10 +39,10 @@ fn spawnSeed(world: *e.ecs.World, at: e.math.Vec2) e.ecs.Entity {
         Transform2D{ .pos = at },
         physics2d.Body2D{ .kind = .static },
         Collider2D{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
-        behaviour.OnTouch{
+        behaviour.OnTouch{ .rules = .init(&.{.{
             .other_has = e.scene.nameOf(Player),
             .actions = .init(&.{.{ .destroy = .{} }}),
-        },
+        }}) },
     });
 }
 // ANCHOR_END: spawn
@@ -53,13 +53,13 @@ fn spawnPlate(world: *e.ecs.World, door: e.ecs.Entity) e.ecs.Entity {
         Transform2D{},
         physics2d.Body2D{ .kind = .static },
         Collider2D{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true },
-        behaviour.OnTouch{
+        behaviour.OnTouch{ .rules = .init(&.{.{
             .other_has = e.scene.nameOf(Player),
             .actions = .init(&.{
                 .{ .tween = .{ .target = .entity, .entity = door, .path = "Transform2D.pos.y", .to = .of(-64), .seconds = 0.5, .ease = .out_quad } },
                 .{ .set = .{ .target = .entity, .entity = door, .path = "Door.open", .to = .of(true) } },
             }),
-        },
+        }}) },
     });
 }
 // ANCHOR_END: plate
@@ -75,6 +75,17 @@ fn spawnLever(world: *e.ecs.World, door: e.ecs.Entity) e.ecs.Entity {
     });
 }
 // ANCHOR_END: lever
+
+// ANCHOR: spawner
+fn spawnSpawner(world: *e.ecs.World, at: e.math.Vec2) e.ecs.Entity {
+    const puff: behaviour.Action = .{ .spawn = .{ .prefab = "prefabs/puff.scene" } };
+    return world.spawn(.{
+        Transform2D{ .pos = at },
+        behaviour.OnStart{ .rules = .init(&.{.{ .actions = .init(&.{puff}) }}) },
+        behaviour.OnTimer{ .rules = .init(&.{.{ .seconds = 0.5, .times = 0, .clock = .unscaled, .actions = .init(&.{puff}) }}) },
+    });
+}
+// ANCHOR_END: spawner
 
 // ANCHOR: own_world
 fn update(world: *e.ecs.World, scenes: *e.scene.Scenes, dt: f32) void {
@@ -103,6 +114,7 @@ const files = [_]e.scene.EmbeddedFile{
     .{ .path = "anim/plate.anim2d", .bytes = @embedFile("behaviour_plate.anim2d") },
     .{ .path = "scenes/goal.scene", .bytes = @embedFile("behaviour_goal.scene") },
     .{ .path = "scenes/triggers.scene", .bytes = @embedFile("behaviour_triggers.scene") },
+    .{ .path = "scenes/time.scene", .bytes = @embedFile("behaviour_time.scene") },
     .{ .path = "anim/open.timeline", .bytes = @embedFile("behaviour_open.timeline") },
     .{ .path = "anim/walker.anim2d", .bytes = @embedFile("behaviour_walker.anim2d") },
     .{ .path = "prefabs/puff.scene", .bytes = ".{ .version = 1, .components = .{ .Transform2D = .{}, .Door = .{ .open = true } } }" },
@@ -238,4 +250,38 @@ test "rules: the door of the page's scene opens by its timeline when the player 
     defer own.world.deinit();
     own.lendActions();
     try std.testing.expectEqual(@as(usize, 0), own.world.resource(e.input.Actions).?.find("use").?.index);
+}
+
+fn puffCount(w: *e.ecs.World) usize {
+    return w.query(.{ Transform2D, Door }).count();
+}
+
+test "rules: the spawner of the page's scene spawns its prefab when the scene starts and every half second, and goes after two seconds with its timers; the pad opens the door while the player touches it and shuts it when the player leaves; a spawner made in code goes on in real time while the world is paused" {
+    var h = try e.app.Harness(Game).initScene(gpa, options, "scenes/time.scene");
+    defer h.deinit();
+    const w = h.ctx.world;
+    const loaded = h.ctx.scenes.first().?;
+    const door = w.get(Door, loaded.find(3).?).?;
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 1), puffCount(w));
+    h.tick(2);
+    try std.testing.expect(door.open);
+    h.tick(26);
+    try std.testing.expectEqual(@as(usize, 1), puffCount(w));
+    try std.testing.expect(!door.open);
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 2), puffCount(w));
+    h.tick(150);
+    try std.testing.expect(!w.isAlive(loaded.find(1).?));
+    try std.testing.expectEqual(@as(usize, 5), puffCount(w));
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{e.timer.Timer}).count());
+
+    w.pause(&.{.game});
+    _ = spawnSpawner(w, e.math.v2(0, 200));
+    h.tick(60);
+    try std.testing.expectEqual(@as(usize, 7), puffCount(w));
+    w.unpause();
+    h.tick(1);
+    try std.testing.expectEqual(@as(usize, 8), puffCount(w));
+    try std.testing.expectEqual(@as(usize, 0), e.report.of(w).total);
 }

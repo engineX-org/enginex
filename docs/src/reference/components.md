@@ -941,6 +941,7 @@ Waits `seconds`, then sends `Fired`, `times` times in all (0: until cancelled).
 | `times` | u32 | `1` | How many times it fires before it ends. 0 fires until it is cancelled. |
 | `clock` | Clock (`.scaled`, `.unscaled`) | `.scaled` |  |
 | `tag` | u32 | `0` | A number of the game's, handed back in `Fired`. |
+| `send` | bool | `true` | False keeps the firings out of `ecs.Events(Fired)`: the code that made the timer asks `Timers.firedCount`. The timers of the `behaviour.OnTimer` rules are made so, and a game's readers never see them. |
 | `id` | u32 | `0` | What `Timers.cancel` takes. `Timers.after` sets it. A timer from a scene without one gets the next free id, in the order the timers were made, when the step first sees it; read it back from the component. |
 | `elapsed` | f64 | `0` | Seconds seen since the start or the last firing. |
 | `fired` | u32 | `0` | How many times it has fired. |
@@ -1037,12 +1038,11 @@ A tag with no fields: write `.{}`.
 
 ## OnTouch
 
-Runs its actions when another entity starts to touch this one: a trigger enter or a collision enter, in 2D or 3D. The entity needs a body and a collider.
+Rules that each run their actions when another entity starts to touch this one, or stops: a trigger or a collision, in 2D or 3D. The entity needs a body and a collider.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `other_has` | string | `""` | The touch counts only when the other entity has the component of this name. Empty: any entity. |
-| `actions` | list of at most 4 Action (`.destroy`, `.set`, `.tween`, `.play_timeline`, `.play_clip`, `.spawn`, `.play_sound`, `.change_scene`) | `.{}` | Run in order. |
+| `rules` | list of at most 4 Rule | `.{}` | Each runs on its own touch, in order. Several can have the same `on`. |
 
 ## OnAction
 
@@ -1059,3 +1059,22 @@ Rules that each run their actions when an animation of this entity sends an even
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `rules` | list of at most 4 Rule | `.{}` | Each runs on its own event, in order. Several can name one event. |
+
+## OnStart
+
+Rules that each run their actions once, when the entity is loaded with its scene or spawned: in the first update of the world that has the entity, after the systems of `.update`. A rule has no other entity.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `rules` | list of at most 4 Rule | `.{}` | Run in order. |
+| `ran` | bool | `false` | The rules have run. A scene saved after that holds it, so `scene.reload` and a load of that file do not run them again. |
+
+## OnTimer
+
+Rules that each run their actions after a wait, once or again and again. Each rule has a `timer.Timer` of its own, which starts in the first update of the world that has the entity and ends with the entity or the component. A rule runs in the tick its timer fires, in `.update`, in the set `.time`, and has no other entity. The timers send no `timer.Fired`.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `rules` | list of at most 4 Rule | `.{}` | Each waits on its own. |
+| `timers` | [4]u32 | `.{ 0, 0, 0, 0 }` | The id of the timer of each rule, 0 before it starts. A scene saved while the game runs holds it. |
+| `runs` | [4]u32 | `.{ 0, 0, 0, 0 }` | How many times each rule has run. A scene saved while the game runs holds it, so a loaded rule runs only the times it has left. |

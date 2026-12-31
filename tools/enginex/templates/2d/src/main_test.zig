@@ -66,7 +66,7 @@ test "a touch rule tweens a field of the entity it touches, as the game installs
     defer h.deinit();
     h.reload(
         \\.{ .version = 1, .entities = .{
-        \\    .{ .id = 1, .name = "pad", .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .static }, .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true }, .OnTouch = .{ .actions = .{ .{ .tween = .{ .target = .other, .path = "Mover.speed", .to = .{ .float = 500 }, .seconds = 0.5 } } } } } },
+        \\    .{ .id = 1, .name = "pad", .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .static }, .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .pickup, .is_trigger = true }, .OnTouch = .{ .rules = .{ .{ .actions = .{ .{ .tween = .{ .target = .other, .path = "Mover.speed", .to = .{ .float = 500 }, .seconds = 0.5 } } } } } } } },
         \\    .{ .id = 2, .name = "player", .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .kinematic }, .Collider2D = .{ .shape = .{ .circle = 20 }, .layer = .player }, .Mover = .{} } },
         \\} }
     );

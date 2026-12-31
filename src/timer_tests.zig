@@ -311,3 +311,37 @@ test "timer: timers loaded from a scene get distinct ids, so one can be cancelle
     try std.testing.expectEqual(@as(usize, 1), n);
     try std.testing.expectEqual(@as(u32, 2), tags[0]);
 }
+
+const Watch = struct {
+    id: u32 = 0,
+    most: u32 = 0,
+    ticks: u32 = 0,
+
+    fn look(watch: ecs.ResMut(Watch), timers: ecs.Res(timer.Timers)) void {
+        const n = timers.get().firedCount(watch.get().id) orelse return;
+        watch.get().most = @max(watch.get().most, n);
+        watch.get().ticks += 1;
+    }
+};
+
+test "timer: a timer made with send off sends no Fired; a system after the step reads how often it fired, on each tick until the one it ends in" {
+    var f = try Fx.create(.{ .gpa = alloc });
+    defer f.destroy();
+    f.world.insertResource(Watch{});
+    f.world.addSystemIn(.update, .game, "look", Watch.look);
+    f.world.resource(Watch).?.id = f.timers().after(.{ .seconds = 0.25, .times = 2, .tag = 1, .send = false });
+    _ = f.timers().after(.{ .seconds = 0.25, .tag = 2 });
+    var quiet: usize = 0;
+    var loud: usize = 0;
+    for (0..60) |_| {
+        f.step();
+        quiet += firedWith(f.last, 1);
+        loud += firedWith(f.last, 2);
+    }
+    try std.testing.expectEqual(@as(usize, 0), quiet);
+    try std.testing.expectEqual(@as(usize, 1), loud);
+    try std.testing.expectEqual(@as(u32, 2), f.world.resource(Watch).?.most);
+    try std.testing.expectEqual(@as(u32, 30), f.world.resource(Watch).?.ticks);
+    try std.testing.expectEqual(@as(usize, 0), f.world.query(.{timer.Timer}).count());
+    try std.testing.expectEqual(@as(?u32, null), f.timers().firedCount(f.world.resource(Watch).?.id));
+}

@@ -12,6 +12,7 @@ const profile = @import("profile.zig");
 const report = @import("report.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
+const timer = @import("timer.zig");
 const transform = @import("transform.zig");
 const physics3d = if (profile.has3d) @import("physics3d/physics3d.zig") else struct {};
 
@@ -53,7 +54,7 @@ pub fn Rules(comptime dim: Dim) type {
         }
 
         fn seed(comptime id: u32, comptime x: f32, comptime rule: []const u8) []const u8 {
-            return entity(id, x, ".layer = .seed, .is_trigger = true }, .Body" ++ d ++ " = .{ .kind = .static }, .OnTouch = " ++ rule);
+            return entity(id, x, ".layer = .seed, .is_trigger = true }, .Body" ++ d ++ " = .{ .kind = .static }, .OnTouch = .{ .rules = .{ " ++ rule ++ " } }");
         }
 
         fn mover(comptime id: u32, comptime x: f32, comptime more: []const u8) []const u8 {
@@ -131,11 +132,44 @@ pub fn Rules(comptime dim: Dim) type {
         }
 
         pub fn collision() !void {
-            var h = try start(comptime entity(1, 1, ".layer = .seed }, .Body" ++ d ++ " = .{ .kind = .static }, .OnTouch = .{ .actions = .{ .{ .destroy = .{ .target = .other } } } }") ++
+            var h = try start(comptime entity(1, 1, ".layer = .seed }, .Body" ++ d ++ " = .{ .kind = .static }, .OnTouch = .{ .rules = .{ .{ .actions = .{ .{ .destroy = .{ .target = .other } } } } } }") ++
                 entity(2, 0, ".layer = .mover }, .Body" ++ d ++ " = .{ .velocity = " ++ vec(3) ++ " }"));
             defer h.deinit();
             h.tick(60);
             try std.testing.expect(alive(&h, 1) and !alive(&h, 2));
+        }
+
+        pub fn leaving() !void {
+            const rules = std.fmt.comptimePrint(".{{ .other_has = \"Player\", .actions = .{{ .{{ .spawn = .{{ .prefab = \"puff.scene\", .offset = .{{ 0, {d}, 0 }} }} }} }} }}, " ++
+                ".{{ .on = .exit, .other_has = \"Player\", .actions = .{{ .{{ .spawn = .{{ .target = .other, .prefab = \"puff.scene\" }} }} }} }}", .{0.5 * unit});
+            var h = try start(comptime seed(1, 1, rules) ++ mover(2, 0, ", .Player = .{}") ++ mover(3, -1, ""));
+            defer h.deinit();
+            const w = h.ctx.world;
+            var entered: usize = 0;
+            var left: usize = 0;
+            var first_exit: u32 = 0;
+            for (1..121) |tick| {
+                h.tick(1);
+                entered = 0;
+                left = 0;
+                var it = w.query(.{ecs.With(Puff)}).chunks();
+                while (it.next()) |ch| for (ch.entities()) |e| {
+                    const p = at(w, e);
+                    if (p[1] == 0.5) {
+                        entered += 1;
+                    } else {
+                        left += 1;
+                        try std.testing.expect(p[0] > 1.1 and p[0] < 1.4);
+                    }
+                };
+                try std.testing.expect(left <= entered);
+                if (left == 1 and first_exit == 0) first_exit = @intCast(tick);
+            }
+            try std.testing.expectEqual(@as(usize, 1), entered);
+            try std.testing.expectEqual(@as(usize, 1), left);
+            try std.testing.expect(first_exit > 20 and first_exit < 40);
+            try std.testing.expect(at(w, h.ctx.scenes.first().?.find(3).?)[0] > 1.2);
+            try std.testing.expectEqual(@as(usize, 0), report.of(w).total);
         }
 
         pub fn unknown() !void {
@@ -166,6 +200,10 @@ test "behaviour: 2D: a touch spawns a prefab at the rule's entity plus the offse
     try Rules(.@"2d").spawning();
 }
 
+test "behaviour: 2D: an exit rule runs once when the player stops touching the seed, after the enter rule, with the player as its other entity; an entity without the component runs neither" {
+    try Rules(.@"2d").leaving();
+}
+
 test "behaviour: twenty rules that each name another missing component are reported once each, however long they touch" {
     const R = Rules(.@"2d");
     comptime var entities: []const u8 = R.entity(100, 1, ".layer = .mover }, .Body2D = .{ .kind = .kinematic }");
@@ -182,7 +220,7 @@ const SceneGame = struct {
     pub const components = .{Player};
 };
 
-const seed_prefab = ".{ .version = 1, .components = .{ .OnTouch = .{ .other_has = \"Player\", .actions = .{ .{ .destroy = .{} }, .{ .destroy = .{ .target = .other } } } } } }";
+const seed_prefab = ".{ .version = 1, .components = .{ .OnTouch = .{ .rules = .{ .{ .other_has = \"Player\", .actions = .{ .{ .destroy = .{} }, .{ .destroy = .{ .target = .other } } } } } } } }";
 
 const rules_scene =
     \\.{
@@ -192,7 +230,7 @@ const rules_scene =
     \\            .id = 1,
     \\            .name = "seed",
     \\            .components = .{
-    \\                .OnTouch = .{ .other_has = "Player", .actions = .{ .{ .destroy = .{ .target = .self, .entity = null } } } },
+    \\                .OnTouch = .{ .rules = .{ .{ .on = .enter, .other_has = "Player", .actions = .{ .{ .destroy = .{ .target = .self, .entity = null } } } } } },
     \\            },
     \\        },
     \\        .{
@@ -200,7 +238,7 @@ const rules_scene =
     \\            .name = "trap",
     \\            .prefab = "seed.scene",
     \\            .components = .{
-    \\                .OnTouch = .{ .actions = .{ .{ .destroy = .{ .target = .self, .entity = null } }, .{ .destroy = .{ .target = .self, .entity = null } } } },
+    \\                .OnTouch = .{ .rules = .{ .{ .on = .enter, .other_has = "Player", .actions = .{ .{ .destroy = .{ .target = .self, .entity = null } }, .{ .destroy = .{ .target = .self, .entity = null } } } } } },
     \\            },
     \\        },
     \\        .{
@@ -214,7 +252,7 @@ const rules_scene =
     \\
 ;
 
-test "behaviour: a scene with rules is saved as it was read, and a prefab instance that overrides one action saves only its actions" {
+test "behaviour: a scene with rules is saved as it was read, and a prefab instance that overrides one action saves its rules" {
     var h = try app.Harness(SceneGame).init(std.testing.allocator, .{
         .name = "behaviour-test",
         .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = rules_scene }, .{ .path = "seed.scene", .bytes = seed_prefab } },
@@ -222,7 +260,7 @@ test "behaviour: a scene with rules is saved as it was read, and a prefab instan
         .audio = false,
     });
     defer h.deinit();
-    const trap = h.ctx.world.get(behaviour.OnTouch, h.ctx.scenes.first().?.find(2).?).?;
+    const trap = h.ctx.world.get(behaviour.OnTouch, h.ctx.scenes.first().?.find(2).?).?.rules.slice()[0];
     try std.testing.expectEqualStrings("Player", trap.other_has);
     try std.testing.expectEqualSlices(behaviour.Action, &.{ .{ .destroy = .{} }, .{ .destroy = .{} } }, trap.actions.slice());
     const saved = try h.saveScene(std.testing.allocator);
@@ -262,7 +300,7 @@ fn Doors(comptime with_anim: bool) type {
 
         fn plate(comptime id: u32, comptime x: f32, comptime actions: []const u8) []const u8 {
             return std.fmt.comptimePrint("    .{{ .id = {d}, .name = \"plate\", .components = .{{ .Transform2D = .{{ .pos = .{{ {d}, 0 }} }}, .Body2D = .{{ .kind = .static }}, .Collider2D = .{{ .shape = .{{ .circle = 10 }}, .layer = .seed, .is_trigger = true }}, " ++
-                ".Sprite2D = .{{ .texture = \"art/plate.png\" }}, .SpriteAnimator2D = .{{ .sheet = \"anim/plate.anim2d\", .clip = \"idle\" }}, .OnTouch = .{{ .other_has = \"Player\", .actions = .{{ {s} }} }} }} }},\n", .{ id, x, actions });
+                ".Sprite2D = .{{ .texture = \"art/plate.png\" }}, .SpriteAnimator2D = .{{ .sheet = \"anim/plate.anim2d\", .clip = \"idle\" }}, .OnTouch = .{{ .rules = .{{ .{{ .other_has = \"Player\", .actions = .{{ {s} }} }} }} }} }} }},\n", .{ id, x, actions });
         }
 
         const player = "    .{ .id = 9, .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .kinematic, .velocity = .{ 300, 0 } }, .Collider2D = .{ .shape = .{ .circle = 10 }, .layer = .mover }, .Player = .{}, .Door = .{} } },\n";
@@ -411,7 +449,7 @@ const actions_scene =
     \\            .id = 1,
     \\            .name = "plate",
     \\            .components = .{
-    \\                .OnTouch = .{ .actions = .{ .{ .set = .{ .target = .other, .entity = null, .path = "Door.open", .to = .{ .@"bool" = true } } }, .{ .tween = .{ .target = .entity, .entity = 2, .path = "Door.height", .to = .{ .float = 3 }, .seconds = 0.5, .ease = .out_quad } }, .{ .play_timeline = .{ .target = .entity, .entity = 2 } }, .{ .play_clip = .{ .target = .self, .entity = null, .clip = "pressed" } } } },
+    \\                .OnTouch = .{ .rules = .{ .{ .on = .enter, .other_has = "", .actions = .{ .{ .set = .{ .target = .other, .entity = null, .path = "Door.open", .to = .{ .@"bool" = true } } }, .{ .tween = .{ .target = .entity, .entity = 2, .path = "Door.height", .to = .{ .float = 3 }, .seconds = 0.5, .ease = .out_quad } }, .{ .play_timeline = .{ .target = .entity, .entity = 2 } }, .{ .play_clip = .{ .target = .self, .entity = null, .clip = "pressed" } } } } } },
     \\            },
     \\        },
     \\        .{
@@ -435,7 +473,7 @@ test "behaviour: a scene with every field and animation action is saved as it wa
         .audio = false,
     });
     defer h.deinit();
-    const rule = h.ctx.world.get(behaviour.OnTouch, D.find(&h, 1)).?;
+    const rule = h.ctx.world.get(behaviour.OnTouch, D.find(&h, 1)).?.rules.slice()[0];
     try std.testing.expect(rule.actions.slice()[1].tween.entity.eql(D.find(&h, 2)));
     try std.testing.expect(rule.actions.slice()[2].play_timeline.entity.eql(D.find(&h, 2)));
     const saved = try h.saveScene(std.testing.allocator);
@@ -535,7 +573,7 @@ const Stage = struct {
 
     fn plate(comptime id: u32, comptime x: f32, comptime actions: []const u8) []const u8 {
         return std.fmt.comptimePrint("    .{{ .id = {d}, .name = \"plate\", .components = .{{ .Transform2D = .{{ .pos = .{{ {d}, 0 }} }}, .Body2D = .{{ .kind = .static }}, .Collider2D = .{{ .shape = .{{ .circle = 10 }}, .layer = .seed, .is_trigger = true }}, " ++
-            ".OnTouch = .{{ .other_has = \"Player\", .actions = .{{ {s} }} }} }} }},\n", .{ id, x, actions });
+            ".OnTouch = .{{ .rules = .{{ .{{ .other_has = \"Player\", .actions = .{{ {s} }} }} }} }} }} }},\n", .{ id, x, actions });
     }
 
     const player = "    .{ .id = 9, .components = .{ .Transform2D = .{}, .Body2D = .{ .kind = .kinematic, .velocity = .{ 300, 0 } }, .Collider2D = .{ .shape = .{ .circle = 10 }, .layer = .mover }, .Player = .{} } },\n";
@@ -662,7 +700,7 @@ const world_actions_scene =
     \\            .id = 1,
     \\            .name = "goal",
     \\            .components = .{
-    \\                .OnTouch = .{ .actions = .{ .{ .spawn = .{ .target = .other, .entity = null, .prefab = "puff.scene", .offset = .{ 0, -16, 0 } } }, .{ .play_sound = .{ .target = .entity, .entity = 2, .sound = "sfx/level.wav", .volume_db = -6, .pitch = 1, .bus = .sfx, .positional = true, .min_distance = 64, .max_distance = null, .rolloff = .linear } }, .{ .change_scene = .{ .scene = "two.scene" } } } },
+    \\                .OnTouch = .{ .rules = .{ .{ .on = .enter, .other_has = "", .actions = .{ .{ .spawn = .{ .target = .other, .entity = null, .prefab = "puff.scene", .offset = .{ 0, -16, 0 } } }, .{ .play_sound = .{ .target = .entity, .entity = 2, .sound = "sfx/level.wav", .volume_db = -6, .pitch = 1, .bus = .sfx, .positional = true, .min_distance = 64, .max_distance = null, .rolloff = .linear } }, .{ .change_scene = .{ .scene = "two.scene" } } } } } },
     \\            },
     \\        },
     \\        .{
@@ -684,7 +722,7 @@ test "behaviour: a scene with a spawn, a play_sound and a change_scene action is
     });
     defer h.deinit();
     const loaded = h.ctx.scenes.first().?;
-    const actions = h.ctx.world.get(behaviour.OnTouch, loaded.find(1).?).?.actions.slice();
+    const actions = h.ctx.world.get(behaviour.OnTouch, loaded.find(1).?).?.rules.slice()[0].actions.slice();
     try std.testing.expectEqual(behaviour.Target.other, actions[0].spawn.target);
     try std.testing.expectEqual(@as(f32, -16), actions[0].spawn.offset.y);
     try std.testing.expect(actions[1].play_sound.entity.eql(loaded.find(2).?));
@@ -702,6 +740,20 @@ const steps_sheet = ".{ .version = 1, .texture = \"art/plate.png\", .fps = 12, .
 const swing = ".{ .version = 1, .duration = 0.5, .tracks = .{ .{ .component = \"Door\", .field = \"height\", .keys = .{ .{ .t = 0, .value = .{ .float = 0 } }, .{ .t = 0.5, .value = .{ .float = 10 } } } } }, " ++
     ".events = .{ .{ .t = 0.1, .name = \"creak\" }, .{ .t = 0.3, .name = \"half\" } } }";
 
+const Wake = enum(u32) { respawn, blink };
+
+const Heard = struct {
+    respawn: u32 = 0,
+    blink: u32 = 0,
+
+    fn hear(heard: ecs.ResMut(Heard), in: ecs.EventReader(timer.Fired)) void {
+        for (in.read()) |f| switch (@as(Wake, @fromBackingInt(@intCast(f.tag)))) {
+            .respawn => heard.get().respawn += 1,
+            .blink => heard.get().blink += 1,
+        };
+    }
+};
+
 const Triggers = struct {
     pub const components = .{ physics2d.Layers(Layer).Collider2D, Player, Puff, Door };
 
@@ -713,6 +765,8 @@ const Triggers = struct {
         physics2d.install(ctx.world, .{ .layers = touch, .gravity = math.v2(0, 0) });
         anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
         behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
+        ctx.world.insertResource(Heard{});
+        ctx.world.addSystemIn(.update, .game, "hear", Heard.hear);
     }
 
     pub fn tick(g: *Triggers, ctx: *app.Ctx, _: f32) void {
@@ -728,6 +782,7 @@ const Triggers = struct {
                 .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\", .actions = .{ .use = .{ .{ .key = .E } }, .jump = .{ .{ .key = .SPACE } } } }" },
                 .{ .path = "main.scene", .bytes = ".{ .version = 1, .entities = .{\n" ++ entities ++ "} }" },
                 .{ .path = "puff.scene", .bytes = ".{ .version = 1, .components = .{ .Transform2D = .{}, .Puff = .{} } }" },
+                .{ .path = "bud.scene", .bytes = ".{ .version = 1, .components = .{ .Transform2D = .{}, .OnStart = .{ .rules = .{ .{ .actions = .{ .{ .spawn = .{ .prefab = \"puff.scene\", .offset = .{ 0, 50, 0 } } } } } } } } }" },
                 .{ .path = "anim/steps.anim2d", .bytes = steps_sheet },
                 .{ .path = "anim/swing.timeline", .bytes = swing },
             },
@@ -874,4 +929,115 @@ test "behaviour: a scene with input action rules and an animation event rule is 
     const saved = try h.saveScene(std.testing.allocator);
     defer std.testing.allocator.free(saved);
     try std.testing.expectEqualStrings(triggers_scene, saved);
+}
+
+test "behaviour: a timer rule runs on the tick its wait ends and a repeating one the times it names; a scene reload keeps the waits; in a pause a scaled rule waits and an unscaled one runs; the rules stop with their entity; a game system that switches on the tag of timer.Fired hears its own timer and none of the rules'" {
+    var h = try Triggers.start("    .{ .id = 1, .components = .{ .Transform2D = .{}, .OnTimer = .{ .rules = .{ " ++
+        ".{ .seconds = 0.5, .actions = .{ " ++ Triggers.puff ++ " } }, " ++
+        ".{ .seconds = 0.25, .times = 3, .actions = .{ .{ .spawn = .{ .prefab = \"puff.scene\", .offset = .{ 100, 0, 0 } } } } }, " ++
+        ".{ .seconds = 0.25, .times = 0, .clock = .unscaled, .actions = .{ .{ .spawn = .{ .prefab = \"puff.scene\", .offset = .{ 200, 0, 0 } } } } }, " ++
+        ".{ .seconds = 0.25, .times = 0, .actions = .{ .{ .spawn = .{ .prefab = \"puff.scene\", .offset = .{ 300, 0, 0 } } } } } } } } },\n");
+    defer h.deinit();
+    const w = h.ctx.world;
+    _ = w.resource(timer.Timers).?.after(.{ .seconds = 0.25, .tag = @backingInt(Wake.respawn) });
+    h.tick(14);
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
+    h.tick(1);
+    try std.testing.expectEqual([4]usize{ 0, 1, 1, 1 }, [4]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100), Triggers.puffsAt(&h, 200), Triggers.puffsAt(&h, 300) });
+    h.tick(5);
+    try scene.reload(w, h.ctx.prefabs, h.ctx.scenes.first().?, "main.scene", .{});
+    h.tick(9);
+    try std.testing.expectEqual([4]usize{ 0, 1, 1, 1 }, [4]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100), Triggers.puffsAt(&h, 200), Triggers.puffsAt(&h, 300) });
+    h.tick(1);
+    try std.testing.expectEqual([4]usize{ 1, 2, 2, 2 }, [4]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100), Triggers.puffsAt(&h, 200), Triggers.puffsAt(&h, 300) });
+    h.tick(15);
+    try std.testing.expectEqual([4]usize{ 1, 3, 3, 3 }, [4]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100), Triggers.puffsAt(&h, 200), Triggers.puffsAt(&h, 300) });
+
+    w.pause(&.{ .game, .anim, .physics });
+    h.tick(30);
+    try std.testing.expectEqual([4]usize{ 1, 3, 5, 3 }, [4]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100), Triggers.puffsAt(&h, 200), Triggers.puffsAt(&h, 300) });
+    w.unpause();
+    h.tick(14);
+    try std.testing.expectEqual(@as(usize, 3), Triggers.puffsAt(&h, 300));
+    h.tick(1);
+    try std.testing.expectEqual([4]usize{ 1, 3, 6, 4 }, [4]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100), Triggers.puffsAt(&h, 200), Triggers.puffsAt(&h, 300) });
+
+    w.destroy(h.ctx.scenes.first().?.find(1).?);
+    h.tick(60);
+    try std.testing.expectEqual(@as(usize, 14), w.query(.{ecs.With(Puff)}).count());
+    try std.testing.expectEqual(Heard{ .respawn = 1 }, w.resource(Heard).?.*);
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{timer.Timer}).count());
+    try std.testing.expectEqual(@as(usize, 0), report.of(w).total);
+}
+
+test "behaviour: a start rule runs once in the first tick of a loaded scene and once for each prefab a rule spawns, not again on a scene reload, and again when the scene is loaded anew" {
+    var h = try Triggers.start("    .{ .id = 1, .components = .{ .Transform2D = .{}, .OnStart = .{ .rules = .{ .{ .actions = .{ " ++ Triggers.puff ++ " } }, .{ .actions = .{ .{ .spawn = .{ .prefab = \"puff.scene\", .offset = .{ 100, 0, 0 } } } } } } } } },\n" ++
+        "    .{ .id = 2, .components = .{ .Transform2D = .{ .pos = .{ 400, 0 } }, .OnTimer = .{ .rules = .{ .{ .seconds = 0.1, .times = 2, .actions = .{ .{ .spawn = .{ .prefab = \"bud.scene\" } } } } } } } },\n");
+    defer h.deinit();
+    const w = h.ctx.world;
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
+    h.tick(1);
+    try std.testing.expectEqual([2]usize{ 1, 1 }, [2]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100) });
+    h.tick(59);
+    try std.testing.expectEqual(@as(usize, 2), w.query(.{behaviour.OnStart}).count() - 1);
+    try std.testing.expectEqual([3]usize{ 1, 1, 2 }, [3]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100), Triggers.puffsAt(&h, 400) });
+    try scene.reload(w, h.ctx.prefabs, h.ctx.scenes.first().?, "main.scene", .{});
+    h.tick(30);
+    try std.testing.expectEqual([3]usize{ 1, 1, 2 }, [3]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100), Triggers.puffsAt(&h, 400) });
+    try std.testing.expectEqual(@as(usize, 4), w.query(.{ecs.With(Puff)}).count());
+
+    _ = try h.ctx.scenes.change("main.scene", .{});
+    try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
+    h.tick(1);
+    try std.testing.expectEqual([2]usize{ 1, 1 }, [2]usize{ Triggers.puffsAt(&h, 0), Triggers.puffsAt(&h, 100) });
+    try std.testing.expectEqual(@as(usize, 0), report.of(w).total);
+}
+
+const time_rules_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{
+    \\            .id = 1,
+    \\            .name = "spawner",
+    \\            .components = .{
+    \\                .OnTouch = .{ .rules = .{ .{ .on = .exit, .other_has = "Player", .actions = .{ .{ .destroy = .{ .target = .other, .entity = null } } } } } },
+    \\                .OnStart = .{ .rules = .{ .{ .actions = .{ .{ .destroy = .{ .target = .entity, .entity = 2 } } } } } },
+    \\                .OnTimer = .{ .rules = .{ .{ .seconds = 0.5, .times = 0, .clock = .unscaled, .actions = .{} }, .{ .seconds = 2, .times = 1, .clock = .scaled, .actions = .{ .{ .destroy = .{ .target = .self, .entity = null } } } } } },
+    \\            },
+    \\        },
+    \\        .{
+    \\            .id = 2,
+    \\            .name = "bolt",
+    \\            .components = .{},
+    \\        },
+    \\    },
+    \\}
+    \\
+;
+
+test "behaviour: a scene with an exit rule, a start rule and timer rules is saved as it was read; saved while it runs it holds that the start rule ran and how often each timer rule did" {
+    var h = try app.Harness(Triggers).init(std.testing.allocator, .{
+        .name = "behaviour-test",
+        .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" }, .{ .path = "main.scene", .bytes = time_rules_scene } },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    const loaded = h.ctx.scenes.first().?;
+    const rules = h.ctx.world.get(behaviour.OnTimer, loaded.find(1).?).?.rules.slice();
+    try std.testing.expectEqual(@as(usize, 2), rules.len);
+    try std.testing.expectEqual(timer.Clock.unscaled, rules[0].clock);
+    try std.testing.expectEqual(behaviour.OnTouch.On.exit, h.ctx.world.get(behaviour.OnTouch, loaded.find(1).?).?.rules.slice()[0].on);
+    {
+        const saved = try h.saveScene(std.testing.allocator);
+        defer std.testing.allocator.free(saved);
+        try std.testing.expectEqualStrings(time_rules_scene, saved);
+    }
+    h.tick(30);
+    try std.testing.expect(!h.ctx.world.isAlive(loaded.find(2).?));
+    const saved = try h.saveScene(std.testing.allocator);
+    defer std.testing.allocator.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, ".ran = true") != null);
+    try std.testing.expect(std.mem.find(u8, saved, ".timers = .{ 1, 2, 0, 0 }, .runs = .{ 1, 0, 0, 0 }") != null);
 }
