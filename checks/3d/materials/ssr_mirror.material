@@ -10,5 +10,8 @@
         .{ .name = "roughness", .value = .{0} },
         .{ .name = "normal_scale", .value = .{1} },
         .{ .name = "occlusion", .value = .{1} },
+        .{ .name = "detail_scale", .value = .{8} },
+        .{ .name = "detail_uv", .value = .{0} },
+        .{ .name = "detail_fade", .value = .{ 10, 30 } },
     },
 }

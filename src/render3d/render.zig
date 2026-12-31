@@ -1019,6 +1019,10 @@ fn materialBlock(o: struct { ed: *const fxm.EffectDesc, prim: assets.Prim, bare:
     out.roughness = (if (o.bare) o.prim.bare.roughness else o.prim.roughness) * fieldDefault(o.ed, "roughness")[0];
     out.normal_scale = o.prim.normal_scale * fieldDefault(o.ed, "normal_scale")[0];
     out.occlusion = fieldDefault(o.ed, "occlusion")[0];
+    out.detail_scale = fieldDefault(o.ed, "detail_scale")[0];
+    out.detail_uv = fieldDefault(o.ed, "detail_uv")[0];
+    const fade = fieldDefault(o.ed, "detail_fade");
+    out.detail_fade = .{ fade[0], fade[1] };
     return out;
 }
 
@@ -3397,6 +3401,12 @@ pub const Render3d = struct {
                 bind.views[ts.view] = if (k == 3 and it.effect == no_effect) prim.bare.emissive_view else prim.views[k];
             };
             gx.bindMaterial(.{ .ed = ed, .bind = &bind, .assets = self.frame.assets.?, .fallback = self.gpu.smp_material });
+            var detail_bound = [2]f32{ 0, 0 };
+            for (ed.textures) |ts| if (fxm.detailTexture(ts.name)) |k| {
+                if (ts.fixed.len > 0) {
+                    detail_bound[k] = 1;
+                } else bind.views[ts.view] = self.frame.assets.?.models.defaultView(k);
+            };
             for (ed.samplers) |slot| if (slot.model_texture) |k| if (prim.samplers[k].id != 0) {
                 bind.samplers[slot.slot] = prim.samplers[k];
             };
@@ -3435,7 +3445,7 @@ pub const Render3d = struct {
             }
             var draw_block = std.mem.zeroes(shd_pbr.SysFsDraw);
             draw_block.draw = .{ prim.alpha_cutoff, dim, if (it.gi_off) 0 else 1, if (it.fade < 1) it.fade else 0 };
-            draw_block.draw_b = .{ @floatFromInt(it.layers & 0xfffff), 0, 0, 0 };
+            draw_block.draw_b = .{ @floatFromInt(it.layers & 0xfffff), detail_bound[0], detail_bound[1], 0 };
             draw_block.uv_map = prim.uv_map;
             sg.applyUniforms(shd_pbr.UB_sys_fs_draw, sg.asRange(&draw_block));
             const rg = prim.range(it.lod);

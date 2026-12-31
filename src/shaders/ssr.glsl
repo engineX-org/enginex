@@ -65,6 +65,9 @@ layout(binding=3) uniform fs_material {
     float roughness;       // @range 0 2
     float normal_scale;    // @range 0 2
     float occlusion;       // @range 0 1
+    float detail_scale;    // @range 0 256
+    float detail_uv;       // @range 0 1
+    vec2 detail_fade;
 };
 layout(binding=4) uniform ssr_g_draw {
     vec4 draw;             // alpha cutoff (<0: opaque), 0, 0, share drawn in a fade (0: all)

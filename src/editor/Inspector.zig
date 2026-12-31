@@ -14,6 +14,8 @@ const widgets = @import("widgets.zig");
 const Entity = ecs.Entity;
 const Editor = @import("Editor.zig");
 const FieldRows = @import("FieldRows.zig");
+const GraphPanel = @import("GraphPanel.zig");
+const Mesh3D = @import("../render3d/components.zig").Mesh3D;
 const Inspector = @This();
 
 const accent = ig.v4(1.0, 0.72, 0.25, 1.0);
@@ -461,6 +463,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     }
     args.ed.navigation.inspectorControls(args.ed, args.entry);
     if (comptime profile.has3d) scene3.probeControls(.{ .doc = &args.ed.doc, .e = args.e, .entry = args.entry, .marks = &ui.marks });
+    if (comptime profile.has3d) ui.meshMaterial(.{ .ed = args.ed, .e = args.e, .entry = args.entry });
     args.ed.sheet_editor.inspectorControls(.{ .ed = args.ed, .sid = args.sid, .e = args.e, .entry = args.entry, .editable = args.editable and !derived });
 
     if (ctx.changed and doc.reloads == reloads) {
@@ -468,6 +471,26 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
         const active = c.igIsAnyItemActive();
         var lb: [64]u8 = undefined;
         doc.commitSelection(.{ .entry = args.entry, .before = before, .merge = active, .label = ig.labelf(&lb, "Edit {s}", .{args.en.name}) }) catch |err| doc.opts.console.err("edit: {s}", .{@errorName(err)});
+    }
+}
+
+fn meshMaterial(ui: *Inspector, o: struct { ed: *Editor, e: Entity, entry: usize }) void {
+    if (!std.mem.eql(u8, o.ed.doc.reg.entries[o.entry].name, "Mesh3D")) return;
+    const mesh = o.ed.doc.world().get(Mesh3D, o.e) orelse return;
+    if (mesh.material.len == 0) return;
+    const h = o.ed.gx.graphHost() orelse return;
+    if (h.findMaterial(mesh.material) == null) return;
+    var lb: [160]u8 = undefined;
+    const open = c.igTreeNodeEx(ig.labelf(&lb, "Material {s}###material", .{mesh.material}).ptr, 0);
+    ui.marks.mark("mesh_material", .{});
+    if (!open) return;
+    defer c.igTreePop();
+    GraphPanel.materialParams(.{ .h = h, .name = mesh.material, .marks = &ui.marks });
+    if (ui.marks.button("save_material", .{}, "Save material")) {
+        if (h.saveMaterial(mesh.material)) {
+            o.ed.doc.noteWritten();
+            o.ed.doc.opts.console.info("inspector: saved material {s}", .{mesh.material});
+        } else |err| o.ed.doc.opts.console.err("inspector: cannot save {s}: {s}", .{ mesh.material, @errorName(err) });
     }
 }
 

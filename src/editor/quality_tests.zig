@@ -537,3 +537,66 @@ test "editor: Save graph writes the sample count and the switches changed at run
     defer alloc.free(saved);
     try expectOnlyElementsOf(canonical, saved, &.{ ".name = \"hdr\"", ".name = \"depth\"", ".name = \"ssao\"", ".name = \"ssao_blur\"" });
 }
+
+const MaterialFile = struct {
+    path: []const u8,
+    bytes: ?[]u8 = null,
+
+    fn write(ctx: ?*anyopaque, path: [:0]const u8, data: []const u8) bool {
+        const file: *MaterialFile = @ptrCast(@alignCast(ctx.?));
+        if (!std.mem.endsWith(u8, path, file.path)) return false;
+        if (file.bytes) |t| alloc.free(t);
+        file.bytes = alloc.dupe(u8, data) catch return false;
+        return true;
+    }
+};
+
+test "editor: the Render Graph panel edits the detail parameters of a 3D pass's pbr material, live and in the file" {
+    if (!profile.has3d) return error.SkipZigTest;
+    var file: MaterialFile = .{ .path = "materials/pbr.material" };
+    defer if (file.bytes) |t| alloc.free(t);
+    const r = try Rig.openSource(.{ .name = "render.zon", .path = hero3d_path, .ctx = &file, .write = MaterialFile.write });
+    defer r.close();
+    const h = &r.host;
+    r.panel.selectPass(h, "opaque");
+    const Draw = struct {
+        fn frame(rig: *Rig) void {
+            c.igNewFrame();
+            c.igSetNextWindowPos(ig.v2(0, 0), 0);
+            c.igSetNextWindowSize(ig.v2(600, 500), 0);
+            rig.panel.marks.begin();
+            if (c.igBegin("Render Graph", null, c.ImGuiWindowFlags_NoSavedSettings)) rig.panel.settings(&rig.host);
+            c.igEnd();
+            c.igEndFrame();
+        }
+    };
+    for (0..3) |_| Draw.frame(r);
+    const mat = h.findMaterial("materials/pbr.material") orelse return error.NoMaterial;
+    const before = mat.get("detail_scale").?[0];
+    const rect = r.panel.marks.rect("param:detail_scale") orelse return error.NoWidget;
+    try std.testing.expect(r.panel.marks.rect("param:detail_fade") != null);
+    const at = ig.v2(rect[0] + rect[2] * 0.75, rect[1] + rect[3] * 0.5);
+    c.ImGuiIO_AddMousePosEvent(ig.io(), at.x, at.y);
+    Draw.frame(r);
+    c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
+    Draw.frame(r);
+    c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
+    Draw.frame(r);
+    const after = mat.get("detail_scale").?[0];
+    log.debug("detail_scale {d} -> {d}", .{ before, after });
+    try std.testing.expect(after > 128 and after < 256);
+    try std.testing.expect(h.mat_dirty);
+    const ei = h.reg.find(mat.name) orelse return error.NoEffect;
+    var drawn: ?f32 = null;
+    for (h.reg.get(ei).blocks) |b| for (b.fields) |f| if (std.mem.eql(u8, f.name, "detail_scale")) {
+        drawn = f.default[0];
+    };
+    try std.testing.expectEqual(after, drawn.?);
+    try h.saveMaterial("materials/pbr.material");
+    const text = try alloc.dupeSentinel(u8, file.bytes orelse return error.NotSaved, 0);
+    defer alloc.free(text);
+    var d: rg.schema.Diag = .{};
+    var saved = try rg.material.load(alloc, "pbr.material", text, h.reg, &d);
+    defer saved.deinit();
+    try std.testing.expectEqual(after, saved.get("detail_scale").?[0]);
+}

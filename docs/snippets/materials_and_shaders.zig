@@ -95,6 +95,12 @@ test "materials and shaders: a mesh material of the pbr program loads, and mista
     try std.testing.expectEqual(@as(f32, 0.35), brass.get("roughness").?[0]);
     try std.testing.expectEqual(e.rendergraph.effects.Kind.mesh_static, brass.desc.kind);
 
+    var shore = try e.rendergraph.material.load(gpa, "materials/shore.material", @embedFile("materials/shore.material"), &reg, &d);
+    defer shore.deinit();
+    try std.testing.expectEqual(@as(f32, 120), shore.get("detail_scale").?[0]);
+    try std.testing.expectEqualSlices(f32, &.{ 15, 40 }, shore.get("detail_fade").?);
+    for (shore.desc.textures) |t| if (e.rendergraph.effects.detailTexture(t.name) != null) try std.testing.expect(t.fixed.len > 0);
+
     const post: [:0]const u8 = @embedFile("materials/post.material");
     const no_grain = try std.mem.replaceOwned(u8, gpa, post, "        .{ .name = \"grain\", .value = .{0.03} },\n", "");
     defer gpa.free(no_grain);
