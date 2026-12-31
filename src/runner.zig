@@ -50,7 +50,8 @@
 //! first file held, except in the rebuild that starts Play, which keeps what `sceneLoaded` did.
 //! From `create` on, the game is the resource `G` of every world the runner makes (`World.borrowResource`), so a
 //! system reaches it with `ecs.Res(G)` or `ecs.ResMut(G)`. The world also has `input.Actions`, a view of every
-//! `input.ActionMap` field of the game by action name, which the `OnAction` rules of `behaviour` read.
+//! `input.ActionMap` field of the game by action name, which the `OnAction` rules of `behaviour` read, and the
+//! game's `input.State`, from which the buttons of `ui` read the mouse.
 //! `install` runs before `create` on the first world, so a system added there first runs in the first tick,
 //! with the game there.
 //!
@@ -650,6 +651,7 @@ fn Runner(G: type) type {
         fn lendGame(r: *R) void {
             r.world.borrowResource(G, r.game);
             r.world.insertResource(input.Actions{ .maps = &r.action_views });
+            r.world.borrowResource(input.State, &r.input);
         }
 
         fn buildScene(r: *R, paths: []const []const u8) !void {

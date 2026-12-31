@@ -79,3 +79,63 @@ test "ui: the score box sits 16 units in from the top right corner, its label sh
     h.ctx.run.link.run(0);
     try std.testing.expectEqual(e.math.Rect.r(1600 - 16 - 220, 16, 220, 56), ui.Layout.of(h.ctx.world).?.rect(box).?);
 }
+
+const menu_files = [_]e.scene.EmbeddedFile{
+    .{
+        .path = "project.zon",
+        .bytes =
+        \\.{ .version = 1, .start_scene = "scenes/menu.scene", .actions = .{
+        \\    .up = .{.{ .key = .UP }}, .down = .{.{ .key = .DOWN }}, .accept = .{.{ .key = .ENTER }},
+        \\} }
+        ,
+    },
+    .{ .path = "scenes/menu.scene", .bytes = @embedFile("ui_menu.scene") },
+};
+
+// ANCHOR: menu
+const MenuAct = enum { up, down, accept };
+
+pub const MenuGame = struct {
+    map: e.input.ActionMap(MenuAct) = .{},
+    pressed: ecs.Events(ui.Pressed).Cursor = .{},
+    started: bool = false,
+    gpa: std.mem.Allocator,
+
+    pub fn install(ctx: *e.app.Ctx) void {
+        e.installDefaults(ctx.world);
+    }
+
+    pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*MenuGame {
+        const g = try o.gpa.create(MenuGame);
+        g.* = .{ .gpa = o.gpa };
+        return g;
+    }
+
+    pub fn destroy(g: *MenuGame) void {
+        g.gpa.destroy(g);
+    }
+
+    pub fn tick(g: *MenuGame, ctx: *e.app.Ctx, _: f32) void {
+        g.map.update(ctx.input);
+        for (ctx.world.resource(ecs.Events(ui.Pressed)).?.read(&g.pressed)) |ev| {
+            if (std.mem.eql(u8, ev.name, "play")) g.started = true;
+            if (std.mem.eql(u8, ev.name, "quit")) ctx.quit(0);
+        }
+    }
+};
+// ANCHOR_END: menu
+
+test "ui: the down arrow focuses the first button of the menu, Enter presses it, and the game reads the press" {
+    var h = try e.app.Harness(MenuGame).init(std.testing.allocator, .{ .name = "ui-menu-doc", .files = &menu_files, .assets = false, .audio = false });
+    defer h.deinit();
+    try std.testing.expect(h.ctx.gfx.setupHeadless(.{ .name = "render.zon", .embedded = graph }));
+    h.ctx.input.mouse_x = -100;
+    h.tick(1);
+    h.ctx.gfx.beginFrame();
+    h.ctx.run.link.run(0);
+    try h.tap(.{ .target = .{ .action = .{ .map = .down } } });
+    try std.testing.expect(ui.Focus.of(h.ctx.world).entity.?.eql(h.ctx.scenes.first().?.find(2).?));
+    try h.tap(.{ .target = .{ .action = .{ .map = .accept } } });
+    h.tick(1);
+    try std.testing.expect(h.game.started);
+}

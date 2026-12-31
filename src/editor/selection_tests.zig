@@ -147,7 +147,7 @@ pub const Rig = struct {
         r.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         r.game = try alloc.create(Game);
         r.game.shapes = .{};
-        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, Door, sprite2d.Sprite2D, tilemap2d.TileMap2D, ui.UiNode, ui.Label });
+        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, Door, sprite2d.Sprite2D, tilemap2d.TileMap2D, ui.UiNode, ui.Label, ui.Container, ui.Button });
         r.game.link = .{ .gpa = alloc, .gfx = r.gx, .assets = r.run_assets };
         r.game.disk = .{ .root = r.scratch.path() };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };

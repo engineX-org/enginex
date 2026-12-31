@@ -700,19 +700,22 @@ pub fn add(b: *std.Build, o: Options) void {
     const hud_tests_run = b.addRunArtifact(hud_tests);
     hud_tests_run.setCwd(b.path("."));
     test_step.dependOn(&hud_tests_run.step);
-    const test_hud = b.step("test-hud", "Rendered check of the UI at three window sizes, each with fractional and integer scale: anchored panels and a nested one cover their rectangles, labels sit in their text boxes at their alignment, an image, a nine-slice panel and a border (window and GPU)");
+    const test_hud = b.step("test-hud", "Rendered check of the UI at three window sizes: with fractional and integer scale, anchored panels and a nested one cover their rectangles, labels sit in their text boxes at their alignment, an image, a nine-slice panel and a border; and a menu of buttons in the colours of their states, a row with a filling child, a grid and a wrapped label (window and GPU)");
     {
         var prev: ?*std.Build.Step = null;
-        for ([_][]const u8{ "base", "tall", "large" }) |size| {
-            for ([_][]const u8{ "fractional", "integer" }) |scale| {
-                const r = b.addRunArtifact(o.hud_check.exe);
-                r.setCwd(b.path("."));
-                r.addArgs(&.{ "--check", "--lockstep", b.fmt("--window={s}", .{size}), b.fmt("--view-scale={s}", .{scale}) });
-                r.has_side_effects = true;
-                r.expectExitCode(0);
-                if (prev) |p| r.step.dependOn(p);
-                prev = &r.step;
-                test_hud.dependOn(&r.step);
+        for ([_][]const u8{ "anchors", "menu" }) |scene| {
+            for ([_][]const u8{ "base", "tall", "large" }) |size| {
+                for ([_][]const u8{ "fractional", "integer" }) |scale| {
+                    if (std.mem.eql(u8, scene, "menu") and std.mem.eql(u8, scale, "integer")) continue;
+                    const r = b.addRunArtifact(o.hud_check.exe);
+                    r.setCwd(b.path("."));
+                    r.addArgs(&.{ "--check", "--lockstep", b.fmt("--scene={s}", .{scene}), b.fmt("--window={s}", .{size}), b.fmt("--view-scale={s}", .{scale}) });
+                    r.has_side_effects = true;
+                    r.expectExitCode(0);
+                    if (prev) |p| r.step.dependOn(p);
+                    prev = &r.step;
+                    test_hud.dependOn(&r.step);
+                }
             }
         }
     }

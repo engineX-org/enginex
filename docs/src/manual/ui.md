@@ -2,8 +2,10 @@
 
 `enginex.ui` places HUD and menu elements on the canvas and draws them. An
 element is an entity with a `UiNode`, which places it, and any of `Panel`,
-`Image` and `Label`, which draw it. They are scene components, so a scene file
-holds a HUD with no game code, and the editor's Inspector edits them.
+`Image` and `Label`, which draw it. A `Container` places the elements under it
+in a column, a row or a grid, and a `Button` takes the focus and sends an event
+when it is pressed. They are scene components, so a scene file holds a HUD or a
+menu with no game code, and the editor's Inspector edits them.
 `e.installDefaults` installs the module with `e.ui.install`.
 
 ```zig
@@ -42,8 +44,13 @@ parent's rectangle, moved by `offset` in canvas units, y down. A
 16 units in from the bottom right corner of its parent.
 
 `size` is the width and height in canvas units. A size of 0 on an axis takes
-the size of what the entity draws: the lines of its `Label` or the region of
-its `Image`. A label with no size is as wide as its longest line.
+the size of what the entity holds: the lines of its `Label`, the region of its
+`Image` or the children its `Container` places. A label with no size is as
+wide as its longest line. `fill` names the axes on which the element takes all
+the room it is given instead: `.width`, `.height` or `.both`. Under a plain
+element that room is the parent's width or height, so an element with
+`fill = .both` covers its parent, or the whole canvas, as a dimmed backdrop
+does.
 
 An element whose `ChildOf` names another element is placed in that element's
 rectangle. Any other element is placed in the canvas. `visible = false` hides
@@ -68,12 +75,77 @@ made. On one entity the `Panel` draws first, then the `Image`, then the
 - `Label` draws `text` with a `font` file, a `size` in canvas units, a
   `color` and an optional outline. Lines split at `\n`. `halign` aligns each
   line, `.left`, `.center` or `.right`, and `valign` places the block of
-  lines, `.top`, `.center` or `.bottom`. The text is not wrapped: a long line
-  runs past the element. The glyphs come from `enginex.text`, as
-  [Text](text.md) describes.
+  lines, `.top`, `.center` or `.bottom`. With `wrap` the lines also break
+  between words to fit the element's width, which comes from `size`, `fill`
+  or a container; a label whose width comes from its text has nothing to wrap
+  to. A word longer than the width keeps a line of its own and runs past the
+  element. The glyphs come from `enginex.text`, as [Text](text.md) describes.
 
 `Panel.filter` and `Image.filter` read the texture as `Sprite2D.filter` does:
 `.nearest` for sharp pixel art, `.linear` for smooth scaling.
+
+## Containers
+
+A `Container` places the elements whose `ChildOf` names it, in scene order,
+inside its rectangle less its `padding`. Their `anchor` and `offset` are not
+used, and a child that is not `visible` takes no room.
+
+- `arrange = .column` puts them one under another, `spacing` units apart.
+- `arrange = .row` puts them one beside another.
+- `arrange = .grid` puts them in rows of `columns` cells. Every cell is as
+  wide as the widest child, or as a share of the container's width when the
+  container has one. Each row is as high as its highest child.
+
+A child takes its `size`, or the size of what it holds. With `fill` on the
+main axis of a column or a row, the child takes a share of the room the other
+children leave, split evenly between the children that fill. With `fill` on
+the other axis it takes the whole inside of the container. In a grid, `fill`
+fills the child's cell. `child_align` places a child that does not fill:
+`.start`, `.center` or `.end` across the column or the row, or in its cell. A
+container with a `size` of 0 on an axis is as large as its children and its
+padding.
+
+## Buttons and focus
+
+A `Button` on an element makes it a button, and `name` names it. One button at
+a time has the focus, `e.ui.Focus.of(world).entity`:
+
+- The mouse gives the focus to the button it moves over, read through the
+  canvas mapping of the view policy, so it hits what the player sees. In the
+  editor it reads the mouse in the Game view.
+- The input actions of `e.ui.Navigation.of(world)`, `up`, `down`, `left` and
+  `right` by default, move the focus to the nearest button in that direction.
+  When no button has the focus, the first press of one gives it to the first
+  button. A game names its own actions by changing the names.
+- The `accept` action, or a click on a button, presses it. A pressed button
+  sends an `e.ui.Pressed` event, which names the button, into
+  `e.ecs.Events(e.ui.Pressed)`.
+
+The actions are found by name in `e.input.Actions`, the action maps of the
+game, so `project.zon` binds them to keys and gamepad buttons as it binds any
+action. See [Input](input.md#actions-by-name).
+
+A button with `disabled = true` takes no focus and is not pressed. Each
+button has a look for each state, `normal_look`, `focused_look`,
+`pressed_look` and `disabled_look`. A look gives the entity's `Panel` its
+`color` and `border_color`, and its `Label` its colour. A button shows
+`pressed_look` while the mouse button is held on it and for a moment after the
+accept action pressed it. `e.ui.Focus.of(world).set(entity)` gives a button
+the focus from code, as a pause menu does with its first button. The system
+that moves the focus is in the `.ui` set, so a menu works while the game is
+paused.
+
+```zig
+{{#include ../../snippets/ui_menu.scene}}
+```
+
+A game reads the presses with a cursor of its own:
+
+```zig
+{{#include ../../snippets/ui.zig:menu}}
+```
+
+There is no clipping: a child larger than its container draws past it.
 
 ## Changing the UI from code
 
@@ -102,11 +174,14 @@ frame.
 ## In the editor
 
 The Inspector lists the fields of each element. `Label.font` and the textures
-have file pickers, and `UiNode.layer` lists the layers of the graph. The Game
+have file pickers, and `UiNode.layer` lists the layers of the graph.
+`Container.columns` shows only for a grid, and the four looks of a `Button`
+sit under a closed Looks header. The Game
 view lays out the UI for its own size and shows it. The Scene view draws no
 screen-space layer, so it shows no UI, and elements are not moved with the
 mouse there.
 
 The `examples/hud/` example has a HUD of a coin counter, a title, a hint and a
-framed banner that shows while the game is paused. Its rendered check measures
-the elements at three window sizes with each scale mode.
+framed pause menu with a button that resumes and one that quits. Its rendered
+check measures the elements at three window sizes with each scale mode, and a
+menu of buttons, a row, a grid and a wrapped label at three window sizes.

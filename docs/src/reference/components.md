@@ -1087,7 +1087,8 @@ Places an element. The element's `anchor` point sits on the same point of the pa
 | --- | --- | --- | --- |
 | `anchor` | Anchor (`.top_left`, `.top`, `.top_right`, `.left`, `.center`, `.right`, `.bottom_left`, `.bottom`, `.bottom_right`) | `.top_left` | The point of the element that sits on the same point of the parent's rectangle. |
 | `offset` | Vec2 | `.{ 0, 0 }` | Canvas units from the anchor point, y down. |
-| `size` | Vec2 | `.{ 0, 0 }` | Width and height in canvas units. 0 on an axis takes the size of what the entity draws on it: the lines of its `Label` or the texels of its `Image` (its `region`, else the whole texture), whichever is larger. |
+| `size` | Vec2 | `.{ 0, 0 }` | Width and height in canvas units. 0 on an axis takes the size of what the entity holds on it: the lines of its `Label`, the texels of its `Image` (its `region`, else the whole texture), or the children its `Container` places, whichever is larger. |
+| `fill` | Fill (`.none`, `.width`, `.height`, `.both`) | `.none` | The axes on which the element takes all the room it is given instead of `size`: the parent's width or height, or in a column or row `Container` the room its children leave on the main axis, shared between the children that fill it, and the whole inside on the other axis; in a grid, its cell. |
 | `layer` | string | `"hud"` | The render graph layer the element draws into, a screen-space layer such as the `hud` of the `enginex init` templates. A name the graph lacks logs a warning and draws nothing. |
 | `visible` | bool | `true` | false hides the element and every element under it. |
 
@@ -1101,7 +1102,7 @@ A filled rectangle over the element, with a border inside its edge. With a `text
 | `border` | f32 | `0` | Canvas units of the border, drawn inside the element's rectangle. 0 draws none. |
 | `border_color` | Color | `.{ 1, 1, 1 }` | The colour of `border`. |
 | `texture` | string | `""` | An image under the asset root; empty fills with `color`. |
-| `slice` | Slice | `.{ .left = 0, .top = 0, .right = 0, .bottom = 0 }` | The edges of `texture` that do not stretch. All 0 stretches the whole texture. |
+| `slice` | Edges | `.{ .left = 0, .top = 0, .right = 0, .bottom = 0 }` | The texels at each edge of `texture` that keep their size; the middle stretches to fill the rest. All 0 stretches the whole texture. |
 | `filter` | Filter (`.nearest`, `.linear`) | `.nearest` | `nearest` reads whole texels, for sharp pixel art; `linear` blends them. |
 
 ## Image
@@ -1117,7 +1118,7 @@ A texture over the element's rectangle, stretched to fill it.
 
 ## Label
 
-Text in the element's rectangle. Lines split at `\n`; each is aligned on its own by `halign`, and the block of lines by `valign`. The text is not wrapped or cut: a long line runs past the rectangle.
+Text in the element's rectangle. Lines split at `\n`, and with `wrap` also between words; each line is aligned on its own by `halign`, and the block of lines by `valign`. The text is not cut: a line too long for the rectangle, or a word too long for a line, runs past it.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -1127,5 +1128,31 @@ Text in the element's rectangle. Lines split at `\n`; each is aligned on its own
 | `color` | Color | `.{ 1, 1, 1 }` | The colour of the glyphs. |
 | `halign` | Align (`.left`, `.center`, `.right`) | `.left` | Where each line sits from left to right in the element. |
 | `valign` | VAlign (`.top`, `.center`, `.bottom`) | `.top` | Where the block of lines sits from top to bottom in the element. |
+| `wrap` | bool | `false` | Breaks lines between words so that each fits the element's width: its `UiNode.size.x`, the width it fills, or the width a `Container` gives it. A label whose width comes from its text has nothing to wrap to. |
 | `outline_size` | f32 | `0` | Canvas units of an outline around the glyphs. 0 draws none. |
 | `outline_color` | Color | `.{ 0, 0, 0 }` | The colour of the outline. |
+
+## Container
+
+Places the element's children, the elements whose `ChildOf` names it, in a column, a row or a grid inside its rectangle, in scene order. A child's `anchor` and `offset` are not used. A child that is not `visible` takes no room. A child takes its `UiNode.size`, the size of what it holds, or with `fill` all the room it is given.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `arrange` | Arrange (`.column`, `.row`, `.grid`) | `.column` |  |
+| `spacing` | f32 | `0` | Canvas units between two children, and between two rows of a grid. |
+| `padding` | Edges | `.{ .left = 0, .top = 0, .right = 0, .bottom = 0 }` | Canvas units between the element's edge and its children. |
+| `child_align` | Align (`.start`, `.center`, `.end`) | `.start` | Where a child sits across a column or a row, or in its grid cell. |
+| `columns` | u32 | `2` | The cells in a row of a `grid`. |
+
+## Button
+
+Makes the element a button. The focused button is the one the mouse last moved over or the input actions of `Navigation` moved to; the accept action or a click presses it, and a pressed button sends a `Pressed` event with its `name`. Its look colours the entity's `Panel` and `Label` while it is in that state.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | `""` | What `Pressed.name` says. |
+| `disabled` | bool | `false` | A disabled button takes no focus and is not pressed. |
+| `normal_look` | Look | `.{ .color = .{ 0.165, 0.188, 0.251 }, .border_color = .{ 0.353, 0.392, 0.471 }, .text_color = .{ 0.91, 0.89, 0.839 } }` |  |
+| `focused_look` | Look | `.{ .color = .{ 0.235, 0.29, 0.4 }, .border_color = .{ 0.949, 0.824, 0.478 }, .text_color = .{ 1, 1, 1 } }` |  |
+| `pressed_look` | Look | `.{ .color = .{ 0.949, 0.824, 0.478 }, .border_color = .{ 1, 1, 1 }, .text_color = .{ 0.102, 0.114, 0.149 } }` |  |
+| `disabled_look` | Look | `.{ .color = .{ 0.133, 0.145, 0.18 }, .border_color = .{ 0.227, 0.247, 0.298 }, .text_color = .{ 0.424, 0.439, 0.502 } }` |  |
