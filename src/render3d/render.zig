@@ -754,6 +754,8 @@ pub const Taa = struct {
     /// The frame whose first build rolled the matrices.
     stamp: u32 = 0,
     prev_view: cam3d.View3D = .{},
+    eye: Vec3 = .{},
+    prev_eye: Vec3 = .{},
     cuts: u32 = 0,
     reset: bool = false,
 };
@@ -922,7 +924,7 @@ comptime {
 // ------------------------------------------------------------------------------ pipelines
 
 const PipeKey = struct {
-    kind: enum { depth, depth_mesh, pbr, velocity, velocity_mesh, velocity_sky, ssr_gbuf, terrain, terrain_depth, terrain_velocity },
+    kind: enum { depth, depth_mesh, pbr, velocity, velocity_mesh, velocity_sky, ssr_gbuf, terrain, terrain_depth, terrain_velocity, terrain_ssr },
     effect: u16 = 0,
     skinned: bool = false,
     cull: fxm.Cull,
@@ -1212,6 +1214,7 @@ pub const Render3d = struct {
     ssr_stage: bool = false,
     velocity_stage: bool = false,
     gi_statics: std.ArrayList(sdfgi.Static) = .empty,
+    gi_patches: std.ArrayList(sdfgi.Patch) = .empty,
     gi_lights: std.ArrayList(lights_mod.Packed) = .empty,
     gi_gathered: bool = false,
     opaque_material: u16 = pl.none_effect,
@@ -1249,6 +1252,7 @@ pub const Render3d = struct {
     shader_terrain: sg.Shader = .{},
     shader_terrain_depth: sg.Shader = .{},
     shader_terrain_velocity: sg.Shader = .{},
+    shader_terrain_ssr: sg.Shader = .{},
     smp_terrain_layer: sg.Sampler = .{},
     smp_terrain_grid: sg.Sampler = .{},
 
@@ -1493,6 +1497,7 @@ pub const Render3d = struct {
 
     fn gatherGi(self: *Render3d, w: *ecs.World, view: cam3d.View3D) void {
         self.gi_statics.clearRetainingCapacity();
+        self.gi_patches.clearRetainingCapacity();
         self.gi_lights.clearRetainingCapacity();
         self.gi_gathered = false;
         const e = self.frame.env orelse return;
@@ -1506,6 +1511,22 @@ pub const Render3d = struct {
                 const effect = if (mr.rt.material != no_effect) mr.rt.material else self.opaque_material;
                 self.gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect }) catch @panic("oom");
             }
+        }
+        var tit = self.terrains.of(w);
+        while (tit.next()) |t| {
+            const en = t.entry;
+            if (!en.terrain.visible) continue;
+            const wm = en.at.matrix();
+            for (en.chunks, 0..) |ch, ci| self.gi_patches.append(alloc, .{
+                .id = @as(u63, en.entity.index) << 32 | @as(u32, @intCast(ci)),
+                .version = ch.built_frame,
+                .world = wm,
+                .bounds = ch.bounds.transformed(wm),
+                .positions = en.positions.items,
+                .albedo = en.albedo.items,
+                .indices = en.indices.items[0..en.levels[0].indices],
+                .first_vertex = ch.first_vertex,
+            }) catch @panic("oom");
         }
         const Near = struct { d2: f32, l: lights_mod.Packed };
         var near: std.ArrayList(Near) = .empty;
@@ -2031,13 +2052,13 @@ pub const Render3d = struct {
         self.frame.lod = loaded.models.lod;
         self.gatherDecals(loaded, if (ctx) |cw| &.{ w, cw } else &.{w}, view);
         self.gatherEnvironment(w);
-        self.gatherGi(w, view);
 
         self.terrain_frame += 1;
         const device = loaded.device and !gx.headless;
         self.terrains.sync(.{ .w = w, .loaded = loaded, .frame = self.terrain_frame, .device = device });
         if (ctx) |cw| self.terrains.sync(.{ .w = cw, .loaded = loaded, .frame = self.terrain_frame, .device = device });
         self.frame.models = loaded.models.table();
+        self.gatherGi(w, view);
         const total = self.extract(.{ .gfx = gx, .w = w, .buf = &self.ents, .view = view, .alpha = alpha });
         const n_ents = total.drawn;
         self.stats.entities = @intCast(total.all);
@@ -2267,9 +2288,11 @@ pub const Render3d = struct {
             self.taa.prev_vp = if (cut) self.frame.vp_still else self.taa.vp;
             self.taa.prev_view_m = if (cut) self.frame.view_m else self.taa.view_m;
             self.taa.prev_tan = if (cut) self.tanOf(view) else self.taa.tan;
+            self.taa.prev_eye = if (cut) view.pos else self.taa.eye;
             self.taa.prev_view = view;
         }
         self.taa.vp = self.frame.vp_still;
+        self.taa.eye = view.pos;
         self.taa.view_m = self.frame.view_m;
         self.taa.tan = self.tanOf(view);
         self.taa.ortho = view.ortho;
@@ -2603,7 +2626,7 @@ pub const Render3d = struct {
     pub fn invalidatePipelines(self: *Render3d) void {
         for (self.pipes.items) |e| sg.destroyPipeline(e.pipe);
         self.pipes.clearRetainingCapacity();
-        for ([_]*sg.Shader{ &self.shader_depth_static, &self.shader_depth_static_fade, &self.shader_vel_static_fade, &self.shader_vel_static, &self.shader_vel_static_cut, &self.shader_vel_sky, &self.shader_ssr_static, &self.shader_pbr_limiter, &self.shader_terrain, &self.shader_terrain_depth, &self.shader_terrain_velocity }) |sh| {
+        for ([_]*sg.Shader{ &self.shader_depth_static, &self.shader_depth_static_fade, &self.shader_vel_static_fade, &self.shader_vel_static, &self.shader_vel_static_cut, &self.shader_vel_sky, &self.shader_ssr_static, &self.shader_pbr_limiter, &self.shader_terrain, &self.shader_terrain_depth, &self.shader_terrain_velocity, &self.shader_terrain_ssr }) |sh| {
             if (sh.id != 0) sg.destroyShader(sh.*);
             sh.* = .{};
         }
@@ -2705,6 +2728,15 @@ pub const Render3d = struct {
                 d.color_count = 1;
                 d.colors[0].pixel_format = key.color;
                 d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = !key.prepassed, .bias = if (key.prepassed) prepass_bias else 0 };
+            },
+            .terrain_ssr => {
+                if (self.shader_terrain_ssr.id == 0) self.shader_terrain_ssr = gx.programShader("terrain_ssr", shd_terrain.terrainSsrShaderDesc);
+                d.shader = self.shader_terrain_ssr;
+                d.layout = meshLayout(.{ .skinned = false, .full = true });
+                d.color_count = 2;
+                d.colors[0].pixel_format = .RGBA16F;
+                d.colors[1].pixel_format = .RGBA16F;
+                d.depth = .{ .pixel_format = .DEPTH, .compare = .LESS_EQUAL, .write_enabled = true };
             },
             .ssr_gbuf => {
                 if (self.shader_ssr_static.id == 0) self.shader_ssr_static = gx.programShader("ssr_gbuf_static", shd_ssr.ssrGbufStaticShaderDesc);
@@ -2825,6 +2857,7 @@ pub const Render3d = struct {
                 for ([_]bool{ false, true }) |skinned| for ([_]fxm.Cull{ .back, .none }) |c| {
                     _ = self.pipeFor(gx, .{ .kind = .ssr_gbuf, .skinned = skinned, .cull = c });
                 };
+                _ = self.pipeFor(gx, .{ .kind = .terrain_ssr, .cull = .back });
             },
             .ssil => {
                 self.ssil.prepare(gx);
@@ -2954,7 +2987,7 @@ pub const Render3d = struct {
                 const vsf = self.meshFrame(o.vp);
                 sg.applyUniforms(shd_terrain.UB_sys_vs_frame, sg.asRange(&vsf));
             }
-            self.applyTerrainVs(o.terrain);
+            self.applyTerrainVs(.{ .index = o.terrain });
             const fb = shd_terrain.SysFsFade{ .fade = .{ 1, 0, 0, 0 } };
             sg.applyUniforms(shd_terrain.UB_sys_fs_fade, sg.asRange(&fb));
             return;
@@ -3003,10 +3036,12 @@ pub const Render3d = struct {
         }
     }
 
-    fn applyTerrainVs(self: *Render3d, index: u16) void {
-        const en = &self.terrains.entries.items[index];
+    fn applyTerrainVs(self: *Render3d, o: struct { index: u16, prev: bool = false }) void {
+        const en = &self.terrains.entries.items[o.index];
+        const end0 = if (self.terrain_geomorph) en.end0 else -en.end0;
         const eye = self.frame.view.pos;
-        const vs = shd_terrain.TerrainVs{ .lod = .{ eye.x, eye.y, eye.z, if (self.terrain_geomorph) en.end0 else -en.end0 } };
+        const before = if (o.prev) self.taa.prev_eye else eye;
+        const vs = shd_terrain.TerrainVs{ .lod = .{ eye.x, eye.y, eye.z, end0 }, .lod_prev = .{ before.x, before.y, before.z, end0 } };
         sg.applyUniforms(shd_terrain.UB_terrain_vs, sg.asRange(&vs));
     }
 
@@ -3324,6 +3359,7 @@ pub const Render3d = struct {
             .env = &e,
             .cam_pos = self.frame.view.pos,
             .statics = self.gi_statics.items,
+            .patches = self.gi_patches.items,
             .models = self.frame.models,
             .lights = self.gi_lights.items,
             .sun_dir = if (self.frame.sun) |s| s.to_sun else null,
@@ -3584,25 +3620,14 @@ pub const Render3d = struct {
         const vsf = self.meshFrame(o.vp);
         sg.applyUniforms(shd_terrain.UB_sys_vs_frame, sg.asRange(&vsf));
         sg.applyUniforms(shd_terrain.UB_sys_fs_frame, sg.asRange(o.fsf));
-        self.applyTerrainVs(it.terrain);
-        const l = &self.terrains.entries.items[it.terrain].looks;
-        const fs = shd_terrain.TerrainFs{ .tile = l.tile, .roughness = l.roughness, .normal_on = l.normal_on, .layer_on = l.layer_on, .tint = l.tint, .grid = l.grid, .normal_rows = l.normal_rows, .tangent = l.tangent };
-        sg.applyUniforms(shd_terrain.UB_terrain_fs, sg.asRange(&fs));
+        self.applyTerrainVs(.{ .index = it.terrain });
         var bind = sg.Bindings{};
         self.bindVb(&bind, mesh.vb, it);
         bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
         bind.vertex_buffer_offsets[1] = @intCast(o.b.first_inst * 48);
         bind.index_buffer = mesh.ib;
         self.bindMeshSystem(.{ .gfx = o.gfx, .ss = o.ss, .views = o.views, .bind = &bind });
-        bind.views[shd_terrain.VIEW_splat_tex] = l.splat;
-        bind.views[shd_terrain.VIEW_normal_map] = l.normal_map;
-        inline for (0..terrain.max_layers) |i| {
-            bind.views[@field(shd_terrain, std.fmt.comptimePrint("VIEW_albedo{d}", .{i}))] = l.albedo[i];
-            bind.views[@field(shd_terrain, std.fmt.comptimePrint("VIEW_normal{d}", .{i}))] = l.normal[i];
-        }
-        self.ensureTerrainSamplers();
-        bind.samplers[shd_terrain.SMP_layer_smp] = self.smp_terrain_layer;
-        bind.samplers[shd_terrain.SMP_grid_smp] = self.smp_terrain_grid;
+        self.applyTerrainLooks(.{ .index = it.terrain, .bind = &bind });
         sg.applyBindings(bind);
         var draw_block = std.mem.zeroes(shd_terrain.SysFsDraw);
         draw_block.draw = .{ -1, o.dim, 1, 0 };
@@ -3613,6 +3638,22 @@ pub const Render3d = struct {
         sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), 1);
         self.stats.draws += 1;
         self.stats.instances += 1;
+    }
+
+    fn applyTerrainLooks(self: *Render3d, o: struct { index: u16, bind: *sg.Bindings }) void {
+        const l = &self.terrains.entries.items[o.index].looks;
+        const fs = shd_terrain.TerrainFs{ .tile = l.tile, .roughness = l.roughness, .normal_on = l.normal_on, .layer_on = l.layer_on, .tint = l.tint, .grid = l.grid, .normal_rows = l.normal_rows, .tangent = l.tangent };
+        sg.applyUniforms(shd_terrain.UB_terrain_fs, sg.asRange(&fs));
+        const bind = o.bind;
+        bind.views[shd_terrain.VIEW_splat_tex] = l.splat;
+        bind.views[shd_terrain.VIEW_normal_map] = l.normal_map;
+        inline for (0..terrain.max_layers) |i| {
+            bind.views[@field(shd_terrain, std.fmt.comptimePrint("VIEW_albedo{d}", .{i}))] = l.albedo[i];
+            bind.views[@field(shd_terrain, std.fmt.comptimePrint("VIEW_normal{d}", .{i}))] = l.normal[i];
+        }
+        self.ensureTerrainSamplers();
+        bind.samplers[shd_terrain.SMP_layer_smp] = self.smp_terrain_layer;
+        bind.samplers[shd_terrain.SMP_grid_smp] = self.smp_terrain_grid;
     }
 
     fn ensureTerrainSamplers(self: *Render3d) void {
@@ -3845,7 +3886,7 @@ pub const Render3d = struct {
                     sg.applyUniforms(shd_terrain.UB_sys_vs_frame, sg.asRange(&vsf));
                     cur_key = key;
                 }
-                self.applyTerrainVs(it.terrain);
+                self.applyTerrainVs(.{ .index = it.terrain, .prev = o.prev });
                 const fb = shd_terrain.SysFsFade{ .fade = .{ 1, 0, 0, 0 } };
                 sg.applyUniforms(shd_terrain.UB_sys_fs_fade, sg.asRange(&fb));
                 var bind = sg.Bindings{};
@@ -4007,12 +4048,39 @@ pub const Render3d = struct {
         }
         var vsf: shd_ssr.SysVsFrame = undefined;
         vsf.view_proj = self.frame.vp.m;
+        comptime std.debug.assert(@sizeOf(shd_ssr.SsrGFrame) == @sizeOf(shd_terrain.SsrGFrame));
 
         var cur_key: ?PipeKey = null;
         for (self.camera_opaque.batches.items) |b| {
             const it = &self.camera_opaque.items.items[b.item];
             const mesh = &self.frame.models.get(it.asset).meshes[it.mesh];
             const prim = mesh.prims[it.prim];
+            if (it.terrain != no_terrain) {
+                const key = PipeKey{ .kind = .terrain_ssr, .cull = .back };
+                if (cur_key == null or !std.meta.eql(cur_key.?, key)) {
+                    sg.applyPipeline(self.pipeFor(gx, key));
+                    cur_key = key;
+                    const tvsf = self.meshFrame(self.frame.vp);
+                    sg.applyUniforms(shd_terrain.UB_sys_vs_frame, sg.asRange(&tvsf));
+                    sg.applyUniforms(shd_terrain.UB_ssr_g_frame, sg.asRange(&fsf));
+                }
+                self.applyTerrainVs(.{ .index = it.terrain });
+                var bind = sg.Bindings{};
+                self.bindVb(&bind, mesh.vb, it);
+                bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
+                bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+                bind.index_buffer = mesh.ib;
+                self.applyTerrainLooks(.{ .index = it.terrain, .bind = &bind });
+                bind.views[shd_terrain.VIEW_g_brdf_tex] = self.ibl.lutView();
+                bind.views[shd_terrain.VIEW_g_ao_tex] = ao_view orelse self.ibl.dummyView();
+                bind.views[shd_terrain.VIEW_g_vf_tex] = if (vf_lookup) |l| l.view else self.volfog.dummyView();
+                bind.samplers[shd_terrain.SMP_g_lut_smp] = self.ibl.lutSampler();
+                bind.samplers[shd_terrain.SMP_g_vf_smp] = self.volfog.lookupSampler();
+                sg.applyBindings(bind);
+                const rg = prim.range(it.lod);
+                sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
+                continue;
+            }
             const effect: u16 = if (it.effect != no_effect) it.effect else self.opaque_material;
             if (effect == pl.none_effect) continue;
             const ed = gx.effectDesc(effect);
@@ -4319,6 +4387,7 @@ pub const Render3d = struct {
         self.occ_clip.deinit(alloc);
         self.occ_list.deinit(alloc);
         self.gi_statics.deinit(alloc);
+        self.gi_patches.deinit(alloc);
         self.gi_lights.deinit(alloc);
         self.probes.deinit();
         self.probe_ents.deinit(alloc);

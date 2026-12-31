@@ -163,6 +163,31 @@ pub const Data = struct {
         return d.heights[@as(usize, j) * d.samples + i];
     }
 
+    /// The weights of the layers at `uv` (0 to 1 across the grid, x then z), the splat map filtered between its four
+    /// nearest pixels, as the renderer samples it. Layer 0 alone without a splat map.
+    pub fn splatAt(d: *const Data, uv: Vec2) [4]f32 {
+        if (d.splat.len == 0) return .{ 1, 0, 0, 0 };
+        const fx = std.math.clamp(uv.x * @as(f32, @floatFromInt(d.splat_w)) - 0.5, 0, @as(f32, @floatFromInt(d.splat_w - 1)));
+        const fy = std.math.clamp(uv.y * @as(f32, @floatFromInt(d.splat_h)) - 0.5, 0, @as(f32, @floatFromInt(d.splat_h - 1)));
+        const x0: usize = @intFromFloat(fx);
+        const y0: usize = @intFromFloat(fy);
+        const xs = [2]usize{ x0, @min(x0 + 1, d.splat_w - 1) };
+        const ys = [2]usize{ y0, @min(y0 + 1, d.splat_h - 1) };
+        const tx = fx - @as(f32, @floatFromInt(x0));
+        const ty = fy - @as(f32, @floatFromInt(y0));
+        var w: [4]f32 = undefined;
+        for (&w, 0..) |*wk, k| {
+            var row: [2]f32 = undefined;
+            for (ys, &row) |y, *r| {
+                const a: f32 = @floatFromInt(d.splat[(y * d.splat_w + xs[0]) * 4 + k]);
+                const b: f32 = @floatFromInt(d.splat[(y * d.splat_w + xs[1]) * 4 + k]);
+                r.* = std.math.lerp(a, b, tx) / 255;
+            }
+            wk.* = std.math.lerp(row[0], row[1], ty);
+        }
+        return w;
+    }
+
     /// Marks the samples from column `x0`, row `z0` to column `x1`, row `z1` (inclusive, clamped to the grid) as
     /// changed, and the splat map with them. The defaults name the whole grid.
     pub fn changed(d: *Data, o: struct { x0: u32 = 0, z0: u32 = 0, x1: u32 = std.math.maxInt(u32), z1: u32 = std.math.maxInt(u32) }) void {

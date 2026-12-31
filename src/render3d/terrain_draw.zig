@@ -57,6 +57,7 @@ pub const Chunk = struct {
     bounds: Aabb = .{},
     /// The chunk's first vertex in the terrain's model.
     first_vertex: u32 = 0,
+    built_frame: u64 = 0,
 };
 
 pub const Entry = struct {
@@ -70,6 +71,9 @@ pub const Entry = struct {
     normals: std.ArrayList(Vec3) = .empty,
     uvs: std.ArrayList(m.Vec2) = .empty,
     uvs1: std.ArrayList(m.Vec2) = .empty,
+    /// The linear colour of the ground at each vertex, 255 for 1: what SDFGI bounces.
+    albedo: std.ArrayList([4]u8) = .empty,
+    albedo_layer_colors: ?[terrain.max_layers][3]f32 = null,
     indices: std.ArrayList(u32) = .empty,
     levels: [lod.max_levels]assets.LodLevel = undefined,
     level_count: usize = 0,
@@ -109,11 +113,14 @@ pub const Entry = struct {
         for ([_]*std.ArrayList(Vec3){ &en.positions, &en.normals }) |l| l.deinit(alloc);
         for ([_]*std.ArrayList(m.Vec2){ &en.uvs, &en.uvs1 }) |l| l.deinit(alloc);
         en.indices.deinit(alloc);
+        en.albedo.deinit(alloc);
         en.positions = .empty;
         en.normals = .empty;
         en.uvs = .empty;
         en.uvs1 = .empty;
         en.indices = .empty;
+        en.albedo = .empty;
+        en.albedo_layer_colors = null;
     }
 
     /// The level of detail of a chunk whose world box is `b`, seen from `eye`.
@@ -180,7 +187,14 @@ pub const Set = struct {
             en.at = tt.at;
             const size_changed = en.terrain.size.x != tt.terrain.size.x or en.terrain.size.y != tt.terrain.size.y;
             en.terrain = tt.terrain.*;
-            build(.{ .en = en, .t = tt, .models = &o.loaded.models, .rebuild = size_changed });
+            var colors: [terrain.max_layers][3]f32 = @splat(.{ 0, 0, 0 });
+            const n_layers = @min(tt.terrain.layers.len, terrain.max_layers);
+            for (tt.terrain.layers[0..n_layers], colors[0..n_layers]) |ly, *c| {
+                const lin = ly.color.toLinear();
+                const mean: [3]f32 = if (o.device and ly.albedo.len > 0) o.loaded.materialTexture(.{ .path = ly.albedo, .srgb = true, .mips = true }).average else .{ 1, 1, 1 };
+                c.* = .{ lin.r * mean[0], lin.g * mean[1], lin.b * mean[2] };
+            }
+            build(.{ .en = en, .t = tt, .models = &o.loaded.models, .rebuild = size_changed, .colors = colors, .frame = o.frame });
             const box = (Aabb{ .min = en.extents.neg(), .max = en.extents }).transformed(tt.at.matrix());
             en.end0 = @max(tt.terrain.lod_distance, 2 * box.extents().length() * 2);
             if (o.device) en.looks = looksOf(.{ .en = en, .t = tt, .loaded = o.loaded });
@@ -230,7 +244,7 @@ fn topLevel(cells: u32) u8 {
     return @intCast(std.math.log2_int(u32, cells));
 }
 
-fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, rebuild: bool }) void {
+fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, rebuild: bool, colors: [terrain.max_layers][3]f32, frame: u64 }) void {
     const en = o.en;
     const d = o.t.data;
     const per = d.chunksPerSide();
@@ -246,6 +260,7 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
         en.samples = d.samples;
         for ([_]*std.ArrayList(Vec3){ &en.positions, &en.normals }) |l| l.resize(alloc, count * nv) catch @panic("oom");
         for ([_]*std.ArrayList(m.Vec2){ &en.uvs, &en.uvs1 }) |l| l.resize(alloc, count * nv) catch @panic("oom");
+        en.albedo.resize(alloc, count * nv) catch @panic("oom");
         en.drop_error = @splat(0);
         en.level_count = @as(usize, top) + 1;
         for (0..en.level_count) |l| {
@@ -267,9 +282,11 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
     }
     const sp = o.t.spacing();
     const last: f32 = @floatFromInt(d.samples - 1);
+    const n_layers = @min(o.t.terrain.layers.len, terrain.max_layers);
+    const recolor = if (en.albedo_layer_colors) |c| !std.meta.eql(c, o.colors) else true;
     var any = en.model == assets.invalid;
     for (en.chunks, 0..) |*ch, ci| {
-        if (en.model != assets.invalid and ch.version == d.chunk_versions[ci]) continue;
+        if (en.model != assets.invalid and ch.version == d.chunk_versions[ci] and !recolor) continue;
         any = true;
         const cx: u32 = @intCast(ci % per);
         const cz: u32 = @intCast(ci / per);
@@ -283,6 +300,7 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
             bounds.grow(p);
             en.normals.items[k] = sampleNormal(d, gi, gj, sp);
             en.uvs.items[k] = .{ .x = @as(f32, @floatFromInt(gi)) / last, .y = @as(f32, @floatFromInt(gj)) / last };
+            en.albedo.items[k] = albedoAt(.{ .splat = d.splatAt(en.uvs.items[k]), .colors = &o.colors, .layers = n_layers });
             const local: u32 = @as(u32, @intCast(lx)) | @as(u32, @intCast(lz)) | cc;
             const level: u8 = @intCast(@min(@ctz(local), top));
             var dy: f32 = 0;
@@ -304,7 +322,9 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
         };
         ch.version = d.chunk_versions[ci];
         ch.bounds = bounds;
+        ch.built_frame = o.frame;
     }
+    en.albedo_layer_colors = o.colors;
     if (!any) return;
     var ext: Vec3 = .{};
     for (en.chunks) |ch| ext = ext.max(ch.bounds.extents());
@@ -328,6 +348,28 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
         .levels = en.levels[0..en.level_count],
         .material = .{ .base_color = .{ 0.5, 0.5, 0.5, 1 }, .roughness = if (t.layers.len > 0) rough else 0.9 },
     }) catch @panic("terrain: the vertices the renderer made do not make a model");
+}
+
+fn albedoAt(o: struct { splat: [4]f32, colors: *const [terrain.max_layers][3]f32, layers: usize }) [4]u8 {
+    if (o.layers == 0) return .{ unorm01(0.6), unorm01(0.6), unorm01(0.6), 255 };
+    var w = o.splat;
+    for (w[o.layers..]) |*c| c.* = 0;
+    var sum: f32 = 0;
+    for (w) |c| sum += c;
+    if (sum <= 1e-4) w = .{ 1, 0, 0, 0 } else for (&w) |*c| {
+        c.* /= sum;
+    }
+    var out: [4]u8 = .{ 0, 0, 0, 255 };
+    for (out[0..3], 0..) |*c, ch| {
+        var v: f32 = 0;
+        for (w, o.colors) |wl, col| v += wl * col[ch];
+        c.* = unorm01(v);
+    }
+    return out;
+}
+
+fn unorm01(v: f32) u8 {
+    return @intFromFloat(@round(std.math.clamp(v, 0, 1) * 255));
 }
 
 fn sampleNormal(d: *const terrain.Data, i: u32, j: u32, sp: m.Vec2) Vec3 {

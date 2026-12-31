@@ -71,8 +71,12 @@ shadows, point and spot lights, the environment's ambient light, reflection
 probes, screen-space reflections and fog. The light comes from a normal map
 with one texel per sample, so it does not change with the level of detail.
 
-A terrain receives the light of SDFGI but is not baked into it: it neither
-bounces nor blocks that light.
+SDFGI bakes the terrain as it bakes a static mesh, so the terrain bounces and
+blocks that light. It bakes the triangles of level 0 at the entity's
+transform. The light bounces off them in the colour of the ground: the colour
+of each layer times the mean colour of its colour texture, blended by the
+splat map. A hidden terrain is not baked. A change of the transform, and a
+change of the grid that `changed` names, bakes the chunks again.
 
 ## Level of detail
 
@@ -86,6 +90,11 @@ last quarter of a level's reach. A chunk therefore looks like the coarser level
 when it changes to it, so the ground does not pop. Two chunks side by side
 never differ by more than one level, and a vertex on the edge of the finer
 chunk has slid onto the edge of the coarser one, so no gap opens between them.
+
+The depth prepass, the shadow maps and the images of screen-space reflections
+draw the vertices where they slid to. The motion that temporal antialiasing
+reprojects with takes each vertex from where it slid to in the last frame, by
+the last frame's camera, so the ground moves as drawn while the camera moves.
 
 Distances are in world metres, after the entity's scale. A `lod_distance` below
 twice the diagonal of a chunk's box in the world is raised to that, which keeps

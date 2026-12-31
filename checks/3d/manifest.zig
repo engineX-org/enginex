@@ -121,6 +121,28 @@ pub const checks = [_]Check{
         .about = "Rendered check of Terrain3D: the splat layers where the splat map puts them, the light on the slopes, the outline of a known ridge, the same on a turned and scaled terrain, and no pop or crack where chunks change level (window and GPU)",
     },
     .{
+        .name = "terrainssr",
+        .scene = "scenes/terrainpasses.scene",
+        .features = &.{"ssr"},
+        .runs = &.{ .{ .name = default_run }, .{ .name = "nomorph", .fails = true } },
+        .about = "Rendered check of Terrain3D in the ssr stage: a mirror shows the crest of a terrain where its vertices have slid between levels of detail (window and GPU)",
+    },
+    .{
+        .name = "terrainmotion",
+        .scene = "scenes/terrainpasses.scene",
+        .features = &.{ "taa", "velocity_view" },
+        .msaa = false,
+        .runs = &.{ .{ .name = default_run }, .{ .name = "nomorph", .fails = true } },
+        .about = "Rendered check of Terrain3D in the velocity of TAA: a camera that backs away sees the vertices that slide between levels of detail move (window and GPU)",
+    },
+    .{
+        .name = "terraingi",
+        .scene = "scenes/terraingi.scene",
+        .features = &.{"sdfgi"},
+        .runs = &.{ .{ .name = default_run }, .{ .name = "nochange", .fails = true } },
+        .about = "Rendered check of Terrain3D in SDFGI: the terrain bounces the colour of its layers onto a wall, and a change of its splat map or its transform reaches the light (window and GPU)",
+    },
+    .{
         .name = "detail",
         .scene = "scenes/detail.scene",
         .about = "Rendered check of the detail textures of builtin:pbr: there close up, faded out far away, and none without them (window and GPU)",

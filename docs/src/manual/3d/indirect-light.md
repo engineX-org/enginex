@@ -148,7 +148,9 @@ under objects that SDFGI is too coarse for.
 A skinned mesh and a blended primitive are never in the field. Light comes
 from the meshes' base colour and emission, averaged over their textures, one
 colour per mesh. Metals bounce nothing. A static mesh that moves every frame
-bakes its cells and resets its volumes every frame; make it `.dynamic`.
+bakes its cells and resets its volumes every frame; make it `.dynamic`. A
+visible terrain is in the field like a static mesh, in the colour of its
+layers (see [Terrain](terrain.md#layers-and-the-splat-map)).
 
 ### Settings
 

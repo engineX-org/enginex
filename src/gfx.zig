@@ -76,6 +76,9 @@ pub const Texture = struct {
     view: sg.View = .{},
     w: f32 = 1,
     h: f32 = 1,
+    /// The mean colour of the pixels of an image file's texture (`Assets.materialTexture`), linear for an sRGB one;
+    /// white for a texture made another way.
+    average: [3]f32 = .{ 1, 1, 1 },
 
     pub fn size(t: *const Texture) Vec2 {
         return v2(t.w, t.h);

@@ -1,0 +1,44 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "check camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.4, -5 } },
+                .Camera3D = .{ .fov_deg = 55, .priority = 10 },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .energy = 0.8, .zenith = .{ 0.5263194, 0.6910111, 0.8658766 }, .horizon = .{ 0.80236465, 0.86378795, 0.92569304 }, .ground = .{ 0.5142316, 0.5263194, 0.5532369 }, .sun_size_deg = 0, .sdfgi_bounce_feedback = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8, 0 }, .rot_deg = .{ -50, 0, 0 } },
+                .DirectionalLight3D = .{ .color = .{ 1, 0.97546786, 0.93705744 }, .intensity = 12 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "terrain",
+            .components = .{
+                .Transform3D = .{},
+                .Terrain3D = .{ .resolution = 33, .size = .{ 24, 24 }, .splat = "checks/terrain/red.png", .layers = .{ .{ .albedo = "", .normal = "", .color = "e83018", .tile = 4, .roughness = 0.9 }, .{ .albedo = "", .normal = "", .color = "1848e8", .tile = 4, .roughness = 0.9 } } },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "wall",
+            .components = .{
+                .Transform3D = .{ .scale = .{ 4, 2.5, 0.3 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+    },
+}

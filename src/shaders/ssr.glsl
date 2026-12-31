@@ -3,7 +3,7 @@
 // ssr_gbuf_*  The opaque meshes again, into two images: the world normal (octahedral) and roughness, and
 //             the weight of the environment's specular light in the pixel (what `pbr.glsl` multiplies the
 //             prefiltered sky with: split-sum scale, occlusion, ambient occlusion map and fog). A single
-//             sample, whatever the scene's multisampling.
+//             sample, whatever the scene's multisampling. A terrain draws with `terrain_ssr` of terrain.glsl.
 // ssr_down    One level of the blurred copies of the lit scene.
 // ssr_trace   Marches the reflection ray of each glossy pixel through the depth and gives the colour it
 //             finds, blurred by roughness and by how far the ray went, times how sure the hit is.
@@ -14,6 +14,7 @@
 @include enginex/fog.glsl
 @include enginex/fade.glsl
 @include enginex/uv.glsl
+@include ssr_gbuf.glsl
 
 @vs vs_g_static
 @glsl_options fixup_clipspace
@@ -47,15 +48,6 @@ void main() {
 @end
 
 @fs fs_g
-layout(binding=2) uniform ssr_g_frame {
-    vec4 cam_pos;          // xyz eye, w = 1 when render targets have their origin top left
-    vec4 viewport;         // width, height, 1 / width, 1 / height of the target
-    vec4 view_z;           // row 2 of the view matrix: view depth = -dot(view_z, vec4(pos, 1))
-    vec4 fog_a;            // as in pbr.glsl
-    vec4 ao_params;        // 1 when an ambient occlusion map is bound
-    vec4 vf_a;             // volumetric fog, as in pbr.glsl
-    vec4 vf_c;
-};
 // The block of `pbr.glsl`: the materials of the meshes fill it.
 layout(binding=3) uniform fs_material {
     vec4 base_color;       // @color
@@ -76,14 +68,9 @@ layout(binding=4) uniform ssr_g_draw {
 layout(binding=0) uniform texture2D base_tex;
 layout(binding=1) uniform texture2D normal_tex;
 layout(binding=2) uniform texture2D orm_tex;
-layout(binding=3) uniform texture2D g_brdf_tex;
-layout(binding=4) uniform texture2D g_ao_tex;
-layout(binding=5) uniform texture2D g_vf_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=3) uniform sampler normal_smp;
 layout(binding=4) uniform sampler orm_smp;
-layout(binding=1) uniform sampler g_lut_smp;
-layout(binding=2) uniform sampler g_vf_smp;
 
 in vec3 v_pos;
 in vec3 v_nor;
@@ -91,38 +78,8 @@ in vec4 v_tan;
 in vec2 v_uv;
 in vec2 v_uv1;
 in vec4 v_color;
-layout(location=0) out vec4 out_nr;
-layout(location=1) out vec4 out_w;
 
-vec2 oct_encode(vec3 n) {
-    n /= abs(n.x) + abs(n.y) + abs(n.z);
-    vec2 e = n.xy;
-    if (n.z < 0.0) e = (1.0 - abs(e.yx)) * vec2(e.x >= 0.0 ? 1.0 : -1.0, e.y >= 0.0 ? 1.0 : -1.0);
-    return e;
-}
-
-@include_block fog
-
-vec4 vf_tap(float z, vec2 px) {
-    vec2 tile = vec2(mod(z, vf_c.z), floor(z / vf_c.z));
-    return textureLod(sampler2D(g_vf_tex, g_vf_smp), (tile * vf_c.xy + px) / (vf_c.xy * vf_c.zw), 0.0);
-}
-
-vec4 vf_volume(vec3 uvw) {
-    float zf = clamp(uvw.z * vf_a.w - 0.5, 0.0, vf_a.w - 1.0);
-    float z0 = floor(zf);
-    float z1 = min(z0 + 1.0, vf_a.w - 1.0);
-    vec2 px = clamp(uvw.xy * vf_c.xy, vec2(0.5), vf_c.xy - 0.5);
-    return mix(vf_tap(z0, px), vf_tap(z1, px), zf - z0);
-}
-
-float vf_transmittance(vec2 uv, float depth) {
-    float t = pow(clamp(depth / vf_a.y, 0.0, 1.0), vf_a.z);
-    float half_cell = 0.5 / vf_a.w;
-    float v = vf_volume(vec3(uv, max(t, half_cell))).a;
-    return mix(1.0, v, clamp(t / half_cell, 0.0, 1.0));
-}
-
+@include_block ssr_gbuf
 @include_block enginex_dither
 @include_block enginex_uv
 
@@ -132,8 +89,6 @@ void main() {
     if (draw.x >= 0.0 && bc.a < draw.x) discard;
     vec3 orm = texture(sampler2D(orm_tex, orm_smp), enginex_map_uv(uv_map[4], uv_map[5], v_uv, v_uv1)).rgb;
     float occl = mix(1.0, orm.r, occlusion);
-    float ao = 1.0;
-    if (ao_params.x > 0.5) ao = texture(sampler2D(g_ao_tex, g_lut_smp), gl_FragCoord.xy * viewport.zw).r;
     float rough = clamp(orm.g * roughness, 0.04, 1.0);
     float metal = clamp(orm.b * metallic, 0.0, 1.0);
 
@@ -144,24 +99,7 @@ void main() {
     nt.xy *= normal_scale;
     N = normalize(mat3(T, B, N) * nt);
     if (!gl_FrontFacing) N = -N;
-    vec3 V = normalize(cam_pos.xyz - v_pos);
-    float nv = max(dot(N, V), 1e-4);
-    vec3 f0 = mix(vec3(0.04), bc.rgb, metal);
-    vec2 ab = textureLod(sampler2D(g_brdf_tex, g_lut_smp), vec2(nv, rough), 0.0).rg;
-    vec3 w = (f0 * ab.x + ab.y) * occl * ao;
-
-    float view_depth = -dot(view_z, vec4(v_pos, 1.0));
-    if (vf_a.x > 0.5) {
-        vec2 ndc = vec2(gl_FragCoord.x * viewport.z * 2.0 - 1.0, gl_FragCoord.y * viewport.w * 2.0 - 1.0);
-        if (cam_pos.w > 0.5) ndc.y = -ndc.y;
-        w *= vf_transmittance(ndc * 0.5 + 0.5, view_depth);
-    } else if (fog_a.x > 0.0) {
-        vec3 to_p = v_pos - cam_pos.xyz;
-        float dist = length(to_p);
-        w *= 1.0 - fog_amount(cam_pos.y, to_p.y / max(dist, 1e-4), dist);
-    }
-    out_nr = vec4(oct_encode(N), rough, 1.0);
-    out_w = vec4(w, 1.0);
+    ssr_g_write(v_pos, N, rough, mix(vec3(0.04), bc.rgb, metal), occl);
 }
 @end
 

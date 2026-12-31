@@ -130,6 +130,9 @@ request.
 | `test-checks3d-taamotion` | Rendered check of the velocity of moving, skinned and blended meshes under temporal antialiasing (window and GPU) |
 | `test-checks3d-taasharpen` | Rendered check that the sharpening of the temporal pass cannot push a bright rim past its bound (window and GPU) |
 | `test-checks3d-terrain` | Rendered check of Terrain3D: the splat layers where the splat map puts them, the light on the slopes, the outline of a known ridge, the same on a turned and scaled terrain, and no pop or crack where chunks change level (window and GPU) |
+| `test-checks3d-terraingi` | Rendered check of Terrain3D in SDFGI: the terrain bounces the colour of its layers onto a wall, and a change of its splat map or its transform reaches the light (window and GPU) |
+| `test-checks3d-terrainmotion` | Rendered check of Terrain3D in the velocity of TAA: a camera that backs away sees the vertices that slide between levels of detail move (window and GPU) |
+| `test-checks3d-terrainssr` | Rendered check of Terrain3D in the ssr stage: a mirror shows the crest of a terrain where its vertices have slid between levels of detail (window and GPU) |
 | `test-checks3d-textures` | Rendered check of the textures of a material: a sampler per texture, sRGB, HDR, mips and the environment's sky (window and GPU) |
 | `test-checks3d-trails` | Rendered check of trails (window and GPU) |
 | `test-checks3d-twoskin` | Rendered check of a file with two skins on one armature: both meshes bend with the joints they share (window and GPU) |
