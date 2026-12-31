@@ -1,0 +1,83 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{},
+                .Camera2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "crate",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 4, 4 } },
+                .Sprite2D = .{ .texture = "art/crate.png" },
+                .Spin = .{},
+            },
+        },
+        .{
+            .id = 3,
+            .name = "coins",
+            .components = .{
+                .UiNode = .{ .offset = .{ 16, 16 }, .size = .{ 200, 48 } },
+                .Panel = .{ .border = 2, .border_color = "e8e3d6" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "coin icon",
+            .components = .{
+                .ChildOf = .{ .parent = 3 },
+                .UiNode = .{ .anchor = .left, .offset = .{ 12, 0 }, .size = .{ 24, 24 } },
+                .Image = .{ .texture = "art/coin.png" },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "coin count",
+            .components = .{
+                .ChildOf = .{ .parent = 3 },
+                .UiNode = .{ .anchor = .left, .offset = .{ 48, 0 } },
+                .Label = .{ .text = "Coins 0", .font = "fonts/Cinzel.ttf", .color = "f2efe6" },
+                .CoinText = .{},
+            },
+        },
+        .{
+            .id = 6,
+            .name = "title",
+            .components = .{
+                .UiNode = .{ .anchor = .top, .offset = .{ 0, 20 } },
+                .Label = .{ .text = "engineX HUD", .font = "fonts/Cinzel.ttf", .size = 36, .color = "f2efe6", .outline_size = 4, .outline_color = "101218" },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "hint",
+            .components = .{
+                .UiNode = .{ .anchor = .bottom, .offset = .{ 0, -20 } },
+                .Label = .{ .text = "P pauses, Esc quits", .font = "fonts/Cinzel.ttf", .size = 20, .color = "d8d3c4", .outline_size = 3, .outline_color = "101218" },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "pause banner",
+            .components = .{
+                .UiNode = .{ .anchor = .center, .size = .{ 320, 120 }, .visible = false },
+                .Panel = .{ .color = "ffffff", .texture = "art/frame.png", .slice = .{ .left = 4, .top = 4, .right = 4, .bottom = 4 } },
+                .PauseBanner = .{},
+            },
+        },
+        .{
+            .id = 9,
+            .name = "paused",
+            .components = .{
+                .ChildOf = .{ .parent = 8 },
+                .UiNode = .{ .anchor = .center },
+                .Label = .{ .text = "Paused", .font = "fonts/Cinzel.ttf", .size = 40, .color = "f2efe6" },
+            },
+        },
+    },
+}

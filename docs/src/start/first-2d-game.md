@@ -77,10 +77,12 @@ them, and `--editor` then needs a build with the editor. Esc quits the game.
 
 ## Change the scene
 
-`src/scenes/main.scene` holds three entities: a camera, the crate and the
-lamp, which is off (`.enabled = false`; the `--unlit` template has no
-lamp). The engine draws the `Sprite2D` and the `PointLight2D` from the scene
-file, and the game's code only moves the crate:
+`src/scenes/main.scene` holds four entities: a camera, the crate, the lamp,
+which is off (`.enabled = false`; the `--unlit` template has no lamp), and the
+hint at the top left of the window. The engine draws the `Sprite2D`, the
+`PointLight2D` and the hint's `Label` from the scene file, and the game's code
+only moves the crate. [UI](../manual/ui.md) describes the hint's `UiNode` and
+`Label`:
 
 ```zig
 {{#include ../../../tools/enginex/templates/2d/src/scenes/main.scene}}
@@ -106,7 +108,7 @@ template has `{{name}}`, and the file name of the render graph where it has
 - `Mover` is a component of the game. `Game.components` lists it, so the scene
   file can name it.
 - `install` calls `e.installDefaults`, which adds the transforms, the 2D
-  camera, the sprites, the 2D lights and the
+  camera, the sprites, the 2D lights, the [UI](../manual/ui.md) and the
   [timers](../manual/time.md#timers) to the world before the scene loads.
 - `install` also installs the 2D physics. `Layer` names the collision layers,
   `Game.components` lists the `Collider2D` made with them, and
@@ -118,12 +120,9 @@ template has `{{name}}`, and the file name of the render graph where it has
   component added in the editor destroys an entity on a touch, with no code.
   `e.anim.install` adds the tweens, timelines and sprite clips, which a rule
   can start too. [Rules](../manual/behaviour.md) describes it.
-- `create` loads the font. `tick` reads the controls and moves every entity
-  with a `Mover`. `Act` names the actions, and `src/project.zon` gives each its
+- `tick` reads the controls and moves every entity with a `Mover`. `Act` names the actions, and `src/project.zon` gives each its
   keys, with the window size and the start scene.
   [Project settings](../manual/project-settings.md) describes the file.
-- `render` draws the text of the HUD. The engine draws the sprite and the
-  light itself.
 - The `test` block at the end makes `zig build test` run the tests of
   `src/main_test.zig`:
 

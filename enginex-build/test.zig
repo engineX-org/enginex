@@ -249,6 +249,8 @@ pub const Options = struct {
     skel2d_check: game_build.Game,
     tiles2d: game_build.Game,
     tiles2d_check: game_build.Game,
+    hud: game_build.Game,
+    hud_check: game_build.Game,
     culling2d: game_build.Game,
     culling2d_check: game_build.Game,
     particles2d: game_build.Game,
@@ -284,6 +286,7 @@ pub fn add(b: *std.Build, o: Options) void {
     const sprite2d = o.sprite2d;
     const skel2d = o.skel2d;
     const tiles2d = o.tiles2d;
+    const hud = o.hud;
     const culling2d = o.culling2d;
     const particles2d = o.particles2d;
     const split_demo = o.split_demo;
@@ -325,7 +328,7 @@ pub fn add(b: *std.Build, o: Options) void {
         const query = std.Target.Query.parse(.{ .arch_os_abi = cb.triple }) catch |err| @panic(@errorName(err));
         const t = b.resolveTargetQuery(query);
         const linux = t.result.os.tag == .linux;
-        const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.checks3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d, examples.skel2d, examples.tiles2d };
+        const checked = [_]Example{ examples.courier, examples.boids, examples.steering2d, examples.nav2d, examples.hero3d, examples.checks3d, examples.anim3d, examples.physics3d, examples.lights2d, examples.mesh2d, examples.culling2d, examples.particles2d, examples.sprite2d, examples.skel2d, examples.tiles2d, examples.hud };
         for (checked) |ex| {
             for ([_][]const u8{ "main.zig", "check_main.zig" }) |root_file| {
                 if (!ex.check and std.mem.eql(u8, root_file, "check_main.zig")) continue;
@@ -425,6 +428,8 @@ pub fn add(b: *std.Build, o: Options) void {
     test_step.dependOn(&b.addRunArtifact(unit_unknown_names).step);
     const test_ecs = b.step("test-ecs", "Only the ECS tests");
     test_ecs.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ecs:"} })).step);
+    const test_ui = b.step("test-ui", "Only the UI tests (anchors, element sizes, draw order, pause, scene files)");
+    test_ui.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"ui:"} })).step);
     const test_audio = b.step("test-audio", "Only the audio tests (voices, effect chains on voices and buses, AudioSource in scenes)");
     test_audio.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = engine_mod, .filters = &.{"audio:"} })).step);
 
@@ -685,6 +690,33 @@ pub fn add(b: *std.Build, o: Options) void {
         test_tiles2d.dependOn(&r.step);
     }
 
+    const hud_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("examples/hud/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{ .{ .name = "enginex", .module = hud.engine }, .{ .name = "game_files", .module = hud.module.import_table.get("game_files").? } },
+    }) });
+    const hud_tests_run = b.addRunArtifact(hud_tests);
+    hud_tests_run.setCwd(b.path("."));
+    test_step.dependOn(&hud_tests_run.step);
+    const test_hud = b.step("test-hud", "Rendered check of the UI at three window sizes, each with fractional and integer scale: anchored panels and a nested one cover their rectangles, labels sit in their text boxes at their alignment, an image, a nine-slice panel and a border (window and GPU)");
+    {
+        var prev: ?*std.Build.Step = null;
+        for ([_][]const u8{ "base", "tall", "large" }) |size| {
+            for ([_][]const u8{ "fractional", "integer" }) |scale| {
+                const r = b.addRunArtifact(o.hud_check.exe);
+                r.setCwd(b.path("."));
+                r.addArgs(&.{ "--check", "--lockstep", b.fmt("--window={s}", .{size}), b.fmt("--view-scale={s}", .{scale}) });
+                r.has_side_effects = true;
+                r.expectExitCode(0);
+                if (prev) |p| r.step.dependOn(p);
+                prev = &r.step;
+                test_hud.dependOn(&r.step);
+            }
+        }
+    }
+
     const test_sprite2d_editor = b.step("test-sprite2d-editor", "Editor checks on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each in its context preview, and the Game view frames the game and reads a click as the game's own window of the same size does, under each aspect policy (window and GPU)");
     if (opt_editor) {
         var prev = test_sprite2d;
@@ -813,6 +845,7 @@ pub fn add(b: *std.Build, o: Options) void {
             .{ "examples/sprite2d", sprite2d.exe },
             .{ "examples/skel2d", skel2d.exe },
             .{ "examples/tiles2d", tiles2d.exe },
+            .{ "examples/hud", hud.exe },
             .{ "checks/3d", checks3d.exe },
             .{ "checks/ship_files", ship_files.exe },
         }) |pair| {
@@ -1047,7 +1080,7 @@ pub fn add(b: *std.Build, o: Options) void {
     }
 
     const test_flags = b.step("test-flags", "Every example rejects an unknown flag with exit code 2");
-    for ([_]*std.Build.Step.Compile{ split_demo.exe, lights2d.exe, mesh2d.exe, sprite2d.exe, culling2d.exe, particles2d.exe, boids.exe, steer_demo.exe, nav2d_demo.exe, skel2d.exe, tiles2d.exe, hero3d.exe, checks3d.exe, anim3d.exe }) |example_exe| {
+    for ([_]*std.Build.Step.Compile{ split_demo.exe, lights2d.exe, mesh2d.exe, sprite2d.exe, culling2d.exe, particles2d.exe, boids.exe, steer_demo.exe, nav2d_demo.exe, skel2d.exe, tiles2d.exe, hud.exe, hero3d.exe, checks3d.exe, anim3d.exe }) |example_exe| {
         const r = b.addRunArtifact(example_exe);
         r.setCwd(b.path("."));
         r.addArgs(&.{ "--headless", "--no-such-flag" });
@@ -1405,7 +1438,7 @@ pub fn add(b: *std.Build, o: Options) void {
         test_hero3d_render.dependOn(&drawn.step);
     }
     const test_rendered = b.step("test-rendered", "The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl)");
-    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_sprite2d_editor, test_tiles2d, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
+    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_sprite2d_editor, test_tiles2d, test_hud, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
         test_rendered.dependOn(step);
     }
     requireRenderedChecksInTestRendered(b, test_rendered);

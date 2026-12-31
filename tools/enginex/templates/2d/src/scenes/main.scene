@@ -26,5 +26,13 @@
                 .PointLight2D = .{ .enabled = false, .color = "ffe3b0", .intensity = 1.8, .range = 640, .height = 110 },
             },
         },
+        .{
+            .id = 4,
+            .name = "hint",
+            .components = .{
+                .UiNode = .{ .offset = .{ 20, 16 } },
+                .Label = .{ .text = "Arrow keys or WASD move the crate", .font = "fonts/Cinzel.ttf", .color = "d8d3c4", .outline_size = 4, .outline_color = "000000cc" },
+            },
+        },
     },
 }

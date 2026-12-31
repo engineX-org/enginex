@@ -1,3 +1,5 @@
+const doc_mod = @import("doc.zig");
+const fields = @import("fields.zig");
 const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
 const log = @import("../log.zig");
@@ -6,6 +8,7 @@ const scene = @import("../scene/scene.zig");
 const sel = @import("selection_tests.zig");
 const sprite2d = @import("../sprite2d.zig");
 const std = @import("std");
+const ui = @import("../ui/ui.zig");
 const widgets = @import("widgets.zig");
 const c = ig.c;
 
@@ -309,6 +312,61 @@ test "editor: a TileMap2D names a tile set of the asset folder that the Inspecto
     r.settle();
     try expect(log.endExpectedErr());
     try expect(marks.rect("missing:TileMap2D.tile_set") != null);
+}
+
+fn labelProblems(doc: *doc_mod.Doc) usize {
+    var notes: scene.Notes = .{};
+    fields.notesOf(&doc.reg.entries[doc.reg.find("Label").?], doc.world(), doc.entity(sel.b_id).?, &notes);
+    var n: usize = 0;
+    for (notes.all()) |*row| n += @intFromBool(!row.ok);
+    return n;
+}
+
+test "editor: a Label's font picker lists the font files of the asset folder, the Inspector flags a label with no font, and the scene saves the element" {
+    const r = try openProject();
+    defer r.close();
+    const doc = &r.ed.doc;
+    const marks = &r.ed.inspector.marks;
+    try r.scratch.write("assets/fonts/ui.ttf", "not parsed");
+    r.ed.assets.scan(r.ed);
+    try doc.addComponent(.{ .ids = &.{sel.b_id}, .comp = "UiNode" });
+    try doc.addComponent(.{ .ids = &.{sel.b_id}, .comp = "Label" });
+    doc.select(sel.b_id);
+    r.settle();
+    try expect(labelProblems(doc) == 1);
+
+    r.click(try at(r, marks, "asset:Label.font"));
+    try expect(marks.rect("file:fonts/ui.ttf") != null and marks.rect("file:art/hero.png") == null);
+    r.click(try at(r, marks, "file:fonts/ui.ttf"));
+    try expectEqualStrings("fonts/ui.ttf", try doc.getString(sel.b_id, "Label", "font"));
+    try doc.setField(sel.b_id, "Label", "text", "Coins 3");
+    try doc.setField(sel.b_id, "UiNode", "layer", "menu");
+    r.settle();
+    try expect(labelProblems(doc) == 0);
+
+    const saved = try doc.sceneBytes();
+    defer std.testing.allocator.free(saved);
+    try expect(std.mem.find(u8, saved, ".UiNode = .{ .layer = \"menu\" }") != null);
+    try expect(std.mem.find(u8, saved, ".Label = .{ .text = \"Coins 3\", .font = \"fonts/ui.ttf\" }") != null);
+}
+
+test "editor: a duplicated entity's Label keeps the text its source was given, and each label's text then changes on its own" {
+    const r = try openProject();
+    defer r.close();
+    const doc = &r.ed.doc;
+    try doc.addComponent(.{ .ids = &.{sel.b_id}, .comp = "Label" });
+    const w = doc.world();
+    var buf: [16]u8 = undefined;
+    ui.Label.setText(w, doc.entity(sel.b_id).?, try std.mem.print(&buf, "Coins {d}", .{5}));
+    @memset(&buf, 'x');
+    try doc.duplicateEntities(.{ .ids = &.{sel.b_id} });
+    const twin = doc.primary().?;
+    try expect(twin != sel.b_id);
+    try expectEqualStrings("Coins 5", try doc.getString(twin, "Label", "text"));
+    ui.Label.setText(w, doc.entity(twin).?, "Coins 6");
+    try expectEqualStrings("Coins 5", try doc.getString(sel.b_id, "Label", "text"));
+    ui.Label.setText(w, doc.entity(sel.b_id).?, "Coins 7");
+    try expectEqualStrings("Coins 6", try doc.getString(twin, "Label", "text"));
 }
 
 test "editor: after a rename no file, cache, undo step or recent entry keeps the old path, and a new file under the old name is a file of its own" {

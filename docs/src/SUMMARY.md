@@ -49,6 +49,7 @@
 - [Antialiasing](manual/antialiasing.md)
 - [Resolution and upscaling](manual/resolution-and-upscaling.md)
 - [Quality settings](manual/quality-settings.md)
+- [UI](manual/ui.md)
 
 # Manual: 2D
 

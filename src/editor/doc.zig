@@ -37,6 +37,7 @@ const sprite_anim = @import("../anim/sprite_anim.zig");
 const std = @import("std");
 const tilemap2d = @import("../tilemap2d.zig");
 const transform = @import("../transform.zig");
+const ui = @import("../ui/ui.zig");
 const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
 const skel2d = @import("../skel2d.zig");
@@ -624,7 +625,7 @@ pub const Doc = struct {
     // ------------------------------------------------------------------ field edits
 
     /// A copy of the bytes of component `entry` of `e` as they are now, for `commit`.
-    /// Hand it back with `freeBytes`: until then the cell texts of tile maps it may name stay alive.
+    /// Hand it back with `freeBytes`: until then the cell texts of tile maps and the label texts it may name stay alive.
     pub fn takeBefore(d: *Doc, e: Entity, entry: usize) Error!Bytes {
         const b = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         if (d.reg.entries[entry].sync) |f| f(b, d.world(), e);
@@ -646,6 +647,7 @@ pub const Doc = struct {
 
     fn pinTexts(d: *Doc) void {
         if (d.world().resource(tilemap2d.Grids)) |g| g.pins = d.befores.items.len;
+        if (d.world().resource(ui.Texts)) |t| t.pins = d.befores.items.len;
     }
 
     /// Records that the live bytes of component `entry` of entity `sid` changed from `before`. With

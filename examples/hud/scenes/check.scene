@@ -1,0 +1,142 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "top left",
+            .components = .{
+                .UiNode = .{ .offset = .{ 8, 8 }, .size = .{ 40, 24 } },
+                .Panel = .{ .color = "ff0000" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "top",
+            .components = .{
+                .UiNode = .{ .anchor = .top, .offset = .{ 0, 8 }, .size = .{ 40, 24 } },
+                .Panel = .{ .color = "00ff00" },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "top right",
+            .components = .{
+                .UiNode = .{ .anchor = .top_right, .offset = .{ -8, 8 }, .size = .{ 40, 24 } },
+                .Panel = .{ .color = "0000ff" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "left",
+            .components = .{
+                .UiNode = .{ .anchor = .left, .offset = .{ 8, 0 }, .size = .{ 40, 24 } },
+                .Panel = .{ .color = "ffff00" },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "center",
+            .components = .{
+                .UiNode = .{ .anchor = .center, .size = .{ 40, 24 } },
+                .Panel = .{ .color = "00ffff" },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "right",
+            .components = .{
+                .UiNode = .{ .anchor = .right, .offset = .{ -8, 0 }, .size = .{ 40, 24 } },
+                .Panel = .{ .color = "ff00ff" },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "bottom left",
+            .components = .{
+                .UiNode = .{ .anchor = .bottom_left, .offset = .{ 8, -8 }, .size = .{ 40, 24 } },
+                .Panel = .{ .color = "ff8000" },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "bottom",
+            .components = .{
+                .UiNode = .{ .anchor = .bottom, .offset = .{ 0, -8 }, .size = .{ 40, 24 } },
+                .Panel = .{ .color = "8000ff" },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "bottom right",
+            .components = .{
+                .UiNode = .{ .anchor = .bottom_right, .offset = .{ -8, -8 }, .size = .{ 40, 24 } },
+                .Panel = .{ .color = "00ff80" },
+            },
+        },
+        .{
+            .id = 10,
+            .name = "parent",
+            .components = .{
+                .UiNode = .{ .anchor = .left, .offset = .{ 80, 0 }, .size = .{ 120, 80 } },
+                .Panel = .{ .color = "404040" },
+            },
+        },
+        .{
+            .id = 11,
+            .name = "child",
+            .components = .{
+                .ChildOf = .{ .parent = 10 },
+                .UiNode = .{ .anchor = .bottom_right, .offset = .{ -6, -6 }, .size = .{ 20, 12 } },
+                .Panel = .{ .color = "008080" },
+            },
+        },
+        .{
+            .id = 12,
+            .name = "left label",
+            .components = .{
+                .UiNode = .{ .offset = .{ 60, 40 } },
+                .Label = .{ .text = "Left Label", .font = "fonts/Cinzel.ttf" },
+            },
+        },
+        .{
+            .id = 13,
+            .name = "centred label",
+            .components = .{
+                .UiNode = .{ .anchor = .top, .offset = .{ 0, 90 }, .size = .{ 300, 0 } },
+                .Label = .{ .text = "Centred", .font = "fonts/Cinzel.ttf", .color = "ffc864", .halign = .center },
+            },
+        },
+        .{
+            .id = 14,
+            .name = "right label",
+            .components = .{
+                .UiNode = .{ .anchor = .bottom_right, .offset = .{ -60, -40 } },
+                .Label = .{ .text = "Right\nTwo lines", .font = "fonts/Cinzel.ttf", .color = "64c8ff", .halign = .right },
+            },
+        },
+        .{
+            .id = 15,
+            .name = "image",
+            .components = .{
+                .UiNode = .{ .anchor = .bottom_left, .offset = .{ 60, -40 }, .size = .{ 64, 64 } },
+                .Image = .{ .texture = "art/quads.png" },
+            },
+        },
+        .{
+            .id = 16,
+            .name = "nine slice",
+            .components = .{
+                .UiNode = .{ .anchor = .right, .offset = .{ -60, 0 }, .size = .{ 120, 60 } },
+                .Panel = .{ .color = "ffffff", .texture = "art/frame.png", .slice = .{ .left = 4, .top = 4, .right = 4, .bottom = 4 } },
+            },
+        },
+        .{
+            .id = 17,
+            .name = "framed",
+            .components = .{
+                .UiNode = .{ .anchor = .top_right, .offset = .{ -60, 40 }, .size = .{ 80, 40 } },
+                .Panel = .{ .color = "280050", .border = 3 },
+            },
+        },
+    },
+}

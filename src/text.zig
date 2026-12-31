@@ -219,7 +219,9 @@ fn glyphOf(f: *const Font, cp: u21) ?Glyph {
     return f.glyphs.get(cp) orelse f.glyphs.get('?');
 }
 
+/// The height of one line at `size`. A font with no metrics, as in a run with no graphics device, gives `size`.
 pub fn lineHeight(fv: *const FontVar, size: f32) f32 {
+    if (fv.font.ascent - fv.font.descent <= 0) return size;
     return (fv.font.ascent - fv.font.descent) * size / base;
 }
 

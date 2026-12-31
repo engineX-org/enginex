@@ -19,6 +19,7 @@ zig build split-demo                # two render graph outputs in one window
 zig build sprite2d                  # built-in sprites and lights
 zig build steering2d                # steering agents with avoidance
 zig build tiles2d                   # a room made of one tile map
+zig build hud                       # a HUD of anchored panels, images and labels
 zig build nav2d                     # 2D navigation
 zig build anim3d                    # a rigged character driven by an animation graph
 ```
@@ -40,6 +41,7 @@ zig build anim3d                    # a rigged character driven by an animation 
 | `sprite2d` | `examples/sprite2d/` | The built-in sprites and lights. |
 | `steering2d` | `examples/steering2d/` | Steering agents with avoidance. |
 | `tiles2d` | `examples/tiles2d/` | A room drawn from one tile map, whose wall tiles block the hero. |
+| `hud` | `examples/hud/` | A HUD made of UI elements in a scene, which stays on screen while the game is paused. |
 | `checks3d` | `checks/3d/` | One program that runs each 3D check of the engine by name: `zig build checks3d -- --check=<name>`. [Engine tests](../project/engine-tests.md) lists a `test-checks3d-<name>` step for each check. |
 
 Most examples also have a `<name>-check` step that runs their checks, benches

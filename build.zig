@@ -195,6 +195,11 @@ pub fn build(b: *std.Build) !void {
     install_examples.dependOn(&b.addInstallArtifact(tiles2d.exe, .{}).step);
     b.step("tiles2d", "Run the tile map example (window)").dependOn(tiles2d.run_step);
 
+    const hud = addExample(.{ .eng = eng, .ex = examples.hud, .target = target, .optimize = optimize });
+    const hud_check = addChecks(eng, examples.hud, target, optimize);
+    install_examples.dependOn(&b.addInstallArtifact(hud.exe, .{}).step);
+    b.step("hud", "Run the UI example: a HUD of anchored panels, images and labels (window)").dependOn(hud.run_step);
+
     const skel2d = addExample(.{ .eng = eng, .ex = examples.skel2d, .target = target, .optimize = optimize });
     const skel2d_check = addChecks(eng, examples.skel2d, target, optimize);
     install_examples.dependOn(&b.addInstallArtifact(skel2d.exe, .{}).step);
@@ -479,6 +484,8 @@ pub fn build(b: *std.Build) !void {
         .skel2d_check = skel2d_check,
         .tiles2d = tiles2d,
         .tiles2d_check = tiles2d_check,
+        .hud = hud,
+        .hud_check = hud_check,
         .culling2d = culling2d,
         .culling2d_check = culling2d_check,
         .particles2d = particles2d,
