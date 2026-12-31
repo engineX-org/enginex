@@ -163,7 +163,7 @@ const Item = struct {
     key: u64,
     dist: f32,
     id: u32,
-    asset: u32,
+    asset: assets.Handle,
     mesh: u16,
     prim: u16,
     effect: u16,
@@ -190,7 +190,7 @@ const no_terrain = terrain_draw.no_terrain;
 const no_morph = std.math.maxInt(u32);
 
 const MorphJob = struct {
-    asset: u32,
+    asset: assets.Handle,
     mesh: u16,
     first: u32,
     count: u32,
@@ -200,7 +200,7 @@ const MorphJob = struct {
 };
 
 const SkinJob = struct {
-    asset: u32,
+    asset: assets.Handle,
     mesh: u16,
     first: u32,
     count: u32,
@@ -242,7 +242,7 @@ const DrawList = struct {
 };
 
 const EntityDraw = struct {
-    asset: u32,
+    asset: assets.Handle,
     material: u16,
     blend: bool = false,
     id: u32,
@@ -337,7 +337,7 @@ pub const Frame = struct {
     point_vp: [lights_mod.max_point_shadows][shadow.faces_per_light]Mat4 = @splat(@splat(Mat4.identity)),
     point_face_on: [lights_mod.max_point_shadows][shadow.faces_per_light]bool = @splat(@splat(false)),
     assets: ?*Assets = null,
-    models: []const ?*assets.Asset = &.{},
+    models: assets.Table = .{},
     lod: lod.Settings = .{},
 };
 const ExtractCounts = struct {
@@ -403,10 +403,12 @@ fn resolve(w: *ecs.World, gx: ?*gfx.Gfx, loaded: *Assets) void {
 
 /// Loads the model and the override material of a renderer that has not got them yet. The material needs the graphics
 /// device of `gfx`, the renderer that draws the world (`Gfx.of`). Without one it stays unloaded. A `runtime:` model
-/// that the game has not made yet is not an error: the mesh shows once `Models.fromVertices` makes it.
+/// that the game has not made yet is not an error: the mesh shows once `Models.fromVertices` makes it. A handle to a
+/// model that was unloaded is dropped and the model resolved again from `mesh`.
 pub fn resolveOne(o: struct { assets: *Assets, pool: ?*jobs.Pool, gfx: ?*gfx.Gfx, mr: *Mesh3D }) void {
     const mr = o.mr;
     if (mr.rt.failed) return;
+    if (mr.rt.asset != assets.invalid and !o.assets.models.alive(mr.rt.asset)) mr.rt.asset = assets.invalid;
     if (mr.rt.asset == assets.invalid and std.mem.startsWith(u8, mr.mesh, model_mod.runtime_prefix)) {
         mr.rt.asset = o.assets.models.find(mr.mesh) orelse return;
     } else if (mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !o.assets.streaming.holds(mr.mesh)) {
@@ -443,13 +445,13 @@ pub fn modelBounds(o: struct { w: *ecs.World, e: ecs.Entity }) ?ModelBounds {
     return .{ .local = local, .world = local.transformed(g.matrix()) };
 }
 
-const AnimateCtx = struct { models: []const ?*assets.Asset, palettes: *anim.FramePalettes, dt: f32 };
+const AnimateCtx = struct { models: assets.Table, palettes: *anim.FramePalettes, dt: f32 };
 
 // zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
 fn animateFn(ctx: AnimateCtx, a: *Animator3D, mr: *const Mesh3D, xf: ?*tr.Transform3D, g: ?*anim_graph.graph.AnimGraph, mw: ?*morph.MorphWeights, rig: ?*const ik.IkRig) void {
     if (mr.rt.asset == assets.invalid) return;
     if (a.pal_tick != ctx.palettes.epoch) return;
-    const md = &ctx.models[mr.rt.asset].?.model;
+    const md = &ctx.models.get(mr.rt.asset).model;
     const plan = if (rig) |r| ik.planOf(r) else null;
     if (g) |gr| if (anim_graph.update(gr, md, ctx.dt, ctx.palettes.writable(a), plan)) return;
     (a).updateIk(.{ .md = md, .dt = ctx.dt, .xf = xf, .out = ctx.palettes.writable(a), .plan = plan });
@@ -495,7 +497,7 @@ fn animateSystem(w: *ecs.World) void {
     }
     if (lod_state.live()) lod_state.release(w);
     lod_state.stats = .{};
-    w.query(.{ *Animator3D, Mesh3D, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph, ?*morph.MorphWeights, ?*const ik.IkRig }).parEachCtxMin(AnimateCtx{ .models = loaded.models.slots.items, .palettes = fp, .dt = w.time().dt }, animateFn, 4);
+    w.query(.{ *Animator3D, Mesh3D, ?*tr.Transform3D, ?*anim_graph.graph.AnimGraph, ?*morph.MorphWeights, ?*const ik.IkRig }).parEachCtxMin(AnimateCtx{ .models = loaded.models.table(), .palettes = fp, .dt = w.time().dt }, animateFn, 4);
 }
 
 // ------------------------------------------------------------------------------ frame build
@@ -514,7 +516,7 @@ const CullCtx = struct {
     lod_px: f32,
     lod_ortho: bool,
     tight_bounds: bool,
-    models: []const ?*assets.Asset,
+    models: assets.Table,
     lod: *const lod.Settings,
 
     /// The levels of detail a mesh draws at for the camera and for the shadow maps: the coarsest whose error,
@@ -547,17 +549,17 @@ fn rangeOf(mr: *const Mesh3D) distance.Range {
 /// How much of a mesh is left by the fade of the mesh it names as its `visibility_parent`.
 fn parentWeight(ctx: CullCtx, parent: ecs.Entity) f32 {
     const pm = ctx.world.get(Mesh3D, parent) orelse return 1;
-    if (pm.rt.asset == assets.invalid) return 1;
+    if (!ctx.models.alive(pm.rt.asset)) return 1;
     const g = ctx.world.get(tr.GlobalTransform3D, parent) orelse return 1;
     const t = if (ctx.world.get(tr.PrevTransform3D, parent)) |p| tr.GlobalTransform3D.interpolate(p.*, g.*, ctx.alpha) else g.local();
-    const b = ctx.models[pm.rt.asset].?.model.bounds.transformed(Mat4.compose(t.pos, t.rot, t.scale));
+    const b = ctx.models.get(pm.rt.asset).model.bounds.transformed(Mat4.compose(t.pos, t.rot, t.scale));
     return distance.dependentWeight(rangeOf(pm), b.center().sub(ctx.eye).length());
 }
 
 // zlinter-disable-next-line max_positional_args - an ECS system takes one parameter per component it reads
 fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, prev: ?tr.PrevTransform3D, a: ?*Animator3D, mw: ?*const morph.MorphWeights) void {
-    if (mr.rt.asset == assets.invalid or (!mr.visible and !mr.cast_shadows)) return;
-    const asset = ctx.models[mr.rt.asset].?;
+    if (!ctx.models.alive(mr.rt.asset) or (!mr.visible and !mr.cast_shadows)) return;
+    const asset = ctx.models.get(mr.rt.asset);
     const t = if (prev) |p| tr.GlobalTransform3D.interpolate(p, g, ctx.alpha) else g.local();
     const wm = Mat4.compose(t.pos, t.rot, t.scale);
     var b = asset.model.bounds.transformed(wm);
@@ -830,7 +832,7 @@ const skin_pose_chunk = 128;
 fn skinJobLess(all: []const SkinJob, a: u32, b: u32) bool {
     const x = &all[a];
     const y = &all[b];
-    if (x.asset != y.asset) return x.asset < y.asset;
+    if (x.asset != y.asset) return x.asset.index < y.asset.index;
     if (x.mesh != y.mesh) return x.mesh < y.mesh;
     if (x.wide != y.wide) return !x.wide;
     return x.first < y.first;
@@ -1256,7 +1258,7 @@ pub const Render3d = struct {
             if (want_prev) self.skin_jobs.items[j].want_prev = true;
             return j;
         }
-        const asset = self.frame.models[e.asset].?;
+        const asset = self.frame.models.get(e.asset);
         const mesh = &asset.model.meshes[mesh_i];
         var cur_off: u32 = no_palette;
         var cur_rows: []const anim.Rows = &.{};
@@ -1280,7 +1282,7 @@ pub const Render3d = struct {
         }
         const wide = self.skin_influence_cap > 4 and mesh.influences() == 8;
         var h = std.hash.Wyhash.init(0x5c1);
-        h.update(std.mem.asBytes(&[_]u32{ e.asset, mesh_i, morph_job, @intFromBool(wide) }));
+        h.update(std.mem.asBytes(&[_]u32{ @bitCast(e.asset), mesh_i, morph_job, @intFromBool(wide) }));
         rowsHash(&h, cur_rows);
         rowsHash(&h, prev_rows);
         const hash = h.final();
@@ -1325,7 +1327,7 @@ pub const Render3d = struct {
     fn morphJob(self: *Render3d, e: *const EntityDraw, mesh_i: u16) u32 {
         const key = [2]usize{ @intFromPtr(e), mesh_i };
         if (self.morph_index.get(key)) |j| return j;
-        const asset = self.frame.models[e.asset].?;
+        const asset = self.frame.models.get(e.asset);
         const mesh = &asset.model.meshes[mesh_i];
         const ms = &self.morph_sets[self.morph_set];
         const slot_key = [2]u64{ @as(u64, e.id) | (@as(u64, e.gen) << 32), mesh_i };
@@ -1341,7 +1343,7 @@ pub const Render3d = struct {
     }
 
     fn addEntity(self: *Render3d, list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list: ?*DrawList) void {
-        const asset = self.frame.models[e.asset].?;
+        const asset = self.frame.models.get(e.asset);
         const fade: f32 = switch (pass) {
             .camera => e.fade,
             .shadow => e.shadow_fade,
@@ -1373,7 +1375,7 @@ pub const Render3d = struct {
                     self.prev_pool.append(alloc, if (skinned) rowsOf(e.prev_world) else rowsOf(e.prev_world.mul(inst.offset))) catch @panic("oom");
                 }
                 target.items.append(alloc, .{
-                    .key = makeKey(e.material, skinned, e.asset, @intCast(inst.mesh), @intCast(pi)) | @intFromBool(e.gi_off) | (if (fade < 1) @as(u64, 2) else 0) | (@as(u64, level) << 4),
+                    .key = makeKey(e.material, skinned, e.asset.index, @intCast(inst.mesh), @intCast(pi)) | @intFromBool(e.gi_off) | (if (fade < 1) @as(u64, 2) else 0) | (@as(u64, level) << 4),
                     .dist = e.dist2,
                     .id = e.id,
                     .asset = e.asset,
@@ -1500,7 +1502,7 @@ pub const Render3d = struct {
         var it = w.query(.{ Mesh3D, tr.GlobalTransform3D }).chunks();
         while (it.next()) |ch| {
             for (ch.entities(), ch.slice(Mesh3D), ch.slice(tr.GlobalTransform3D)) |ent, mr, g| {
-                if (mr.gi_mode != .static or !mr.visible or mr.rt.failed or mr.rt.asset == assets.invalid or models.madeByGame(mr.rt.asset)) continue;
+                if (mr.gi_mode != .static or !mr.visible or mr.rt.failed or !models.alive(mr.rt.asset) or models.madeByGame(mr.rt.asset)) continue;
                 const effect = if (mr.rt.material != no_effect) mr.rt.material else self.opaque_material;
                 self.gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect }) catch @panic("oom");
             }
@@ -1632,8 +1634,8 @@ pub const Render3d = struct {
         var it = w.query(.{ Mesh3D, tr.GlobalTransform3D }).chunks();
         while (it.next()) |ch| {
             for (ch.entities(), ch.slice(Mesh3D), ch.slice(tr.GlobalTransform3D)) |ent, mr, g| {
-                if (mr.rt.asset == assets.invalid) continue;
-                const asset = self.frame.models[mr.rt.asset] orelse continue;
+                if (!self.frame.models.alive(mr.rt.asset)) continue;
+                const asset = self.frame.models.get(mr.rt.asset);
                 const wm = Mat4.compose(g.pos, g.rot, g.scale);
                 var b = asset.model.bounds.transformed(wm);
                 if (asset.skinned()) {
@@ -2025,7 +2027,7 @@ pub const Render3d = struct {
             self.gatherLights(gx, &.{ w, cw }, view);
         } else self.gatherLights(gx, &.{w}, view);
         self.frame.assets = loaded;
-        self.frame.models = loaded.models.slots.items;
+        self.frame.models = loaded.models.table();
         self.frame.lod = loaded.models.lod;
         self.gatherDecals(loaded, if (ctx) |cw| &.{ w, cw } else &.{w}, view);
         self.gatherEnvironment(w);
@@ -2035,7 +2037,7 @@ pub const Render3d = struct {
         const device = loaded.device and !gx.headless;
         self.terrains.sync(.{ .w = w, .loaded = loaded, .frame = self.terrain_frame, .device = device });
         if (ctx) |cw| self.terrains.sync(.{ .w = cw, .loaded = loaded, .frame = self.terrain_frame, .device = device });
-        self.frame.models = loaded.models.slots.items;
+        self.frame.models = loaded.models.table();
         const total = self.extract(.{ .gfx = gx, .w = w, .buf = &self.ents, .view = view, .alpha = alpha });
         const n_ents = total.drawn;
         self.stats.entities = @intCast(total.all);
@@ -2127,7 +2129,7 @@ pub const Render3d = struct {
 
     fn occluderTriangles(self: *Render3d, e: *const EntityDraw) u32 {
         if (!e.visible or e.fade < 1 or e.material != no_effect or e.terrain != no_terrain) return 0;
-        const asset = self.frame.models[e.asset].?;
+        const asset = self.frame.models.get(e.asset);
         if (asset.skinned()) return 0;
         for (asset.model.meshes) |mesh| if (mesh.morph != null) return 0;
         var n: u32 = 0;
@@ -2139,7 +2141,7 @@ pub const Render3d = struct {
     }
 
     fn rasteriseOccluder(self: *Render3d, e: *const EntityDraw, vp: Mat4) void {
-        const asset = self.frame.models[e.asset].?;
+        const asset = self.frame.models.get(e.asset);
         const occ = &self.occlusion;
         for (asset.model.instances) |inst| {
             const mesh = &asset.model.meshes[inst.mesh];
@@ -2378,7 +2380,7 @@ pub const Render3d = struct {
             return;
         }
         if (it.morph == no_morph) {
-            bind.vertex_buffers[4] = self.frame.models[it.asset].?.prevVb(it.mesh);
+            bind.vertex_buffers[4] = self.frame.models.get(it.asset).prevVb(it.mesh);
             bind.vertex_buffer_offsets[4] = @intCast(it.first_vertex * @sizeOf(Vertex));
             return;
         }
@@ -2452,7 +2454,7 @@ pub const Render3d = struct {
         var at: usize = 0;
         while (at < self.skin_order.items.len) {
             const head = self.skin_jobs.items[self.skin_order.items[at]];
-            const sk = self.frame.models[head.asset].?.meshes[head.mesh].skin orelse {
+            const sk = self.frame.models.get(head.asset).meshes[head.mesh].skin orelse {
                 at += 1;
                 continue;
             };
@@ -2468,7 +2470,7 @@ pub const Render3d = struct {
         }
         for (self.skin_jobs.items) |*job| {
             if (job.morph == no_morph) continue;
-            const sk = self.frame.models[job.asset].?.meshes[job.mesh].skin orelse continue;
+            const sk = self.frame.models.get(job.asset).meshes[job.mesh].skin orelse continue;
             const mj = &self.morph_jobs.items[job.morph];
             var src_prev = ms.view[ms.cur];
             var first_prev = mj.first;
@@ -2538,7 +2540,7 @@ pub const Render3d = struct {
         sg.beginPass(.{ .compute = true });
         sg.applyPipeline(self.gpu.morph_pipe);
         for (self.morph_jobs.items) |job| {
-            const mg = self.frame.models[job.asset].?.meshes[job.mesh].morph orelse continue;
+            const mg = self.frame.models.get(job.asset).meshes[job.mesh].morph orelse continue;
             var bind = sg.Bindings{};
             bind.views[shd_morph.VIEW_mp_base_t] = mg.base_view;
             bind.views[shd_morph.VIEW_mp_offs_t] = mg.offsets_view;
@@ -2867,7 +2869,7 @@ pub const Render3d = struct {
     pub fn uploadFrame(self: *Render3d, gx: *gfx.Gfx) void {
         if (!self.frame.ready or gx.headless) return;
         const loaded = self.frame.assets orelse return;
-        self.frame.models = loaded.models.slots.items;
+        self.frame.models = loaded.models.table();
         self.ensureGpu();
         const z = prof.zone("render3d.upload");
         defer z.end();
@@ -2979,7 +2981,7 @@ pub const Render3d = struct {
         var cur_key: ?PipeKey = null;
         for (o.list.batches.items) |b| {
             const it = &o.list.items.items[b.item];
-            const a = self.frame.models[it.asset].?;
+            const a = self.frame.models.get(it.asset);
             const mesh = &a.meshes[it.mesh];
             const prim = mesh.prims[it.prim];
             const key = self.depthKey(o.gfx, it, .{ .kind = .depth, .skinned = it.skinned, .cull = o.cull, .shadow = o.shadow_pass, .fade = it.fade < 1 });
@@ -3243,7 +3245,7 @@ pub const Render3d = struct {
         var cur_key: ?PipeKey = null;
         for (list.batches.items) |b| {
             const it = &list.items.items[b.item];
-            const a = self.frame.models[it.asset].?;
+            const a = self.frame.models.get(it.asset);
             const mesh = &a.meshes[it.mesh];
             const prim = mesh.prims[it.prim];
             if (prim.alpha_cutoff >= 0) continue;
@@ -3575,7 +3577,7 @@ pub const Render3d = struct {
 
     fn drawTerrain(self: *Render3d, o: struct { gfx: *gfx.Gfx, ss: pl.Scene3DStep, b: Batch, it: *const Item, fsf: *const shd_pbr.SysFsFrame, vp: Mat4, color: sg.PixelFormat, samples: u8, prepassed: bool, views: MeshViews, dim: f32 }) void {
         const it = o.it;
-        const mesh = &self.frame.models[it.asset].?.meshes[it.mesh];
+        const mesh = &self.frame.models.get(it.asset).meshes[it.mesh];
         const prim = mesh.prims[it.prim];
         const key = PipeKey{ .kind = .terrain, .cull = .back, .color = o.color, .samples = o.samples, .prepassed = o.prepassed };
         sg.applyPipeline(self.pipeFor(o.gfx, key));
@@ -3632,7 +3634,7 @@ pub const Render3d = struct {
                 cur_key = null;
                 continue;
             }
-            const a = self.frame.models[it.asset].?;
+            const a = self.frame.models.get(it.asset);
             const mesh = &a.meshes[it.mesh];
             const prim = mesh.prims[it.prim];
             const effect: u16 = if (it.effect != no_effect) it.effect else ss.material;
@@ -3832,7 +3834,7 @@ pub const Render3d = struct {
         var cur_key: ?PipeKey = null;
         for (o.list.batches.items) |b| {
             const it = &o.list.items.items[b.item];
-            const mesh = &self.frame.models[it.asset].?.meshes[it.mesh];
+            const mesh = &self.frame.models.get(it.asset).meshes[it.mesh];
             const prim = mesh.prims[it.prim];
             if (it.terrain != no_terrain) {
                 if (o.kind != .opaque_) continue;
@@ -4009,7 +4011,7 @@ pub const Render3d = struct {
         var cur_key: ?PipeKey = null;
         for (self.camera_opaque.batches.items) |b| {
             const it = &self.camera_opaque.items.items[b.item];
-            const mesh = &self.frame.models[it.asset].?.meshes[it.mesh];
+            const mesh = &self.frame.models.get(it.asset).meshes[it.mesh];
             const prim = mesh.prims[it.prim];
             const effect: u16 = if (it.effect != no_effect) it.effect else self.opaque_material;
             if (effect == pl.none_effect) continue;
@@ -4814,7 +4816,7 @@ test "render3d: a jittered projection moves the picture by the offset in clip sp
 
 test "render3d: an entity's previous matrix is the one of the frame before, and an entity that was away starts still" {
     var list = [_]EntityDraw{.{
-        .asset = 0,
+        .asset = .{ .index = 0, .generation = 0 },
         .material = no_effect,
         .id = 7,
         .world = Mat4.translation(Vec3.v(1, 0, 0)),

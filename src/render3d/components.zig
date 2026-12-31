@@ -1,4 +1,5 @@
 const anim = @import("anim.zig");
+const assets = @import("assets.zig");
 const attach = @import("attach.zig");
 const camera3d = @import("../camera3d.zig");
 const data_files = @import("../data_files.zig");
@@ -113,8 +114,8 @@ pub const Mesh3D = struct {
     };
 
     pub const Runtime = struct {
-        /// Index in `assets`, once resolved.
-        asset: u32 = std.math.maxInt(u32),
+        /// The model, once resolved.
+        asset: assets.Handle = assets.invalid,
         /// Registry index of the override material, or 0xffff.
         material: u16 = 0xffff,
         blend: bool = false,

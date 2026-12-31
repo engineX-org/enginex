@@ -206,7 +206,7 @@ pub const IkRig = struct {
     }
 
     fn keyOf(rig: *const IkRig, mr: *const Mesh3D, md: *const Model) u64 {
-        var h = std.hash.Wyhash.init(mr.rt.asset);
+        var h = std.hash.Wyhash.init(@as(u32, @bitCast(mr.rt.asset)));
         h.update(md.path);
         h.update(rig.hips);
         if (md.skin) |s| h.update(std.mem.asBytes(&@intFromPtr(s.joints.ptr)));

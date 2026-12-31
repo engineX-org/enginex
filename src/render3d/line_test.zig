@@ -97,6 +97,40 @@ test "render3d: a model from fromVertices draws through a Mesh3D, and new vertic
     try testing.expectEqual([4]u16{ 65535, 65535, 65535, 65535 }, md.meshes[0].vertices[1].color);
 }
 
+test "render3d: a handle to an unloaded model is refused once another model takes its slot, and a Mesh3D that holds it draws nothing" {
+    var r: Rig = undefined;
+    try r.open();
+    defer r.deinit();
+    const models = &r.loaded.models;
+    const front = triangleAt(-5);
+    const ent = r.w.spawn(.{ tr.Transform3D{}, comps.Mesh3D{ .mesh = "runtime:old" } });
+    const old = try models.fromVertices(.{ .name = "runtime:old", .positions = &front, .indices = &tri_indices });
+    r.frame();
+    try testing.expectEqual(@as(u32, 1), r.gx.r3d.stats.visible);
+    try testing.expectEqual(old, r.w.get(comps.Mesh3D, ent).?.rt.asset);
+
+    models.unload(old);
+    const new = try models.fromVertices(.{ .name = "runtime:new", .positions = &front, .indices = &tri_indices });
+    try testing.expectEqual(old.index, new.index);
+    try testing.expect(new != old);
+    try testing.expect(!models.alive(old));
+    try testing.expect(models.alive(new));
+    try testing.expect(!models.madeByGame(old));
+    try testing.expect(models.find("runtime:old") == null);
+    models.unload(old);
+    try testing.expect(models.alive(new));
+
+    r.frame();
+    try testing.expectEqual(@as(u32, 0), r.gx.r3d.stats.visible);
+    try testing.expectEqual(assets.invalid, r.w.get(comps.Mesh3D, ent).?.rt.asset);
+
+    models.unloadAll();
+    const after = try models.fromVertices(.{ .name = "runtime:after", .positions = &front, .indices = &tri_indices });
+    try testing.expectEqual(new.index, after.index);
+    try testing.expect(!models.alive(new));
+    try testing.expect(models.alive(after));
+}
+
 test "render3d: fromVertices refuses a name without the prefix and triangles that do not fit their positions" {
     const loaded = try Assets.create(.{ .gpa = alloc });
     defer loaded.destroy();

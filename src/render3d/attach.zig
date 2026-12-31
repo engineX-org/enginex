@@ -164,7 +164,7 @@ fn resolve(w: *ecs.World, models: *const assets.Models, e: Entity, att: *JointAt
         return;
     }
     const md = &models.get(mr.rt.asset).model;
-    var h = std.hash.Wyhash.init(mr.rt.asset);
+    var h = std.hash.Wyhash.init(@as(u32, @bitCast(mr.rt.asset)));
     h.update(md.path);
     h.update(att.joint);
     if (md.skin) |s| h.update(std.mem.asBytes(&@intFromPtr(s.joints.ptr)));
