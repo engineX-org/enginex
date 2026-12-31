@@ -27,8 +27,35 @@ pub const SkinVertex = model_mod.SkinVertex;
 
 const alloc = fileio.alloc;
 
-pub const Handle = u32;
-pub const invalid: Handle = std.math.maxInt(u32);
+/// A model: its slot and the generation the slot had when the model took it. Unloading a model bumps the
+/// generation, so a handle to it never names the model that takes the slot next. 20 bits of index and 12 of
+/// generation in a u32; a slot reused 4096 times wraps its generation.
+pub const Handle = packed struct(u32) {
+    index: u20,
+    generation: u12,
+};
+pub const invalid: Handle = .{ .index = std.math.maxInt(u20), .generation = 0 };
+
+const Slot = struct { asset: ?*Asset = null, generation: u12 = 0 };
+
+/// The models of `Models` as of `Models.table`: what a frame's draws and jobs look their handles up in. A load
+/// that adds a slot makes a new table.
+pub const Table = struct {
+    slots: []const Slot = &.{},
+
+    /// False for `invalid` and for a handle whose model was unloaded, even once another model takes its slot.
+    pub fn alive(t: Table, h: Handle) bool {
+        if (h.index >= t.slots.len) return false;
+        const s = t.slots[h.index];
+        return s.asset != null and s.generation == h.generation;
+    }
+
+    /// The model `h` names. Panics on a handle that `alive` refuses.
+    pub fn get(t: Table, h: Handle) *Asset {
+        if (!t.alive(h)) std.debug.panic("render3d: the model handle {d}.{d} names no loaded model", .{ h.index, h.generation });
+        return t.slots[h.index].asset.?;
+    }
+};
 
 pub const Tex = struct {
     img: sg.Image = .{},
@@ -200,8 +227,7 @@ pub const Models = struct {
     /// Textures larger than this are halved until they fit.
     max_texture_size: u32,
     lod: lod.Settings = .{},
-    /// A handle is a slot; an unloaded asset leaves its slot empty and a later load may take it.
-    slots: std.ArrayList(?*Asset) = .empty,
+    slots: std.ArrayList(Slot) = .empty,
     white: Tex = .{},
     flat_normal: Tex = .{},
     black: Tex = .{},
@@ -217,6 +243,7 @@ pub const Models = struct {
 
     pub fn deinit(m: *Models) void {
         m.unloadAll();
+        m.slots.clearAndFree(alloc);
         for (m.graph_bindings.items) |b| b.binding.deinit(alloc);
         m.graph_bindings.clearAndFree(alloc);
         m.scratch.clearAndFree(alloc);
@@ -252,16 +279,18 @@ pub const Models = struct {
         return made;
     }
 
+    pub fn table(m: *const Models) Table {
+        return .{ .slots = m.slots.items };
+    }
+
+    /// The model `h` names. Panics on a handle that `alive` refuses.
     pub fn get(m: *const Models, h: Handle) *Asset {
-        return m.slots.items[h].?;
+        return m.table().get(h);
     }
 
-    pub fn count(m: *const Models) usize {
-        return m.slots.items.len;
-    }
-
+    /// False for `invalid` and for a handle whose model was unloaded, even once another model takes its slot.
     pub fn alive(m: *const Models, h: Handle) bool {
-        return h < m.slots.items.len and m.slots.items[h] != null;
+        return m.table().alive(h);
     }
 
     pub fn madeByGame(m: *const Models, h: Handle) bool {
@@ -269,20 +298,21 @@ pub const Models = struct {
     }
 
     pub fn find(m: *const Models, path: []const u8) ?Handle {
-        for (m.slots.items, 0..) |slot, i| if (slot) |a| {
-            if (!a.forgotten and std.mem.eql(u8, a.path, path)) return @intCast(i);
+        for (m.slots.items, 0..) |slot, i| if (slot.asset) |a| {
+            if (!a.forgotten and std.mem.eql(u8, a.path, path)) return .{ .index = @intCast(i), .generation = slot.generation };
         };
         return null;
     }
 
     fn insert(m: *Models, a: *Asset) Handle {
         if (!lod.Build.same(a.model.lod_built, m.lod_applied)) m.lod_dirty = true;
-        for (m.slots.items, 0..) |slot, i| if (slot == null) {
-            m.slots.items[i] = a;
-            return @intCast(i);
+        for (m.slots.items, 0..) |*slot, i| if (slot.asset == null) {
+            slot.asset = a;
+            return .{ .index = @intCast(i), .generation = slot.generation };
         };
-        m.slots.append(alloc, a) catch @panic("oom");
-        return @intCast(m.slots.items.len - 1);
+        if (m.slots.items.len == invalid.index) @panic("render3d: more models than a handle can name");
+        m.slots.append(alloc, .{ .asset = a }) catch @panic("oom");
+        return .{ .index = @intCast(m.slots.items.len - 1), .generation = 0 };
     }
 
     /// Makes `load` and `find` read the file `rel`, the files below the folder `rel`, and the model whose
@@ -290,7 +320,7 @@ pub const Models = struct {
     /// is unloaded.
     pub fn forget(m: *Models, rel: []const u8) void {
         const settings_of = model_import.modelOf(rel);
-        for (m.slots.items) |slot| if (slot) |a| {
+        for (m.slots.items) |slot| if (slot.asset) |a| {
             if (fileio.isOrBelow(a.path, rel)) a.forgotten = true;
             if (settings_of) |model| if (std.mem.eql(u8, a.path, model)) {
                 a.forgotten = true;
@@ -412,7 +442,7 @@ pub const Models = struct {
         if (!m.lod_dirty and lod.Build.same(m.lod_applied, want)) return;
         m.lod_applied = want;
         m.lod_dirty = false;
-        for (m.slots.items) |slot| if (slot) |a| {
+        for (m.slots.items) |slot| if (slot.asset) |a| {
             if (a.runtime != null) {
                 a.model.lod_built = want;
                 continue;
@@ -435,17 +465,24 @@ pub const Models = struct {
         };
     }
 
+    /// Frees every model. The slots keep their generations, so no handle made before names a model loaded after.
     pub fn unloadAll(m: *Models) void {
         defer m.owner.clips.deinit();
-        for (m.slots.items) |slot| if (slot) |a| m.freeAsset(a);
-        m.slots.clearAndFree(alloc);
+        for (m.slots.items) |*slot| if (slot.asset) |a| {
+            m.freeAsset(a);
+            slot.asset = null;
+            slot.generation +%= 1;
+        };
     }
 
-    /// Frees one model and its textures and empties its slot. The caller clears every handle that names it
-    /// and makes sure no draw of it is still being built.
+    /// Frees one model and its textures and empties its slot; `alive` refuses `h` from then on, and does nothing
+    /// for a handle it already refuses. The caller makes sure no draw of it is still being built.
     pub fn unload(m: *Models, h: Handle) void {
-        const a = m.slots.items[h] orelse return;
-        m.slots.items[h] = null;
+        if (!m.alive(h)) return;
+        const slot = &m.slots.items[h.index];
+        const a = slot.asset.?;
+        slot.asset = null;
+        slot.generation +%= 1;
         m.freeAsset(a);
     }
 
@@ -637,7 +674,7 @@ pub const Models = struct {
         m.flushed_frame = frame;
         m.copies.clearRetainingCapacity();
         var total: usize = 0;
-        for (m.slots.items) |slot| if (slot) |a| {
+        for (m.slots.items) |slot| if (slot.asset) |a| {
             const rt = a.runtime orelse continue;
             if (!a.has_gpu) continue;
             const g = &a.meshes[0];
@@ -687,7 +724,7 @@ pub const Models = struct {
             sg.copyBufferToBuffer(.{ .src = .{ .buffer = m.staging, .offset = at }, .dst = .{ .buffer = cp.dst }, .size = cp.src.len });
             at += cp.src.len;
         }
-        for (m.slots.items) |slot| if (slot) |a| {
+        for (m.slots.items) |slot| if (slot.asset) |a| {
             const rt = a.runtime orelse continue;
             if (!a.has_gpu or !rt.pending) continue;
             rt.pending = false;

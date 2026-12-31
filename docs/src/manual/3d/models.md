@@ -123,6 +123,11 @@ holds the motion of each vertex, so temporal antialiasing and motion vectors
 follow the change. Such a model has no levels of detail, and SDFGI never bakes
 it: it receives indirect light as a `.dynamic` mesh does.
 
+`fromVertices` returns the model's handle, and `models.unload` frees the
+model. After that, `models.alive` is false for the handle, even when a later
+model takes the same slot. A `Mesh3D` that still holds the handle draws
+nothing and looks its model up again by name.
+
 ## Lines
 
 A `Line3D` draws a ribbon of `width` through `points`, in the entity's space.

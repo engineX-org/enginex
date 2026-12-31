@@ -141,7 +141,7 @@ const Slot = struct { rows: []Rows = &.{}, seen: u32 = 0, owner: u32 = 0, used: 
 const Cand = struct {
     a: *Animator3D,
     g: ?*const graph.AnimGraph,
-    asset: u32,
+    asset: assets.Handle,
     set: usize = 0,
     id: u32,
     key: u64,
@@ -173,7 +173,7 @@ const JobOut = struct {
         o.a.lod.plan = .none;
         const tc = &o.state.tc;
         if (o.mr.rt.asset == assets.invalid) return;
-        const md = &tc.models[o.mr.rt.asset].?.model;
+        const md = &tc.models.get(o.mr.rt.asset).model;
         const sk = if (md.skeleton) |*s| s else {
             if (!md.morph_clips or o.a.pal_tick != tc.palettes.?.epoch) return;
             (o.a).step(md, tc.dt, o.xf);
@@ -263,7 +263,7 @@ const TickCtx = struct {
     ortho: bool = false,
     ortho_half: f32 = 1,
     frame: u32 = 0,
-    models: []const ?*assets.Asset = &.{},
+    models: assets.Table = .{},
     palettes: ?*anim.FramePalettes = null,
 };
 
@@ -300,8 +300,8 @@ fn ikPlan(a: *const Animator3D, rig: ?*const ik.IkRig) ?*const ik.Plan {
     return if (rig) |r| ik.planOf(r) else null;
 }
 
-fn keyOf(o: struct { a: *const Animator3D, g: ?*const graph.AnimGraph, use_graph: bool, asset: u32, set: ?*const clip_library.Set, base: bool, plan: ?*const ik.Plan }) u64 {
-    var h = std.hash.Wyhash.init(o.asset);
+fn keyOf(o: struct { a: *const Animator3D, g: ?*const graph.AnimGraph, use_graph: bool, asset: assets.Handle, set: ?*const clip_library.Set, base: bool, plan: ?*const ik.Plan }) u64 {
+    var h = std.hash.Wyhash.init(@as(u32, @bitCast(o.asset)));
     h.update(std.mem.asBytes(&@intFromPtr(o.set)));
     h.update(&.{@intFromBool(o.base)});
     if (o.plan) |p| h.update(p.bytes());
@@ -501,7 +501,7 @@ pub const State = struct {
                 bits_left &= bits_left - 1;
                 const a = &j.ch.slice(Animator3D)[row];
                 const e = j.ch.entities()[row];
-                const n: usize = self.tc.models[j.ch.slice(Mesh3D)[row].rt.asset].?.model.skeleton.?.joints;
+                const n: usize = self.tc.models.get(j.ch.slice(Mesh3D)[row].rt.asset).model.skeleton.?.joints;
                 if (a.lod.slot != anim.FramePalettes.none and a.lod.slot < self.slots.items.len) {
                     const sl = &self.slots.items[a.lod.slot];
                     if (sl.used and sl.owner == e.index) self.releaseSlot(a.lod.slot);
@@ -592,7 +592,7 @@ pub const State = struct {
 
     fn leadFn(self: *State, a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
         if (a.lod.plan != .leader) return;
-        const md = &self.tc.models[mr.rt.asset].?.model;
+        const md = &self.tc.models.get(mr.rt.asset).model;
         const sk = &md.skeleton.?;
         const n: usize = sk.joints;
         const first = self.beginEval(a, n);
@@ -613,7 +613,7 @@ pub const State = struct {
             .none, .hidden, .pending => return,
             .hold, .leader, .member, .deferred => {},
         }
-        const sk = &self.tc.models[mr.rt.asset].?.model.skeleton.?;
+        const sk = &self.tc.models.get(mr.rt.asset).model.skeleton.?;
         const n: usize = sk.joints;
         if (a.lod.plan == .member) {
             a.lod.acc_dt = 0;
@@ -729,7 +729,7 @@ pub const State = struct {
     /// The serial part of the tick must have run (`FramePalettes.assign`, `anim_graph.resolve`). Steps every animated
     /// entity's logic and evaluates the poses the settings call for. The result does not depend on the worker count.
     pub fn tick(self: *State, w: *ecs.World, dt: f32) void {
-        self.tc.models = (Assets.of(w) orelse return).models.slots.items;
+        self.tc.models = (Assets.of(w) orelse return).models.table();
         self.tc.palettes = anim.FramePalettes.of(w);
         self.dirty = true;
         const st = Settings.of(w).*;
@@ -806,7 +806,7 @@ pub const State = struct {
     fn catchFn(self: *State, a: *Animator3D, mr: *const Mesh3D, g: ?*graph.AnimGraph, rig: ?*const ik.IkRig) void {
         if (!a.lod.stale or a.lod.drawn != self.tc.frame) return;
         if (mr.rt.asset == assets.invalid or a.pal_tick != self.tc.palettes.?.epoch) return;
-        const md = &self.tc.models[mr.rt.asset].?.model;
+        const md = &self.tc.models.get(mr.rt.asset).model;
         const sk = if (md.skeleton) |*s| s else return;
         const n: usize = sk.joints;
         const out = self.target(a, n);
@@ -840,7 +840,7 @@ pub const State = struct {
             self.stats.caught_up = 0;
             return;
         }
-        self.tc.models = (Assets.of(w) orelse return).models.slots.items;
+        self.tc.models = (Assets.of(w) orelse return).models.table();
         self.tc.palettes = anim.FramePalettes.of(w);
         self.tc.frame = Frames.of(w).n;
         self.caught.n.store(0, .monotonic);
@@ -856,7 +856,7 @@ pub const State = struct {
         const a = w.get(Animator3D, e) orelse return;
         if (!a.lod.stale) return;
         const mr = w.get(Mesh3D, e) orelse return;
-        self.tc.models = (Assets.of(w) orelse return).models.slots.items;
+        self.tc.models = (Assets.of(w) orelse return).models.table();
         self.tc.palettes = anim.FramePalettes.of(w);
         self.tc.frame = Frames.of(w).n;
         markDrawn(w, a);

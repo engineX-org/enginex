@@ -100,14 +100,8 @@ pub const Entry = struct {
         en.textured = false;
     }
 
-    fn modelLive(en: *const Entry, models: *assets.Models) bool {
-        if (en.model == assets.invalid or !models.alive(en.model)) return false;
-        var name_buf: [96]u8 = undefined;
-        return std.mem.eql(u8, models.get(en.model).path, en.modelName(&name_buf));
-    }
-
     fn dropModel(en: *Entry, models: ?*assets.Models) void {
-        if (models) |ms| if (en.modelLive(ms)) ms.unload(en.model);
+        if (models) |ms| ms.unload(en.model);
         en.model = assets.invalid;
         alloc.free(en.chunks);
         en.chunks = &.{};
@@ -120,10 +114,6 @@ pub const Entry = struct {
         en.uvs = .empty;
         en.uvs1 = .empty;
         en.indices = .empty;
-    }
-
-    fn modelName(en: *const Entry, buf: []u8) []const u8 {
-        return std.mem.print(buf, "runtime:terrain/{x}/{x}", .{ @intFromPtr(en.world), en.entity.toBits() }) catch @panic("terrain: a model name longer than its buffer");
     }
 
     /// The level of detail of a chunk whose world box is `b`, seen from `eye`.
@@ -249,9 +239,8 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
     const side = cc + 1;
     const nv = @as(usize, side) * side;
     const top = topLevel(cc);
-    const live = en.modelLive(o.models);
-    if (o.rebuild or en.samples != d.samples or en.chunks.len != count or !live) {
-        en.dropModel(if (live) o.models else null);
+    if (o.rebuild or en.samples != d.samples or en.chunks.len != count or !o.models.alive(en.model)) {
+        en.dropModel(o.models);
         en.chunks = alloc.alloc(Chunk, count) catch @panic("oom");
         for (en.chunks, 0..) |*ch, ci| ch.* = .{ .first_vertex = @intCast(ci * nv) };
         en.samples = d.samples;
@@ -330,7 +319,7 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
     for (t.layers[0..@min(t.layers.len, terrain.max_layers)]) |ly| rough = @max(rough, ly.roughness);
     var name_buf: [96]u8 = undefined;
     en.model = o.models.fromVertices(.{
-        .name = en.modelName(&name_buf),
+        .name = std.mem.print(&name_buf, "runtime:terrain/{x}/{x}", .{ @intFromPtr(en.world), en.entity.toBits() }) catch @panic("terrain: a model name longer than its buffer"),
         .positions = en.positions.items,
         .normals = en.normals.items,
         .uvs = en.uvs.items,

@@ -164,3 +164,28 @@ test "render3d: terrain: the renderer draws each chunk of a terrain from one mod
     try testing.expectEqual(@as(usize, 0), set.entries.items.len);
     try testing.expect(!models.alive(model_before));
 }
+
+test "render3d: terrain: a terrain whose model was unloaded builds a model of its own again and leaves the model that took the slot alone" {
+    const r = try Rig.create(.{ .gpa = testing.allocator });
+    defer r.destroy();
+    _ = r.w.spawn(.{ tr.Transform3D{}, terrain.Terrain3D{ .resolution = 33, .size = .{ .x = 32, .y = 32 } } });
+    _ = r.w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 10, 20) }, cam3d.Camera3D{ .far = 1000 } });
+    r.w.update(1.0 / 60.0);
+    render.Render3d.beginFrame(&r.w, cam3d.current(&r.w), 1);
+    const models = &r.loaded.models;
+    const en = &r.gx.r3d.terrains.entries.items[0];
+    const first = en.model;
+    try testing.expect(models.alive(first));
+
+    models.unload(first);
+    const tri = [_]Vec3{ Vec3.v(-1, 0, 0), Vec3.v(1, 0, 0), Vec3.v(0, 1, 0) };
+    const stranger = try models.fromVertices(.{ .name = "runtime:stranger", .positions = &tri, .indices = &.{ 0, 1, 2 } });
+    try testing.expectEqual(first.index, stranger.index);
+
+    render.Render3d.beginFrame(&r.w, cam3d.current(&r.w), 1);
+    try testing.expect(models.alive(stranger));
+    try testing.expectEqual(@as(usize, 3), models.get(stranger).model.meshes[0].vertices.len);
+    try testing.expect(en.model != stranger);
+    try testing.expect(models.alive(en.model));
+    try testing.expectEqual(@as(usize, 33 * 33), models.get(en.model).model.meshes[0].vertices.len);
+}

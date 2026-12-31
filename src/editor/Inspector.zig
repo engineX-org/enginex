@@ -17,6 +17,7 @@ const FieldRows = @import("FieldRows.zig");
 const GraphPanel = @import("GraphPanel.zig");
 const Mesh3D = @import("../render3d/components.zig").Mesh3D;
 const model_import = @import("../render3d/model_import.zig");
+const render3d_assets = @import("../render3d/assets.zig");
 const RunAssets = @import("../Assets.zig");
 const Inspector = @This();
 
@@ -504,7 +505,7 @@ fn modelImport(ui: *Inspector, o: struct { ed: *Editor, e: Entity, entry: usize,
     const doc = &o.ed.doc;
     if (!std.mem.eql(u8, doc.reg.entries[o.entry].name, "Mesh3D")) return;
     const mesh = doc.world().get(Mesh3D, o.e) orelse return;
-    if (mesh.rt.asset == std.math.maxInt(u32) or mesh.mesh.len > ui.import_model.len) return;
+    if (mesh.rt.asset == render3d_assets.invalid or mesh.mesh.len > ui.import_model.len) return;
     const loaded = RunAssets.of(doc.world()) orelse return;
     const md = &loaded.models.get(mesh.rt.asset).model;
     if (!std.mem.eql(u8, ui.import_model[0..ui.import_model_len], mesh.mesh)) {
