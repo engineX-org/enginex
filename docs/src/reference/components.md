@@ -322,7 +322,7 @@ Only in 3D games.
 | `layers` | []Layer | `.{}` | The surfaces, at most 4 (`max_layers`); the splat map's channel of a layer that is not here weighs nothing. None draws a light grey. |
 | `lod_distance` | f32 | `0` | World metres from the camera within which the finest level of detail draws. Each coarser level reaches twice as far. Distances below twice the diagonal of a chunk are raised to it, so that neighbouring chunks never differ by more than one level. 0 is that least distance. |
 | `visible` | bool | `true` | False hides the terrain from the camera. It still casts a shadow while `cast_shadows` is true. |
-| `cast_shadows` | bool | `true` | The terrain casts a shadow from the sun and the lights. |
+| `cast_shadows` | bool | `true` |  |
 | `render_layers` | u32 | `1` | The layers the terrain is on, a bit each, as `Mesh3D.layers`: a `Decal` marks it only when the two share a bit with its `mask`, a reflection probe captures it when they share one with the probe's `cull_mask`. |
 | `collision_layer` | string | `""` | The collision layer of the height field collider: a tag of the enum the game gives `physics3d.install`. Empty is no collider; a name the enum lacks logs a warning and makes none. |
 | `friction` | f32 | `0.6` | The friction of the collider, as `Collider3D.friction`. |
