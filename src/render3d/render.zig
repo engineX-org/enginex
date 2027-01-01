@@ -85,7 +85,7 @@ const alloc = fileio.alloc;
 
 // ------------------------------------------------------------------------------ settings
 
-pub const Debug = enum(u8) { none, cascades, clusters, normals, sun_shadow, sun_atlas, ao, sdfgi, sdfgi_cascades };
+pub const Debug = enum(u8) { none, cascades, clusters, normals, sun_shadow, sun_atlas, ao, sdfgi, sdfgi_cascades, unlit };
 
 pub const Settings = struct {
     debug: Debug = .none,
@@ -1202,6 +1202,7 @@ pub const Render3d = struct {
     skin_order: std.ArrayList(u32) = .empty,
     gpu: Gpu = .{},
     view_set: usize = 0,
+    view_unlit: bool = false,
     pipes: std.ArrayList(PipeEntry) = .empty,
     shader_depth_static: sg.Shader = .{},
     shader_depth_static_fade: sg.Shader = .{},
@@ -1920,8 +1921,13 @@ pub const Render3d = struct {
 
     /// An editor view with a 3D scene: builds the frame for `view` (null: the game's camera) at the size of
     /// the image `Gfx.fbSize` says, and uploads it into the resources of view `set`. Before the first
-    /// `beginFrame`, or without a 3D world, it does nothing.
-    pub fn prepareView(self: *Render3d, gx: *gfx.Gfx, set: usize, view: ?cam3d.View3D) void {
+    /// `beginFrame`, or without a 3D world, it does nothing. With `unlit` the view shows `Debug.unlit` whatever
+    /// `settings.debug` says.
+    pub fn prepareView(self: *Render3d, o: struct { gfx: *gfx.Gfx, set: usize, view: ?cam3d.View3D, unlit: bool = false }) void {
+        const gx = o.gfx;
+        const set = o.set;
+        const view = o.view;
+        self.view_unlit = o.unlit;
         const w = self.game_world orelse return;
         const loaded = Assets.of(w) orelse return;
         self.view_set = set;
@@ -3155,7 +3161,7 @@ pub const Render3d = struct {
     }
 
     pub fn debugMode(self: *Render3d) f32 {
-        return @floatFromInt(@backingInt(self.settings.debug));
+        return @floatFromInt(@backingInt(if (self.view_unlit) Debug.unlit else self.settings.debug));
     }
 
     fn clearColor(self: *Render3d, cc: [4]f32) [4]f32 {
@@ -3218,7 +3224,7 @@ pub const Render3d = struct {
         }
         if (self.settings.roughness_limiter) f.rough_limit = .{ 1, std.math.clamp(self.settings.roughness_limiter_amount, 0, 4), std.math.clamp(self.settings.roughness_limiter_limit, 0, 1), 0 };
         f.sun_dir = .{ 0, 1, 0, 0 };
-        f.sun_params = .{ 0.0005, 1.5, 4096, @floatFromInt(@backingInt(self.settings.debug)) };
+        f.sun_params = .{ 0.0005, 1.5, 4096, self.debugMode() };
         if (self.frame.sun) |s| {
             f.sun_dir = .{ s.to_sun.x, s.to_sun.y, s.to_sun.z, 1 };
             const have_map = self.sun_slot != null and blk: {

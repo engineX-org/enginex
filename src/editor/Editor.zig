@@ -93,6 +93,8 @@ is3d: bool = false,
 grid: f32,
 show_grid: bool = true,
 show_outlines: bool = true,
+/// Whether the Scene view of a tab of each kind is drawn unlit (`sceneUnlit`).
+unlit: std.EnumArray(doc_mod.TabKind, bool) = .init(.{ .scene = false, .prefab = true }),
 navigation: Navigation = .{},
 snap_always: bool = false,
 time_scale: f32 = 1,
@@ -246,6 +248,22 @@ pub fn endPainting(ed: *Editor) void {
     ed.stamp.stop(ed);
     ed.scatter.stop(ed);
     ed.tile_paint.stop(ed);
+}
+
+/// The pass of a 2D scene's render graph that runs `builtin:composite`, which holds the ambient light.
+pub fn compositePass(ed: *Editor) ?usize {
+    if (ed.is3d) return null;
+    const h = ed.gx.graphHost() orelse return null;
+    for (h.parsed.graph.passes, 0..) |p, i| {
+        if (std.mem.eql(u8, GraphPanel.effectOf(p), "builtin:composite")) return i;
+    }
+    return null;
+}
+
+/// Whether the Scene view of the active tab is drawn unlit: the Unlit switch of its kind of tab is on,
+/// and a 2D scene's graph has a composite pass to switch the lighting off in.
+pub fn sceneUnlit(ed: *Editor) bool {
+    return ed.unlit.get(ed.doc.tabKind(ed.doc.active_tab)) and (ed.is3d or ed.compositePass() != null);
 }
 
 pub fn snapping(ed: *const Editor) bool {
@@ -1076,21 +1094,31 @@ pub fn toolbar(e: *Editor) void {
     _ = c.igCheckbox("Snap", &e.snap_always);
     c.igSameLine();
     _ = c.igCheckbox("Outlines", &e.show_outlines);
-    if (!e.is3d) if (e.gx.graphHost()) |h| for (h.parsed.graph.passes, 0..) |p, i| {
-        if (!std.mem.eql(u8, GraphPanel.effectOf(p), "builtin:composite")) continue;
+    const composite = e.compositePass();
+    if (composite) |i| ambient: {
+        const h = e.gx.graphHost().?;
         var nm: [128]u8 = undefined;
-        const full = std.mem.print(&nm, "{s}.modulate", .{p.name}) catch break;
-        const at = h.plan.uniformIndex(full) orelse break;
+        const full = std.mem.print(&nm, "{s}.modulate", .{h.parsed.graph.passes[i].name}) catch break :ambient;
+        const at = h.plan.uniformIndex(full) orelse break :ambient;
         var amb: [4]f32 = undefined;
-        const got = h.plan.getUniform(h.reg.slice(), at, &amb) catch break;
-        if (got.len != 4) break;
+        const got = h.plan.getUniform(h.reg.slice(), at, &amb) catch break :ambient;
+        if (got.len != 4) break :ambient;
         c.igSameLine();
         const changed = c.igColorEdit3("Ambient", &amb, c.ImGuiColorEditFlags_NoInputs);
         e.inspector.marks.mark("ambient", .{});
-        if (changed) _ = h.setConstant(i, "modulate", &amb);
-        if (c.igIsItemHovered(0)) c.igSetTooltip("The ambient light of the render graph: sprites show as albedo * (ambient + lights).");
-        break;
-    };
+        if (changed) e.report("ambient", d.setGraphConstant(.{ .pass = i, .field = "modulate", .value = &amb, .merge = true, .label = "Edit ambient" }));
+        if (c.igIsItemHovered(0)) {
+            var kb: [32]u8 = undefined;
+            var tb: [200]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "The ambient light of the render graph: sprites show as albedo * (ambient + lights). It is kept in the graph file, and {s} saves it.", .{keys.Shortcut.save.label(&kb)}).ptr);
+        }
+    }
+    if (e.is3d or composite != null) {
+        c.igSameLine();
+        _ = c.igCheckbox("Unlit", e.unlit.getPtr(d.tabKind(d.active_tab)));
+        e.inspector.marks.mark("unlit", .{});
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Draws the Scene view without lighting: sprites show their texture colours and meshes their base colour. The Game view keeps the lighting. Prefab tabs start with it on.");
+    }
     if (comptime debug.compiled) {
         if (debug.Shapes.of(e.doc.world())) |s| {
             c.igSameLine();

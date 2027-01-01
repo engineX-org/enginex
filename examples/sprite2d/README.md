@@ -62,3 +62,9 @@ view to a window of that size. The canvas and the magenta square must be at
 the same place in the Game view as in the shot. While the game runs, a click on
 the square must read back as its canvas point. `zig build test-sprite2d-editor`
 runs both cases after the shots they read.
+
+`sprite2d-check --editor --editor-unlit` opens `scenes/lit.scene` in the
+editor, a sprite under a dark ambient light. The check in
+`editor_unlit_check.zig` switches Unlit on for the Scene view. The Scene view
+must then show the sprite at its texture colours, and the Game view must not
+change. `zig build test-sprite2d-editor` runs it too.

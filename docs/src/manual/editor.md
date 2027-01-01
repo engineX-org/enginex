@@ -190,6 +190,29 @@ The toolbar also switches the Grid, the Outlines, the Debug shapes of
 [Debug drawing](debug-drawing.md), the navigation mesh, and the Context
 preview of [Editor hooks](editor-hooks.md#context-preview).
 
+### Ambient and Unlit
+
+A graph with a `builtin:composite` pass adds two controls to the toolbar.
+
+The Ambient swatch edits the `modulate` of that pass, the ambient light of
+[2D lights](2d/lights.md#ambient-light). The value is in the render graph
+file, because it is a field of a pass, so every scene of the game gets it. An
+edit is an undo step. It marks the active tab and the path in the toolbar
+with `*`, Ctrl+S writes the graph file with the scene, and the editor asks
+before a quit or a restart drops it. An edit made while the game plays is not
+an undo step. A scene with a `CanvasModulate` sets the ambient light itself
+every frame. There the swatch shows that colour, and an edit changes the
+graph file and not the picture.
+
+Unlit draws the Scene view without lighting, so a scene with a dark ambient
+light can be edited. The light passes do not run for the Scene view and the
+composite pass takes a `modulate` of 1 there, so every sprite shows its
+texture colours. Nothing is added to the graph and no shader is compiled for
+it. The Game view and the graph file keep the lighting, and the Game view
+costs what it did. The switch is off in a scene tab and on in a prefab tab,
+where the lights of the scene are missing. The editor remembers one setting
+for scene tabs and one for prefab tabs until it closes.
+
 ## Stamping a prefab
 
 The stamp tool fills grid cells with instances of one prefab, for a level
@@ -531,7 +554,9 @@ A drag or a run of typing is one undo step. On macOS these shortcuts use Cmd
 in place of Ctrl, and the menus say so.
 
 Ctrl+S writes the scene file in the source folder. Saving an unedited scene
-gives the bytes of the file. The File menu has:
+gives the bytes of the file. It also writes the data files with unsaved
+edits, and the render graph file after an edit of the toolbar's Ambient
+swatch. The File menu has:
 
 - New scene: `scenes/new_scene.scene`, or `new_scene_2.scene` and up when
   that name is taken, in its own tab;

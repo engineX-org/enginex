@@ -1,7 +1,7 @@
 // HDR to display: exposure, a tonemap curve (`sys_tonemap.x`, the `Environment`'s tonemap: Narkowicz's ACES fit by default, or linear, extended Reinhard,
 // filmic, the ACES reference fit, AgX) with a white point, and the sRGB transfer function, because the window is
 // not an sRGB surface. Lighting before this is linear.
-// `sys_debug` is the renderer's debug view; the occlusion view bypasses all of it.
+// `sys_debug` is the renderer's debug view; the occlusion view and the unlit view bypass the exposure and the curve.
 @vs vs
 layout(binding=0) uniform vs_params { float sys_flip; };
 out vec2 uv;
@@ -129,6 +129,11 @@ void main() {
     // The renderer's occlusion view (debug 6) holds the map itself: shown as it is, so 1 is white.
     if (sys_debug > 5.5 && sys_debug < 6.5) {
         frag_color = vec4(clamp(texture(sampler2D(hdr, smp), uv).rgb, 0.0, 1.0), 1.0);
+        return;
+    }
+    // The unlit view (debug 9) holds base colours: shown without exposure or a curve, so a texture keeps its colours.
+    if (sys_debug > 8.5 && sys_debug < 9.5) {
+        frag_color = vec4(srgb(clamp(texture(sampler2D(hdr, smp), uv).rgb, 0.0, 1.0)), 1.0);
         return;
     }
     vec3 c = texture(sampler2D(hdr, smp), uv).rgb * exposure;

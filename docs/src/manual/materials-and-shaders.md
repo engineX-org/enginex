@@ -185,7 +185,7 @@ named `sys_*`. It also holds the lighting of `builtin:pbr` as functions:
 | `enginex_light(shade, pixel)` | The sun with its cascaded shadow, the point and spot lights of the cluster with their shadows, and the ambient light with the reflection probes. |
 | `enginex_decals(shade, pixel, emission)` | The decals over the point, before it is lit. |
 | `enginex_fog(color, pos, pixel)` | The volumetric fog when its stage runs, else the height fog. |
-| `enginex_finish(color, shade, pixel, lit)` | The debug views and the dimming of the editor's context view. |
+| `enginex_finish(color, shade, pixel, lit)` | The debug views, the editor's Unlit view and the dimming of the editor's context view. |
 | `enginex_scene_color(uv)`, `enginex_scene_depth(uv)` | The scene behind a transparent mesh, for refraction. |
 | `enginex_scene_inputs()`, `enginex_scene_depth_input()` | 1 when the copies of `scene_copy` are bound; 1 when a scene depth is bound, the copy or the resolve of the pass's depth. |
 

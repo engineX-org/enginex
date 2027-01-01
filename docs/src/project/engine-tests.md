@@ -72,7 +72,7 @@ request.
 | `test-skel2d-render` | Rendered check of 2D skeletal animation: golden frame, seams, flicker, normals under bones (offscreen) |
 | `test-smaa-detect` | Generate a 2D game, check the build leaves SMAA out, add an smaa pass to its graph, check the build takes it in (needs the network) |
 | `test-sprite2d` | Rendered check of the built-in sprites and lights, and of the view policy: each aspect policy in a window of another shape and integer scale in a window that is not a multiple of the base (window and GPU) |
-| `test-sprite2d-editor` | Editor checks on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each in its context preview, and the Game view frames the game and reads a click as the game's own window of the same size does, under each aspect policy (window and GPU) |
+| `test-sprite2d-editor` | Editor checks on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each in its context preview, and the Game view frames the game and reads a click as the game's own window of the same size does, under each aspect policy, and the Unlit switch shows the Scene view of a dark lit scene at its texture colours and leaves the Game view alone (window and GPU) |
 | `test-steering` | Only the steering tests (neighbour grid, ORCA avoidance, goals, a door with nav paths) |
 | `test-steering2d` | Headless check of the steering example with 0 and 4 workers |
 | `test-tiles2d` | Rendered check of tile maps: every cell shows its tile of the atlas, a zoomed view records only the cells it sees, painted cells, draw order with sprites, and the lit and plain paths (window and GPU) |
@@ -95,6 +95,7 @@ request.
 | `test-checks3d-editor` | The editor checks of checks/3d (window and GPU) |
 | `test-checks3d-editoraa` | Editor check that the Render Graph panel preview follows the FXAA switch (window and GPU) |
 | `test-checks3d-editortaa` | Editor check of temporal antialiasing in the Scene view (window and GPU) |
+| `test-checks3d-editorunlit` | Editor check that the Unlit switch shows the base colours of a dark scene in the Scene view only (window and GPU) |
 | `test-checks3d-env` | Rendered check of the sky, ambient light and reflections (window and GPU) |
 | `test-checks3d-exposure` | Rendered check of exposure, auto exposure and the tonemap curves (window and GPU) |
 | `test-checks3d-fogstart` | Rendered check of the height of the fog density (window and GPU) |

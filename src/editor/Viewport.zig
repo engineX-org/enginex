@@ -107,6 +107,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         .h = @intFromFloat(@round(avail.y * k)),
         .zoom_px = v.cam.zoom * k,
         .center = v.cam.center,
+        .unlit = ed.sceneUnlit(),
     });
     if (ed.gx.viewImage(1)) |img| {
         const flip = ed.gx.viewFlipped();

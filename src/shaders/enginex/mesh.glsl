@@ -998,6 +998,8 @@ vec3 enginex_finish(vec3 color, EnginexShade s, EnginexPixel px, EnginexLit lit)
         float d = shadow_pcf(sys_sun_shadow, c, uv, n3.z + 0.2, sun_params.z, 1.0, 0.0);
         color = vec3(a, b, d);
         if (n3.z > 1.0 || n3.z < 0.0) color = vec3(1.0, 0.0, 1.0);
+    } else if (dbg == 9) {
+        color = s.albedo;
     }
     // A context model of an editor view: less colour, less light.
     float dim = draw.y;

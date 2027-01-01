@@ -154,7 +154,7 @@ pub fn bar(t: *Tabs, ed: *Editor) void {
     for (0..n) |i| {
         var lb: [200]u8 = undefined;
         const path = doc.tabPath(i);
-        const label = ig.labelf(&lb, "{s}{s}###tab{d}", .{ std.Io.Dir.path.basename(path), if (doc.tabDirty(i)) "*" else "", i });
+        const label = ig.labelf(&lb, "{s}{s}###tab{d}", .{ std.Io.Dir.path.basename(path), if (doc.tabDirty(i) or (i == doc.active_tab and doc.graphUnsaved())) "*" else "", i });
         var keep_open = true;
         var flags: c.ImGuiTabItemFlags = 0;
         if (t.sync and i == doc.active_tab) flags |= c.ImGuiTabItemFlags_SetSelected;

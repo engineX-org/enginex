@@ -29,7 +29,9 @@ shows `albedo * (modulate + lights)`. A `modulate` below 1 shows art darker than
 it was drawn until a light reaches it. The graph made by `enginex init --2d`
 starts with a white `modulate` and its lamp off, so sprites show as drawn. To
 light a scene, lower the ambient light and turn lights on. The `Ambient` swatch
-of the editor's toolbar and the Render Graph panel edit `modulate`.
+of the editor's toolbar and the Render Graph panel edit `modulate`. Unlit in
+the toolbar shows the Scene view with a `modulate` of 1 and no lights, see
+[Ambient and Unlit](../editor.md#ambient-and-unlit).
 
 ## Lights and occluders
 

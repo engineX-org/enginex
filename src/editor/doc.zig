@@ -31,6 +31,7 @@ const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const mesh2d = @import("../mesh2d.zig");
 const profile = @import("../profile.zig");
+const rendergraph = @import("../rendergraph/rendergraph.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
 const signal_names = @import("signal_names.zig");
@@ -150,6 +151,7 @@ const NameCmd = struct { sid: u32, old: ?[]const u8, new: ?[]const u8 };
 const SnapCmd = struct { before: []u8, after: []u8, sel_before: []u32, sel_after: []u32 };
 /// An edit of a data file (a style): the file's path, and its value before and after.
 const DataCmd = struct { set: u16, path: []const u8, old: Copy, new: Copy };
+const GraphCmd = struct { pass: []const u8, field: []const u8, old: []f32, new: []f32 };
 const FileChange = struct {
     set: ?u16 = null,
     root: scene.data.Root = .source,
@@ -210,7 +212,7 @@ const SaveCross = struct {
 pub const Command = struct {
     label: []const u8,
     mem: Arena.State = .init,
-    data: union(enum) { field: FieldCmd, name: NameCmd, snap: SnapCmd, data: DataCmd, files: FilesCmd },
+    data: union(enum) { field: FieldCmd, name: NameCmd, snap: SnapCmd, data: DataCmd, files: FilesCmd, graph: GraphCmd },
     /// Set when a save of a prefab tab came right after this step.
     cross: ?SaveCross = null,
     /// A number no other step of the document has, given when the step is recorded. It names the
@@ -337,6 +339,7 @@ pub const Doc = struct {
     /// The scene as it was when Play was pressed; Stop builds it again.
     snapshot: ?[]u8 = null,
     dirty: bool = false,
+    graph_edited: bool = false,
     /// The active prefab tab's file is served from memory (`written`), not from disk: undo went back
     /// past a save that changed its nodes. The disk keeps the saved file until the next save.
     mem_file: bool = false,
@@ -2220,6 +2223,7 @@ pub const Doc = struct {
                 x.new.deinit(d.gpa);
             },
             .files => |x| d.freeFiles(x),
+            .graph => {},
         }
         if (c.cross) |x| d.freeCross(x);
         c.mem.promote(d.gpa).deinit();
@@ -2311,7 +2315,7 @@ pub const Doc = struct {
         };
         if (c.cross != null) d.applyContext();
         d.redo_stack.append(d.gpa, c) catch return error.OutOfMemory;
-        if (c.data != .files) d.dirty = true;
+        if (c.data != .files and c.data != .graph) d.dirty = true;
     }
 
     pub fn redo(d: *Doc) Error!void {
@@ -2331,7 +2335,7 @@ pub const Doc = struct {
             d.applyContext();
         }
         d.undo_stack.append(d.gpa, c) catch return error.OutOfMemory;
-        if (c.data != .files) d.dirty = c.cross == null or d.mem_file;
+        if (c.data != .files and c.data != .graph) d.dirty = c.cross == null or d.mem_file;
     }
 
     fn apply(d: *Doc, o: struct { c: Command, backwards: bool }) Error!void {
@@ -2402,6 +2406,15 @@ pub const Doc = struct {
                 if (o.backwards) try d.moveFiles(.{ .moves = x.moves, .backwards = true });
                 d.reportFiles(.{ .prefix = if (o.backwards) "Undo " else "Redo ", .label = o.c.label, .verb = if (o.backwards) "restored" else "wrote", .files = x.files, .skipped = &.{} });
                 try d.filesWritten(.{ .x = x, .backwards = o.backwards });
+            },
+            .graph => |x| {
+                const h = d.graphHost() orelse return error.NoSuchField;
+                const pass = for (h.parsed.graph.passes, 0..) |p, i| {
+                    if (std.mem.eql(u8, p.name, x.pass)) break i;
+                } else return error.NoSuchField;
+                const value = if (o.backwards) x.old else x.new;
+                if (!h.setConstant(pass, x.field, value)) return error.NoSuchField;
+                d.graph_edited = true;
             },
         }
     }
@@ -2516,7 +2529,7 @@ pub const Doc = struct {
             defer c.mem = mem.state;
             const a = mem.allocator();
             switch (c.data) {
-                .name => {},
+                .name, .graph => {},
                 .field => |x| for (x.items.items) |it| {
                     for ([_]Bytes{ it.old.bytes, it.new.bytes }) |bytes| {
                         if (!fields.renamePaths(.{ .f = &d.reg.entries[x.entry].fields, .bytes = bytes, .pool = a, .move = mv })) return error.OutOfMemory;
@@ -3176,8 +3189,56 @@ pub const Doc = struct {
         return d.dataSets()[set].isDirty(path);
     }
 
-    /// True while any data file has unsaved edits.
+    fn graphHost(d: *Doc) ?*rendergraph.host.Host {
+        const gx = gfx.Gfx.of(d.world()) orelse return null;
+        return gx.graphHost();
+    }
+
+    /// Sets field `field` of pass `pass` of the running render graph to `value`, as the `set` of the graph
+    /// file does, and marks the graph file unsaved: `save` writes it. The graph file holds the value, so
+    /// every scene of the game gets it. In edit mode the change is an undo step, and with `merge` it joins
+    /// the open step of the same field, as each frame of a drag does. While the game plays the value is set
+    /// and no step is recorded. `error.NoSuchField` when the game has no graph, or the graph has no such
+    /// pass, field or size.
+    pub fn setGraphConstant(d: *Doc, o: struct { pass: usize, field: []const u8, value: []const f32, merge: bool = false, label: []const u8 }) Error!void {
+        const h = d.graphHost() orelse return error.NoSuchField;
+        if (o.pass >= h.parsed.graph.passes.len) return error.NoSuchField;
+        const pass = h.parsed.graph.passes[o.pass].name;
+        var nm: [128]u8 = undefined;
+        const full = std.mem.print(&nm, "{s}.{s}", .{ pass, o.field }) catch return error.NoSuchField;
+        const at = h.plan.uniformIndex(full) orelse return error.NoSuchField;
+        var before_buf: [16]f32 = undefined;
+        const before = h.plan.getUniform(h.reg.slice(), at, &before_buf) catch return error.NoSuchField;
+        if (before.len != o.value.len) return error.NoSuchField;
+        if (std.mem.eql(f32, before, o.value)) return;
+        const joins = d.mode == .edit and o.merge and if (d.open) |c| c.data == .graph and std.mem.eql(u8, c.data.graph.pass, pass) and std.mem.eql(u8, c.data.graph.field, o.field) else false;
+        if (d.mode != .edit or joins) {
+            if (!h.setConstant(o.pass, o.field, o.value)) return error.NoSuchField;
+            if (joins) @memcpy(d.open.?.data.graph.new, o.value);
+            d.graph_edited = true;
+            return;
+        }
+        try d.closeEdit();
+        var mem: Arena = .init(d.gpa);
+        errdefer mem.deinit();
+        const a = mem.allocator();
+        const step: GraphCmd = .{ .pass = try a.dupe(u8, pass), .field = try a.dupe(u8, o.field), .old = try a.dupe(f32, before), .new = try a.dupe(f32, o.value) };
+        const label = try a.dupe(u8, o.label);
+        if (!h.setConstant(o.pass, o.field, o.value)) return error.NoSuchField;
+        d.graph_edited = true;
+        d.open = .{ .label = label, .mem = mem.state, .data = .{ .graph = step } };
+    }
+
+    /// True while a step of this document changed the render graph and the graph file does not hold it.
+    pub fn graphUnsaved(d: *Doc) bool {
+        const h = d.graphHost() orelse return false;
+        if (!h.dirty) d.graph_edited = false;
+        return d.graph_edited and h.source.path != null;
+    }
+
+    /// True while any data file, or the render graph file, has unsaved edits.
     pub fn anyDataDirty(d: *Doc) bool {
+        if (d.graphUnsaved()) return true;
         for (d.dataSets()) |s| {
             var paths: std.ArrayList([]const u8) = .empty;
             defer paths.deinit(d.gpa);
@@ -3234,8 +3295,18 @@ pub const Doc = struct {
         }
     }
 
-    /// Writes every data file with unsaved edits.
+    /// Writes every data file with unsaved edits, and the render graph file when `graphUnsaved`.
     pub fn saveAllData(d: *Doc) Error!void {
+        if (d.graphUnsaved()) {
+            const h = d.graphHost().?;
+            h.save() catch |err| {
+                d.opts.console.err("cannot save the render graph {s}: {s}", .{ h.source.path.?, @errorName(err) });
+                return error.SaveFailed;
+            };
+            d.graph_edited = false;
+            d.noteWritten();
+            d.opts.console.info("saved {s}", .{h.source.path.?});
+        }
         for (d.dataSets()) |s| {
             var paths: std.ArrayList([]const u8) = .empty;
             defer paths.deinit(d.gpa);

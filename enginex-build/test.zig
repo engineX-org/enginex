@@ -730,10 +730,10 @@ pub fn add(b: *std.Build, o: Options) void {
         }
     }
 
-    const test_sprite2d_editor = b.step("test-sprite2d-editor", "Editor checks on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each in its context preview, and the Game view frames the game and reads a click as the game's own window of the same size does, under each aspect policy (window and GPU)");
+    const test_sprite2d_editor = b.step("test-sprite2d-editor", "Editor checks on sprite2d: a prefab tab over a scene of animated sprites shows one frame of each in its context preview, and the Game view frames the game and reads a click as the game's own window of the same size does, under each aspect policy, and the Unlit switch shows the Scene view of a dark lit scene at its texture colours and leaves the Game view alone (window and GPU)");
     if (opt_editor) {
         var prev = test_sprite2d;
-        for ([_][]const u8{ "", "--editor-view=keep", "--editor-view=expand" }) |view| {
+        for ([_][]const u8{ "", "--editor-view=keep", "--editor-view=expand", "--editor-unlit" }) |view| {
             const r = b.addRunArtifact(o.sprite2d_check.exe);
             r.setCwd(b.path("."));
             r.addArg("--editor");
