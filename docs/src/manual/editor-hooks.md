@@ -34,7 +34,7 @@ methods other than `editorScript` take the run's `ctx` after the game:
 | `scene_path` | The scene file, relative to the source folder. The runner sets it from the start scene of `project.zon`. |
 | `source_dir` | The folder of the scene and prefab files: the project folder the build recorded. |
 | `new_entity_components` | The components, by name, that a new empty entity starts with. `.{"Transform3D"}` for a 3D game. |
-| `grid` | World units between grid lines of the 2D Scene view, and the snap step. |
+| `grid` | The snap step in world units. In a 2D scene it is also the space between the grid lines. In a 3D scene the gizmo moves by it and a stamp cell is rounded to it. Null, the default, is 16 in a 2D scene and 0.5 in a 3D one. |
 | `world_layer` | The render graph layer the game's world is drawn into. The context preview joins it. |
 | `script`, `script3` | A scripted session. |
 

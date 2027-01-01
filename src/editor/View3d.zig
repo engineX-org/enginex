@@ -53,9 +53,13 @@ flying: bool = false,
 /// plane, goes onto the model face below it.
 surface_snap: bool = false,
 surface_align: bool = false,
+/// Metres the gizmo moves by while it snaps, and the step a stamp cell is rounded to.
+grid: f32 = default_grid,
 
-/// Steps of the gizmo while Ctrl (Cmd) is held or Snap is on: metres, degrees, a scale factor.
-pub const snap_translate: f32 = 0.5;
+pub const default_grid: f32 = 0.5;
+pub const grid_min: f32 = 0.05;
+pub const grid_max: f32 = 100;
+/// Steps of the gizmo while Ctrl (Cmd) is held or Snap is on: degrees, a scale factor.
 pub const snap_rotate_deg: f32 = 15;
 pub const snap_scale: f32 = 0.1;
 /// A light, camera or empty is picked within this many points of its icon.
@@ -531,9 +535,9 @@ pub fn landSelection(v: *View3d, o: struct { ed: *Editor, beside: []const u32 = 
     ed.report("snap to surface", doc.foldSteps(made));
 }
 
-fn snapStep(op: gizmo.Op) f32 {
+fn snapStep(v: *const View3d, op: gizmo.Op) f32 {
     return switch (op) {
-        .translate => snap_translate,
+        .translate => v.grid,
         .rotate => snap_rotate_deg,
         .scale => snap_scale,
     };
@@ -676,7 +680,7 @@ fn gizmoCapturesPointer(v: *View3d, ed: *Editor, pt: Painter) bool {
     }
     var mat: Mat4 = if (v.gz.active) v.gz.mat else (scene3.worldMatrix(w, e) orelse return false);
     const was = v.gz.active;
-    const changed = gizmo.manipulate(.{ .view = pt.p.view, .proj = pt.p.proj, .op = ed.scene_tool, .space = if (v.gizmo_world) .world else .local, .matrix = &mat, .snap = if (ed.snapping()) snapStep(ed.scene_tool) else null });
+    const changed = gizmo.manipulate(.{ .view = pt.p.view, .proj = pt.p.proj, .op = ed.scene_tool, .space = if (v.gizmo_world) .world else .local, .matrix = &mat, .snap = if (ed.snapping()) v.snapStep(ed.scene_tool) else null });
     const using = gizmo.isUsing();
     if (using and !was) {
         ed.report("move", ed.doc.closeEdit());
@@ -837,10 +841,10 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         const ground = pt.p.ray(mp.x, mp.y).onGround();
         ed.stamp.paint(.{ .ed = ed, .at = ground, .hovered = idle and !io.*.KeyAlt });
         if (ground != null and idle and ed.doc.editable()) {
-            const cell = Stamp.cellOf(ground.?, snap_translate);
-            const h = snap_translate * 0.5;
-            const corners = [4]Vec3{ cell.add(Vec3.v(-h, 0, -h)), cell.add(Vec3.v(h, 0, -h)), cell.add(Vec3.v(h, 0, h)), cell.add(Vec3.v(-h, 0, h)) };
-            for (corners, 0..) |a, i| pt.line(a, corners[(i + 1) % 4], if (ed.stamp.erasing()) Stamp.col_erase else Stamp.col_place, 2);
+            const col = if (ed.stamp.erasing()) Stamp.col_erase else Stamp.col_place;
+            const corners = ed.stamp.outline(ground.?);
+            for (corners, 0..) |a, i| pt.line(a, corners[(i + 1) % 4], col, 2);
+            pt.line(corners[0].lerp(corners[2], 0.5), corners[0].lerp(corners[1], 0.5), col, 2);
         }
     } else if (scattering) {
         var own: std.ArrayList(ecs.Entity) = .empty;
@@ -895,7 +899,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     var tb: [460]u8 = undefined;
     var nb: [300]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
-    const tool = if (scattering) ed.scatter.note(&nb) else ed.stamp.note(&nb);
+    const tool = if (scattering) ed.scatter.note(&nb) else ed.stamp.note(.{ .ed = ed, .buf = &nb });
     const mode: []const u8 = switch (ed.scene_tool) {
         .translate => "Move",
         .rotate => "Rotate",

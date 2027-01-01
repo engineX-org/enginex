@@ -1224,37 +1224,61 @@ pub const Doc = struct {
 
     /// Places an instance of the prefab file `path` at each world position of `at`, under entity
     /// `parent` (null: no parent, or the root in a prefab tab), as one undo step that leaves the
-    /// selection alone. A 2D instance takes x and y of a position. A position is skipped when an
+    /// selection alone. A 2D instance takes x and y of a position. `rot` turns the root of a 3D
+    /// instance on top of the rotation the prefab gives it. A position is skipped when an
     /// instance of `path` with that parent is already within `slack` of it, so painting over a filled
-    /// cell adds nothing. No undo step when every position is skipped. `error.NoTransform` for a
+    /// cell adds nothing. A 3D instance there that is turned another way than `rot` gives is deleted
+    /// first and the position filled, in the same undo step. An instance that is a node of another
+    /// prefab's tree stays. No undo step when every position is skipped. `error.NoTransform` for a
     /// prefab that `checkStampable` refuses.
-    pub fn stampPrefab(d: *Doc, o: struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, slack: f32 }) Error!void {
+    pub fn stampPrefab(d: *Doc, o: struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, rot: m3.Quat = .{}, slack: f32 }) Error!void {
         const parent = try d.stampParent(.{ .paths = &.{o.path}, .parent = o.parent });
         var free: std.ArrayList(m3.Vec3) = .empty;
         defer free.deinit(d.gpa);
         var there: std.ArrayList(u32) = .empty;
         defer there.deinit(d.gpa);
+        var turned: std.ArrayList(u32) = .empty;
+        defer turned.deinit(d.gpa);
+        var diag: scene.Diag = .{};
+        const made = d.refs().prefabs.get(o.path, &diag) catch return error.SceneError;
+        const entry3 = d.reg.indexOf(transform.Transform3D);
+        const root3 = if (entry3) |i| made.root().find(i) else null;
+        const want: ?m3.Quat = if (root3) |bytes| o.rot.mul(std.mem.bytesToValue(transform.Transform3D, bytes[0..@sizeOf(transform.Transform3D)]).rot).normalized() else null;
+        const tab = d.isPrefabTab();
         for (o.at) |p| {
             there.clearRetainingCapacity();
             try d.stampsAt(.{ .path = o.path, .parent = parent, .at = &.{p}, .slack = o.slack, .out = &there });
-            if (there.items.len > 0) continue;
+            var filled = false;
+            for (there.items) |sid| {
+                const e = d.entity(sid).?;
+                const g = transform.computeWorld3D(d.world(), e);
+                const same = want == null or g == null or @abs(g.?.rot.dot(want.?)) > 1 - 1e-5;
+                if (same or (!tab and d.world().has(scene.PrefabChild, e))) filled = true else try turned.append(d.gpa, sid);
+            }
+            if (filled) continue;
             const listed = for (free.items) |q| {
                 if (q.sub(p).length() <= o.slack) break true;
             } else false;
             if (!listed) try free.append(d.gpa, p);
         }
         if (free.items.len == 0) return;
-        const Ctx = struct { path: []const u8, parent: ?u32, at: []const m3.Vec3 };
-        _ = try d.structural("Stamp prefab", Ctx{ .path = o.path, .parent = parent, .at = free.items }, struct {
+        if (turned.items.len > 0) try d.removeEntities(.{ .ids = turned.items, .label = "Stamp prefab", .keeps_selection = true });
+        const removal: ?StepSerial = if (turned.items.len > 0) d.lastStep() else null;
+        const Ctx = struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, rot: m3.Quat };
+        _ = try d.structural("Stamp prefab", Ctx{ .path = o.path, .parent = parent, .at = free.items, .rot = o.rot }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
                 for (c.at) |p| {
                     const e = try dd.spawnInstance(c.path);
-                    if (dd.world().has(transform.Transform3D, e)) dd.writePos3(e, p) else dd.writePos(e, .{ .x = p.x, .y = p.y });
+                    if (dd.world().get(transform.Transform3D, e)) |t| {
+                        dd.writePos3(e, p);
+                        if (!std.meta.eql(c.rot, m3.Quat{})) t.rot = c.rot.mul(t.rot).normalized();
+                    } else dd.writePos(e, .{ .x = p.x, .y = p.y });
                     if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .world);
                 }
                 return null;
             }
         }.run);
+        if (removal) |step| try d.foldSteps(step);
     }
 
     fn stampParent(d: *Doc, o: struct { paths: []const []const u8, parent: ?u32 }) Error!?u32 {

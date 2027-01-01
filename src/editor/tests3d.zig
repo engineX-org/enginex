@@ -285,7 +285,7 @@ pub const Harness = struct {
         return create(.{ .gpa = alloc, .text = text, .disk = true });
     }
 
-    pub fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{}, asset_root: []const u8 = "", scratch_assets: bool = false }) !*Harness {
+    pub fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{}, asset_root: []const u8 = "", scratch_assets: bool = false, grid: ?f32 = null }) !*Harness {
         const h = try o.gpa.create(Harness);
         errdefer o.gpa.destroy(h);
         h.gpa = o.gpa;
@@ -316,7 +316,7 @@ pub const Harness = struct {
             .scene_path = "scenes/t3.scene",
             .source_dir = source_dir,
             .new_entity_components = &.{"Transform3D"},
-            .grid = 1,
+            .grid = o.grid,
         }, .gfx = h.gx, .assets = h.loaded });
         h.ed.dpi_override = 1;
         h.ed.doc = doc_mod.Doc.init(alloc, h.ed.opts.boundHost(), .{ .scene_path = "scenes/t3.scene", .source_dir = source_dir, .new_entity_components = &.{"Transform3D"}, .console = &h.ed.console });
@@ -423,6 +423,11 @@ pub const Harness = struct {
     pub fn key(h: *Harness, o: struct { k: c.ImGuiKey, down: bool }) void {
         c.ImGuiIO_AddKeyEvent(ig.io(), o.k, o.down);
         h.frame();
+    }
+
+    pub fn click3(h: *Harness, p: Vec3) void {
+        h.click(h.screen(p));
+        h.settle();
     }
 
     fn click(h: *Harness, p: ImVec2) void {

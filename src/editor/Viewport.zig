@@ -227,7 +227,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     var tb: [400]u8 = undefined;
     var nb: [300]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
-    const tool = if (ed.tile_paint.tool != null) ed.tile_paint.note(&nb) else ed.stamp.note(&nb);
+    const tool = if (ed.tile_paint.tool != null) ed.tile_paint.note(&nb) else ed.stamp.note(.{ .ed = ed, .buf = &nb });
     const info = if (hovered)
         ig.labelf(&tb, "x {d:.0}  y {d:.0}   zoom {d:.0}%{s}{s}", .{ world_mouse.x, world_mouse.y, v.cam.zoom * 100, tool, running })
     else

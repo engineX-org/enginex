@@ -247,6 +247,43 @@ pub fn sceneBounds(doc: *Doc, items: []const Doc.Item) ?Aabb {
     return out;
 }
 
+/// What `prefabBounds` found. `box` is null when no model of the prefab is loaded. `waits` is the
+/// file of a streamed model that is not loaded yet, a string of the prefab cache: `box` leaves that
+/// model out.
+pub const PrefabBox = struct { box: ?Aabb = null, waits: ?[]const u8 = null };
+
+/// The box around the models of an instance of the prefab file `path` whose root sits at the origin
+/// with the rotation and scale the prefab gives it. Loads a model the renderer has not loaded yet,
+/// except a streamed one. Nothing when the prefab does not load or its root has no `Transform3D`.
+pub fn prefabBounds(o: struct { doc: *Doc, loaded: *RunAssets, path: []const u8 }) PrefabBox {
+    var w = ecs.World.init(.{ .gpa = o.doc.gpa, .threads = 0, .link = null }) catch return .{};
+    defer w.deinit();
+    const root = scene.instantiate(&w, o.doc.refs().prefabs, o.path, .{}) catch return .{};
+    (w.get(tr.Transform3D, root) orelse return .{}).pos = .zero;
+    var out: PrefabBox = .{};
+    var q = w.query(.{components.Mesh3D}).chunks();
+    while (q.next()) |ch| {
+        for (ch.entities(), ch.slice(components.Mesh3D)) |e, mr| {
+            if (mr.mesh.len == 0) continue;
+            const model = o.loaded.models.find(mr.mesh) orelse blk: {
+                if (o.loaded.streaming.holds(mr.mesh)) {
+                    out.waits = mr.mesh;
+                    continue;
+                }
+                break :blk o.loaded.models.load(null, mr.mesh) catch continue;
+            };
+            const local = o.loaded.models.get(model).model.bounds;
+            if (local.isEmpty()) continue;
+            const box = local.transformed((worldOf(&w, e) orelse continue).matrix());
+            if (out.box) |*held| {
+                held.grow(box.min);
+                held.grow(box.max);
+            } else out.box = box;
+        }
+    }
+    return out;
+}
+
 /// A point on the triangles of a model of the scene, with the unit normal of the face there.
 pub const Surface = struct {
     pos: Vec3,
