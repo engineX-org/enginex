@@ -279,9 +279,19 @@ pub const Registry = struct {
     id_name: u16,
     id_link: u16,
 
-    /// Registers `types`, a tuple of component types. Call once at startup, after the world's types
-    /// exist (ids are assigned on first use).
-    pub fn init(comptime types: anytype) Registry {
+    /// Registers `listed`, a tuple of component types, and after them the components of
+    /// `components.all` that `listed` leaves out, so every registry reads and writes those. Call once at
+    /// startup, after the world's types exist (ids are assigned on first use).
+    pub fn init(comptime listed: anytype) Registry {
+        const types = comptime blk: {
+            var All: []const type = &.{};
+            for (listed) |T| All = All ++ .{T};
+            next: for (comps.all) |T| {
+                for (listed) |L| if (L == T) continue :next;
+                All = All ++ .{T};
+            }
+            break :blk All;
+        };
         const n = types.len;
         if (n > max_types) @compileError("scene: too many component types");
         const table = comptime blk: {

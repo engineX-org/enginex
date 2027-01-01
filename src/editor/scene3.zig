@@ -10,6 +10,7 @@ const fields = @import("fields.zig");
 const ig = @import("ig.zig");
 const lights = @import("../render3d/lights.zig");
 const m3 = @import("../math3d.zig");
+const physics3d = @import("../physics3d/physics3d.zig");
 const pick3 = @import("pick3.zig");
 const probe = @import("../render3d/probe.zig");
 const RunAssets = @import("../Assets.zig");
@@ -142,7 +143,89 @@ pub const Collider = struct {
         /// A hull or mesh collider: drawn by the model's box.
         model,
     };
+
+    pub const grips = 6;
+
+    /// The size an unsnapped drag cannot go below, in metres.
+    pub const min_size: f32 = 0.01;
+
+    fn axis(c: Collider, grip: usize) Vec3 {
+        const unit: Vec3 = switch (grip / 2) {
+            0 => .{ .x = 1 },
+            1 => .{ .y = 1 },
+            else => .{ .z = 1 },
+        };
+        return c.rot.rotate(unit).scale(if (grip % 2 == 0) 1 else -1);
+    }
+
+    /// How far resize handle `grip` sits from the centre, or null for a shape with no handles (`model`).
+    /// Handles 0 and 1 are on the collider's +x and -x, 2 and 3 on +y and -y, 4 and 5 on +z and -z.
+    pub fn reach(c: Collider, grip: usize) ?f32 {
+        const a = grip / 2;
+        return switch (c.shape) {
+            .box => |h| if (a == 0) h.x else if (a == 1) h.y else h.z,
+            .sphere => |r| r,
+            .capsule => |cp| if (a == 1) cp.half_height + cp.radius else cp.radius,
+            .cylinder => |cy| if (a == 1) cy.half_height else cy.radius,
+            .model => null,
+        };
+    }
+
+    pub fn gripAt(c: Collider, grip: usize) ?Vec3 {
+        return c.pos.add(c.axis(grip).scale(c.reach(grip) orelse return null));
+    }
+
+    /// How far along the axis of handle `grip`, from the centre, the line of that axis comes closest to
+    /// `ray`. Null for a shape with no handles and for a ray along the axis.
+    pub fn along(c: Collider, grip: usize, ray: pick3.Ray) ?f32 {
+        if (c.reach(grip) == null) return null;
+        const d = c.axis(grip);
+        const from = c.pos.sub(ray.o);
+        const b = d.dot(ray.d);
+        const denom = 1 - b * b;
+        if (denom < 1e-5) return null;
+        return (b * ray.d.dot(from) - d.dot(from)) / denom;
+    }
+
+    /// The shape with handle `grip` at `to` metres from the centre. The centre stays: a box changes the
+    /// half extent of the handle's axis, a sphere its radius, a capsule or cylinder its half height from
+    /// a handle on y and its radius from the others. With `step` above 0 the changed length is a multiple of it.
+    pub fn resized(c: Collider, o: struct { grip: usize, to: f32, step: f32 = 0 }) Shape {
+        const snapped = if (o.step > 0) @round(o.to / o.step) * o.step else o.to;
+        const len = @max(snapped, if (o.step > 0) o.step else min_size);
+        const a = o.grip / 2;
+        switch (c.shape) {
+            .box => |h| return .{ .box = .{ .x = if (a == 0) len else h.x, .y = if (a == 1) len else h.y, .z = if (a == 2) len else h.z } },
+            .sphere => return .{ .sphere = len },
+            .capsule => |cp| return .{ .capsule = if (a == 1) .{ .half_height = @max(len - cp.radius, 0), .radius = cp.radius } else .{ .half_height = cp.half_height, .radius = len } },
+            .cylinder => |cy| return .{ .cylinder = if (a == 1) .{ .half_height = len, .radius = cy.radius } else .{ .half_height = cy.half_height, .radius = len } },
+            .model => return .model,
+        }
+    }
 };
+
+/// Sets the `shape` of the `Collider3D` of entity `sid` to a box, sphere, capsule or cylinder (a handle
+/// drag; `merge` joins the edit in progress, so a drag is one undo step once `closeEdit` runs).
+/// `error.IsDerived` when another component sets the collider, `error.WrongValueSize` for `.model`.
+pub fn setColliderShape(doc: *Doc, o: struct { sid: u32, shape: Collider.Shape, merge: bool = false }) doc_mod.Error!void {
+    const e = doc.entity(o.sid) orelse return error.NoSuchEntity;
+    const entry = doc.entryIndex("Collider3D") orelse return error.NoSuchComponent;
+    if (doc.isDerived(e, entry)) return error.IsDerived;
+    const live = doc.world().componentBytes(e, doc.reg.ids[entry]) orelse return error.LacksComponent;
+    const loc = fields.locate(&doc.reg.entries[entry].fields, "shape") orelse return error.NoSuchField;
+    if (loc.field.size != @sizeOf(physics3d.Shape)) return error.WrongValueSize;
+    const shape: physics3d.Shape = switch (o.shape) {
+        .box => |h| .{ .box = h },
+        .sphere => |r| .{ .sphere = r },
+        .capsule => |cp| .{ .capsule = .{ .half_height = cp.half_height, .radius = cp.radius } },
+        .cylinder => |cy| .{ .cylinder = .{ .half_height = cy.half_height, .radius = cy.radius } },
+        .model => return error.WrongValueSize,
+    };
+    const before = try doc.takeBefore(e, entry);
+    defer doc.freeBytes(before);
+    @memcpy(live[loc.offset..][0..@sizeOf(physics3d.Shape)], std.mem.asBytes(&shape));
+    try doc.commit(.{ .sid = o.sid, .entry = entry, .before = before, .merge = o.merge, .label = "Resize collider" });
+}
 
 pub fn isPoint(doc: *Doc, e: Entity) bool {
     const w = doc.world();

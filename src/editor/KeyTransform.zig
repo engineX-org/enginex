@@ -205,6 +205,7 @@ fn gather(k: *KeyTransform, ed: *Editor) doc_mod.Error!void {
     var sum = Vec3.zero;
     for (tops.items) |sid| {
         const e = doc.entity(sid) orelse continue;
+        if (doc.locked(e)) continue;
         const parent = doc.parentOf(e);
         if (k.flat) {
             if (doc.movablePos(sid) == null) continue;

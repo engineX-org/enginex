@@ -595,7 +595,7 @@ pub fn hookPace(ctx: *anyopaque) loop.Pace {
 /// Ends the edit in progress as one undo step, once per frame before the panels are drawn. It
 /// waits while a widget is held, or a drag, the gizmo or a keyboard transform of the Scene view runs.
 pub fn closeIdleEdit(e: *Editor) void {
-    if (c.igIsAnyItemActive() or e.viewport.drag != null or e.view3d.gz.active or e.key_transform.on()) return;
+    if (c.igIsAnyItemActive() or e.viewport.drag != null or e.viewport.resize != null or e.view3d.resize != null or e.view3d.gz.active or e.key_transform.on()) return;
     e.report("edit", e.doc.closeEdit());
 }
 
@@ -1333,6 +1333,8 @@ test {
     _ = @import("handles2d_tests.zig");
     _ = @import("key_transform_tests.zig");
     _ = @import("selection_tests.zig");
+    _ = @import("picking_tests.zig");
+    _ = @import("collider2d.zig");
     _ = @import("clipboard_tests.zig");
     _ = @import("assets_tests.zig");
     _ = @import("asset_refs.zig");

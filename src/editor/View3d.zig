@@ -43,6 +43,7 @@ gz: state.GizmoDrag = .{},
 gz_rest: std.ArrayList(state.GizmoFollower) = .empty,
 alt_copy_sources: std.ArrayList(u32) = .empty,
 gz_hot_last_frame: bool = false,
+resize: ?ColliderGrip = null,
 frame: state.View3Frame = .{},
 camera_far: ?FarRect = null,
 hits: std.ArrayList(state.Hit3) = .empty,
@@ -64,6 +65,11 @@ pub const snap_rotate_deg: f32 = 15;
 pub const snap_scale: f32 = 0.1;
 /// A light, camera or empty is picked within this many points of its icon.
 pub const icon_pick_px: f32 = 12;
+
+const ColliderGrip = struct { sid: u32, grip: usize, press_offset: f32 };
+
+const collider_grip_half_px: f32 = 4;
+const collider_grab_px: f32 = 7;
 pub const view_cube_px: f32 = 112;
 const grid_lines: i32 = 30;
 const grid_segments: i32 = 6;
@@ -439,12 +445,17 @@ fn lightColor(col: @import("../math.zig").Color) u32 {
     return ig.col32(f.ch(col.r), f.ch(col.g), f.ch(col.b), 255);
 }
 
-/// Every entity under window point `mouse`, nearest first, in `v.hits`.
-pub fn pickAll(v: *View3d, ed: *Editor, p: Proj, mouse: ImVec2) void {
+/// Every entity under window point `mouse`, nearest first, in `v.hits`. With `locked` false the
+/// locked entities (`Doc.locked`) are left out, as a click and the hover leave them out.
+pub fn pickAll(v: *View3d, o: struct { ed: *Editor, p: Proj, mouse: ImVec2, locked: bool }) void {
+    const ed = o.ed;
+    const p = o.p;
+    const mouse = o.mouse;
     v.hits.clearRetainingCapacity();
     const ray = p.ray(mouse.x, mouse.y);
     const w = ed.doc.world();
     for (ed.items.items) |it| {
+        if (!o.locked and ed.doc.locked(it.e)) continue;
         const g = scene3.worldOf(w, it.e) orelse continue;
         var best: ?f32 = null;
         var surface = false;
@@ -491,7 +502,7 @@ fn rayCollider(ray: pick3.Ray, co: scene3.Collider) ?f32 {
 /// Where a prefab dropped at window point `mouse` goes: the surface of a model under the cursor,
 /// else the ground plane y = 0, else a point in front of the camera.
 pub fn dropPoint(v: *View3d, ed: *Editor, p: Proj, mouse: ImVec2) Vec3 {
-    v.pickAll(ed, p, mouse);
+    v.pickAll(.{ .ed = ed, .p = p, .mouse = mouse, .locked = true });
     const ray = p.ray(mouse.x, mouse.y);
     for (v.hits.items) |h| if (h.surface) return ray.at(h.t);
     return ray.onGround() orelse ray.at(v.cam.dist);
@@ -658,10 +669,35 @@ fn gatherFollowers(v: *View3d, ed: *Editor, e: ecs.Entity) doc_mod.Error!void {
     v.gz_rest.clearRetainingCapacity();
     for (tops.items) |sid| {
         const other = doc.entity(sid) orelse continue;
-        if (other.eql(e) or tr.isDescendantOf(w, e, other)) continue;
+        if (other.eql(e) or tr.isDescendantOf(w, e, other) or doc.locked(other)) continue;
         const local = w.get(tr.Transform3D, other) orelse continue;
         try v.gz_rest.append(ed.gpa, .{ .sid = sid, .start_world = scene3.worldOf(w, other) orelse continue, .start_local = local.*, .parent = scene3.parentWorld(w, other) });
     }
+}
+
+fn resizable(v: *const View3d, ed: *Editor) ?struct { sid: u32, collider: scene3.Collider } {
+    if (!ed.show_outlines or !ed.doc.editable() or ed.key_transform.on() or ed.stamp.path() != null or ed.scatter.on() or v.gz.active) return null;
+    const sid = ed.doc.primary() orelse return null;
+    const e = ed.doc.entity(sid) orelse return null;
+    if (ed.doc.locked(e)) return null;
+    const held = scene3.colliderOf(&ed.doc, e) orelse return null;
+    if (held.shape == .model or ed.doc.isDerived(e, ed.doc.entryIndex("Collider3D").?)) return null;
+    return .{ .sid = sid, .collider = held };
+}
+
+fn updateResize(v: *View3d, ed: *Editor, ray: pick3.Ray) void {
+    const held = v.resize orelse return;
+    const live: ?scene3.Collider = if (ed.doc.entity(held.sid)) |e| scene3.colliderOf(&ed.doc, e) else null;
+    if (!c.igIsMouseDown(c.ImGuiMouseButton_Left) or !ed.doc.editable() or live == null) {
+        v.resize = null;
+        return ed.report("resize collider", ed.doc.closeEdit());
+    }
+    const at = live.?.along(held.grip, ray) orelse return;
+    const shape = live.?.resized(.{ .grip = held.grip, .to = at + held.press_offset, .step = if (ed.snapping()) v.grid * 0.5 else 0 });
+    scene3.setColliderShape(&ed.doc, .{ .sid = held.sid, .shape = shape, .merge = true }) catch |err| {
+        v.resize = null;
+        ed.report("resize collider", err);
+    };
 }
 
 fn gizmoCapturesPointer(v: *View3d, ed: *Editor, pt: Painter) bool {
@@ -674,7 +710,7 @@ fn gizmoCapturesPointer(v: *View3d, ed: *Editor, pt: Painter) bool {
         return false;
     };
     const w = ed.doc.world();
-    if (!ed.doc.editable() or !w.has(tr.Transform3D, e) or (v.gz.active and v.gz.sid != sid)) {
+    if (!ed.doc.editable() or !w.has(tr.Transform3D, e) or ed.doc.locked(e) or (v.gz.active and v.gz.sid != sid)) {
         v.endGizmo(ed);
         return false;
     }
@@ -837,11 +873,20 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     }
 
     const idle = hovered and !transforming and !over_gizmo and !over_cube and !v.flying and !c.igIsMouseDown(c.ImGuiMouseButton_Middle);
+    const sized = v.resizable(ed);
+    const resize_hot: ?usize = if (v.resize) |taken| taken.grip else if (sized == null or !idle) null else for (0..scene3.Collider.grips) |i| {
+        const sp = pt.p.project(sized.?.collider.gripAt(i).?) orelse continue;
+        if (@abs(sp.x - mp.x) <= collider_grab_px and @abs(sp.y - mp.y) <= collider_grab_px) break i;
+    } else null;
     if (idle) {
-        v.pickAll(ed, pt.p, mp);
+        v.pickAll(.{ .ed = ed, .p = pt.p, .mouse = mp, .locked = false });
         ed.viewport.hovered_sid = if (v.hits.items.len > 0) v.hits.items[0].sid else null;
     } else ed.viewport.hovered_sid = null;
-    if (stamping) {
+    if (v.resize == null and resize_hot != null and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !io.*.KeyAlt) {
+        ed.report("resize collider", ed.doc.closeEdit());
+        const reach = sized.?.collider.reach(resize_hot.?).?;
+        v.resize = .{ .sid = sized.?.sid, .grip = resize_hot.?, .press_offset = reach - (sized.?.collider.along(resize_hot.?, pt.p.ray(mp.x, mp.y)) orelse reach) };
+    } else if (stamping) {
         const ground = pt.p.ray(mp.x, mp.y).onGround();
         ed.stamp.paint(.{ .ed = ed, .at = ground, .hovered = idle and !io.*.KeyAlt });
         if (ground != null and idle and ed.doc.editable()) {
@@ -875,7 +920,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
             if (close) ed.viewport.cycle += 1 else ed.viewport.cycle = 0;
             under = v.hits.items[ed.viewport.cycle % v.hits.items.len].sid;
         }
-        if (io.*.KeyShift or io.*.KeyCtrl or io.*.KeySuper) {
+        if (io.*.KeyShift) {
             ed.viewport.box = .{ .start = mp, .extend = true, .toggle = under };
         } else {
             ed.doc.select(under);
@@ -890,6 +935,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
             const lo = b.lo(mp);
             const hi = b.hi(mp);
             for (ed.items.items) |it| {
+                if (ed.doc.locked(it.e)) continue;
                 const at = if (scene3.boundsOf(&ed.doc, ed.items.items, it.sid)) |bounds| bounds.center() else (scene3.worldOf(ed.doc.world(), it.e) orelse continue).pos;
                 const sp = pt.p.project(at) orelse continue;
                 if (sp.x < lo.x or sp.x > hi.x or sp.y < lo.y or sp.y > hi.y) continue;
@@ -897,6 +943,14 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
             }
             ed.report("box select", ed.doc.selectMany(.{ .ids = boxed.items, .extend = b.extend }));
         } else if (b.toggle) |sid| ed.report("select", ed.doc.toggleSelected(sid));
+    }
+    v.updateResize(ed, pt.p.ray(mp.x, mp.y));
+    if (v.resizable(ed)) |shown| {
+        const col = if (shown.collider.trigger) col_trigger else col_collider;
+        for (0..scene3.Collider.grips) |i| {
+            const sp = pt.p.project(shown.collider.gripAt(i).?) orelse continue;
+            c.ImDrawList_AddRectFilled(pt.dl, ig.v2(sp.x - collider_grip_half_px, sp.y - collider_grip_half_px), ig.v2(sp.x + collider_grip_half_px, sp.y + collider_grip_half_px), if (resize_hot == i) col_hover | 0xFF000000 else col);
+        }
     }
     ed.viewport.drawBox(pt.dl, mp);
 

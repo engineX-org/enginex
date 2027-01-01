@@ -78,8 +78,8 @@ The project keeps the rest of a session. See
 | Frame the selection | F, or View > Frame selection |
 | Frame everything | Home, or View > Frame all. An empty scene frames its origin. |
 | Select | Left click. Click the same spot again to cycle through what lies there. |
-| Add to the selection, or take out of it | Shift, Ctrl or Cmd and left click |
-| Box select | Left drag from empty space. With Shift, Ctrl or Cmd held, a left drag from anywhere adds what the box holds. |
+| Add to the selection, or take out of it | Shift and left click |
+| Box select | Left drag from empty space. With Shift held, a left drag from anywhere adds what the box holds. |
 | Select all | Ctrl+A (Cmd+A), or Edit > Select all |
 | Move | Left drag a selected entity. Every selected entity moves with it. |
 | Move along one axis | With the Move tool, left drag the red arrow for x or the green arrow for y |
@@ -87,17 +87,28 @@ The project keeps the rest of a session. See
 | Scale | With the Scale tool, left drag a bar for one axis or the centre square for both |
 | Move, turn or scale from the keyboard | G, R or S with the pointer over the Scene view. See [Keyboard transforms](#keyboard-transforms). |
 | Move a copy | Hold Alt (Option) and left drag an entity. The selection is duplicated when the drag starts, and the copies move. The whole drag is one undo step. |
-| Snap | Hold Ctrl (Cmd), or tick Snap in the toolbar. A move snaps to the grid step of the toolbar, a turn to 15 degrees and a scale to 0.1. |
+| Snap | Hold Ctrl (Cmd), or tick Snap in the toolbar. A move snaps to the grid step of the toolbar, a turn to 15 degrees and a scale to 0.1. Ctrl (Cmd) never changes the selection in the Scene view. |
+| Resize a collider | With Outlines on, left drag a square handle on the outline of the selected entity's `Collider2D` |
 
 A click on what an entity draws selects it. The editor picks by the rectangle
 of its `Sprite2D`, `Mesh2D`, `Skeleton2D` or `TileMap2D`, with the entity's
-turn, scale and flips. A `TileMap2D` has the rectangle of its whole grid. A
-sprite with a `SpriteAnimator2D` has the rectangle of the frame it
-shows, and a sprite with a `Parallax2D` has it where the game's view draws the
-sprite. Where two of them overlap, the click picks the one drawn on top: the
-higher `z`, then the later one in the scene. A game adds outlines of its own
-through `editorShapes`. An entity with no outline shows as a cross at its
-`Transform2D`, and a click on the cross selects it.
+turn, scale and flips. A sprite with a `SpriteAnimator2D` has the rectangle of
+the frame it shows, and a sprite with a `Parallax2D` has it where the game's
+view draws the sprite. Where two of them overlap, the click picks the one
+drawn on top: the higher `z`, then the later one in the scene.
+
+A `TileMap2D` is picked on its painted cells only. A click on an empty cell
+passes through the map, and a box select can start there. The box takes the
+map when it touches a painted cell. A map with no painted cell is selected in
+the Hierarchy.
+
+The editor also picks by the box, circle or capsule of a `Collider2D`, at the
+entity's position and turn. Collider sizes do not follow the scale. A game
+adds outlines of its own through `editorShapes`. An entity with no outline
+shows as a cross at its `Transform2D`, and a click on the cross selects it.
+
+A locked entity is not picked, box selected or moved in the Scene view. See
+[The Hierarchy](#the-hierarchy).
 
 ### The handles
 
@@ -122,6 +133,23 @@ starts to duplicate the selection and change the copies.
 Each selected entity has a yellow outline, and the entity under the mouse has
 a white one. With Outlines on, colliders are green, triggers orange and
 crosses purple.
+
+### Collider handles
+
+With Outlines on, the `Collider2D` of the entity selected last has four
+square handles. A drag on one changes the size and leaves the centre where it
+is. Each drag is one undo step.
+
+| Shape | Handles |
+| --- | --- |
+| Box | The middle of each side. A drag sets the half extent along that axis. |
+| Circle | Four points on the circle. A drag sets the radius. |
+| Capsule | The tip of each cap and the middle of each side. A tip moves its end along the capsule's axis, and a side sets the radius. |
+
+With snap on, the changed length is a multiple of half the grid step. The
+handles are hidden when the transform handles are, and for a collider that
+another component sets. Where a collider handle and a transform handle
+overlap, the collider handle takes the drag.
 
 ### Keyboard transforms
 
@@ -339,9 +367,16 @@ on, G begins a [keyboard move](#keyboard-transforms).
 - Instances of scene files are marked `instance`. An instance nested in
   another file's tree shows its file name, such as `hero.scene`, and the other
   nodes of an instance show `node`.
-- A click selects and pans the Scene view to the entity in 0.15 s, keeping the
-  zoom. A double click or F also zooms to fit its sprite, collider or area. An
-  entity with no extent is centred on its transform.
+- A click selects and leaves the Scene view where it is. A double click or F
+  moves the view to the entity in 0.15 s and zooms to fit its sprite, collider
+  or area. An entity with no extent is centred on its transform.
+- The padlock at the left of a row locks the entity. The Scene view does not
+  pick, box select or move a locked entity or the entities below it, and the
+  Hierarchy still selects it. A locked entity keeps its values in the
+  Inspector. The row menu has Lock and Unlock for the whole selection. Each is
+  one undo step. The lock is the `EditorLock` component, so the scene file
+  holds it as `.EditorLock = .{}` and the game ignores it. Every
+  `scene.Registry` has `EditorLock`, whatever components the game lists.
 - Ctrl (Cmd) and a click adds a row to the selection or takes it out. Shift and
   a click selects the rows from the primary to the clicked one, as the tree
   shows them. Ctrl+A (Cmd+A) selects every entity, without the root in a prefab

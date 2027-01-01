@@ -1273,7 +1273,9 @@ test "editor: no two widgets of the Inspector share an ID" {
     const r = try editor_ids.run(alloc, &reg);
     if (r.duplicates > 0) log.err("duplicate widget ID: {s}\n", .{r.firstText()});
     try std.testing.expectEqual(@as(u32, 0), r.duplicates);
-    try std.testing.expectEqual(@as(usize, 7), r.components);
+    try std.testing.expectEqual(reg.count(), r.components);
+    try std.testing.expectEqual(@as(usize, 8), reg.count());
+    try std.testing.expect(reg.indexOf(scene.EditorLock) != null);
     try std.testing.expect(r.frames > r.components);
 }
 

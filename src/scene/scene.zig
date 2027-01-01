@@ -35,6 +35,7 @@ pub const Name = components.Name;
 pub const PrefabLink = components.PrefabLink;
 pub const PrefabChild = components.PrefabChild;
 pub const Unread = components.Unread;
+pub const EditorLock = components.EditorLock;
 
 pub const data = @import("data.zig");
 pub const Store = data.Store;
