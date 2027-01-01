@@ -154,6 +154,12 @@ pub const Panel = struct {
     size: ig.ImVec2 = .{ .x = 1, .y = 1 },
     hovered: bool = false,
     visible: bool = false,
+    /// The panel was drawn with this size in the frame before too.
+    settled: bool = false,
+
+    pub fn aspect(p: Panel) f32 {
+        return p.size.x / @max(p.size.y, 1);
+    }
 
     pub fn toWorld(p: Panel, cam: Camera, sx: f32, sy: f32) Vec2 {
         return .{

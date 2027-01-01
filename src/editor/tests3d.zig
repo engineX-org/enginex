@@ -274,6 +274,7 @@ pub const Harness = struct {
     /// Draw the Inspector too.
     inspector: bool = false,
     assets: bool = false,
+    view: ImVec2,
 
     fn createNav(text: []const u8) !*Harness {
         return create(.{ .gpa = alloc, .text = text, .nav = true });
@@ -289,6 +290,7 @@ pub const Harness = struct {
         const h = try o.gpa.create(Harness);
         errdefer o.gpa.destroy(h);
         h.gpa = o.gpa;
+        h.view = ig.v2(1000, 700);
         h.scratch = try Scratch.init();
         errdefer h.scratch.deinit();
         const source_dir = h.scratch.path();
@@ -364,7 +366,7 @@ pub const Harness = struct {
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = scene3.is3d(&ed.doc, ed.items.items);
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
-        c.igSetNextWindowSize(ig.v2(1000, 700), 0);
+        c.igSetNextWindowSize(h.view, 0);
         ed.viewport.sceneView(ed);
         if (h.hierarchy) {
             c.igSetNextWindowPos(ig.v2(0, 0), 0);
@@ -544,6 +546,27 @@ test "editor: a 3D scene opens in the 3D Scene view, framed whole, and the view 
     defer alloc.free(after);
     try std.testing.expectEqualStrings(before, after);
     try std.testing.expect(!h.ed.doc.dirty);
+}
+
+test "editor: a 3D scene wider than it is tall opens with every entity's box inside a Scene view taller than it is wide" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
+    defer h.deinit();
+    ig.io().*.DisplaySize = ig.v2(320, 900);
+    h.view = ig.v2(320, 900);
+    h.ed.view3d.cam_placed = false;
+    h.settle();
+    try std.testing.expect(h.ed.view3d.cam_placed);
+    const view = h.ed.viewport.scene;
+    try std.testing.expect(view.size.y > 2 * view.size.x);
+    for (h.ed.items.items) |it| {
+        const b = scene3.ownBounds(&h.ed.doc, it.e) orelse continue;
+        for (0..8) |i| {
+            const corner = Vec3.v(if (i & 1 == 0) b.min.x else b.max.x, if (i & 2 == 0) b.min.y else b.max.y, if (i & 4 == 0) b.min.z else b.max.z);
+            const p = h.ed.view3d.screenPos(h.ed, corner) orelse return error.BehindTheCamera;
+            try std.testing.expect(p.x >= view.pos.x and p.x <= view.pos.x + view.size.x);
+            try std.testing.expect(p.y >= view.pos.y and p.y <= view.pos.y + view.size.y);
+        }
+    }
 }
 
 test "editor: a click picks the model under the cursor, a light, and a collider without a mesh" {

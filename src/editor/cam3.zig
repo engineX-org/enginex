@@ -113,12 +113,15 @@ pub const Cam = struct {
         c.speed = std.math.clamp(c.speed * std.math.pow(f32, 1.25, notches), min_speed, max_speed);
     }
 
-    /// The camera that shows the box `b` from the current direction, from far enough to fit it.
-    pub fn framing(c: Cam, b: Aabb) Cam {
+    /// The camera that shows the box `box` from the current direction, from far enough to fit it in
+    /// a view `aspect` times as wide as it is high.
+    pub fn framing(c: Cam, o: struct { box: Aabb, aspect: f32 }) Cam {
         var r = c;
-        const radius = @max(b.extents().length(), min_radius);
-        r.dist = radius / @sin(c.fov * 0.5) * fit_margin;
-        r.eye = b.center().sub(c.forward().scale(r.dist));
+        const radius = @max(o.box.extents().length(), min_radius);
+        const half_up = c.fov * 0.5;
+        const half_across = std.math.atan(@tan(half_up) * o.aspect);
+        r.dist = radius / @sin(@min(half_up, half_across)) * fit_margin;
+        r.eye = o.box.center().sub(c.forward().scale(r.dist));
         return r;
     }
 
@@ -176,10 +179,11 @@ pub const Move = struct {
     }
 };
 
-/// The camera for a scene seen for the first time: framed from the start direction.
-pub fn firstView(bounds: ?Aabb) Cam {
+/// The camera for a scene seen for the first time: `bounds` framed from the start direction in a
+/// view `aspect` times as wide as it is high.
+pub fn firstView(o: struct { bounds: ?Aabb, aspect: f32 }) Cam {
     var c = Cam{ .yaw = start_yaw, .pitch = start_pitch };
-    if (bounds) |b| return c.framing(b);
+    if (o.bounds) |b| return c.framing(.{ .box = b, .aspect = o.aspect });
     c.eye = Vec3.zero.sub(c.forward().scale(c.dist));
     return c;
 }

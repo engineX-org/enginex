@@ -481,6 +481,31 @@ test "editor: a scene opens framed, Home frames all again, and the zoom readout 
     for ([_]u32{ 1, 3, 4, 5 }) |sid| try expect(inView(ed.viewport.cam, view, posOf(r, sid)));
 }
 
+test "editor: a scene opens with every entity's outline inside the docked Scene view of the first-run layout, at two window sizes" {
+    for ([_]m.Vec2{ .{ .x = 1920, .y = 1400 }, .{ .x = 1600, .y = 900 } }) |window| {
+        const r = try Rig.open(scene_text);
+        defer r.close();
+        c.igDestroyContext(r.ctx);
+        r.newContext();
+        ig.io().*.DisplaySize = ig.v2(window.x, window.y);
+        r.docked = true;
+        for (0..12) |_| r.frame();
+        const ed = r.ed;
+        const view = m.Vec2{ .x = ed.viewport.scene.size.x, .y = ed.viewport.scene.size.y };
+        try expect(view.x > 100 and view.x < window.x * 0.75);
+        var outlines: usize = 0;
+        for (ed.items.items) |it| {
+            for (ed.doc.shapesOf(it.e).slice()) |s| {
+                const b = s.bounds();
+                try expect(inView(ed.viewport.cam, view, b.pos));
+                try expect(inView(ed.viewport.cam, view, b.end()));
+                outlines += 1;
+            }
+        }
+        try expect(outlines >= 2);
+    }
+}
+
 test "editor: a new scene tab starts with its origin in view, whatever the tab before showed" {
     const r = try Rig.open(scene_text);
     defer r.close();
