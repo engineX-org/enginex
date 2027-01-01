@@ -273,6 +273,7 @@ pub const Harness = struct {
     hierarchy: bool = false,
     /// Draw the Inspector too.
     inspector: bool = false,
+    assets: bool = false,
 
     fn createNav(text: []const u8) !*Harness {
         return create(.{ .gpa = alloc, .text = text, .nav = true });
@@ -335,6 +336,7 @@ pub const Harness = struct {
         c.igDestroyContext(h.ctx);
         h.ed.doc.deinit();
         h.ed.view3d.hits.deinit(alloc);
+        h.ed.assets.deinit(alloc);
         h.ed.scatter.deinit(alloc);
         h.ed.paste_sources.sids.deinit(alloc);
         h.ed.items.deinit(alloc);
@@ -373,6 +375,12 @@ pub const Harness = struct {
             c.igSetNextWindowPos(ig.v2(600, 0), 0);
             c.igSetNextWindowSize(ig.v2(400, 700), 0);
             ed.inspector.draw(ed);
+        }
+        if (h.assets) {
+            c.igSetNextWindowPos(ig.v2(0, 400), 0);
+            c.igSetNextWindowSize(ig.v2(300, 300), 0);
+            ed.assets.sync(.{ .ed = ed, .dt = 0 });
+            ed.assets.draw(ed);
         }
         if (ed.doc.mode == .edit) tr.propagateAll(ed.doc.world());
         c.igEndFrame();
@@ -864,6 +872,74 @@ test "editor: a prefab dropped into the 3D view lands where the cursor ray meets
     // Over the top of a cube the drop sits on its surface.
     const top = h.ed.view3d.dropPoint(h.ed, proj, h.screen(Vec3.v(0, 1.0, 0.1)));
     try expectNear(1.0, top.y, 0.02);
+}
+
+/// Dear ImGui's heap on the testing allocator, which overwrites freed memory. A drop that reads a
+/// freed drag payload then gets other bytes, as it does in a running editor.
+const ImguiHeap = struct {
+    const header = 16;
+    const Block = []align(header) u8;
+
+    fn take(size: usize, _: ?*anyopaque) callconv(.c) ?*anyopaque {
+        const block: Block = alloc.alignedAlloc(u8, .fromByteUnits(header), size + header) catch return null;
+        std.mem.writeInt(usize, block[0..@sizeOf(usize)], block.len, .little);
+        return block.ptr + header;
+    }
+
+    fn give(ptr: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+        const user: [*]u8 = @ptrCast(ptr orelse return);
+        const base: [*]align(header) u8 = @alignCast(user - header);
+        alloc.free(base[0..std.mem.readInt(usize, base[0..@sizeOf(usize)], .little)]);
+    }
+};
+
+fn dragAssetRow(h: *Harness, path: []const u8, to: ImVec2) !void {
+    h.assets = true;
+    h.ed.assets.scan(h.ed);
+    h.settle();
+    var key: [128]u8 = undefined;
+    const row = h.ed.assets.marks.rect(try std.mem.print(&key, "row:{s}", .{path})) orelse return error.NoRow;
+    const from = ImVec2{ .x = row[0] + 20, .y = row[1] + row[3] / 2 };
+    h.mouseTo(from);
+    h.button(.{ .b = 0, .down = true });
+    h.dragTo(from, to, 8);
+    h.button(.{ .b = 0, .down = false });
+    h.settle();
+}
+
+test "editor: a prefab row dragged from Assets into the 3D view becomes an instance where the cursor ray meets the ground" {
+    var old_take: c.ImGuiMemAllocFunc = null;
+    var old_give: c.ImGuiMemFreeFunc = null;
+    var old_user: ?*anyopaque = null;
+    c.igGetAllocatorFunctions(&old_take, &old_give, &old_user);
+    c.igSetAllocatorFunctions(ImguiHeap.take, ImguiHeap.give, null);
+    defer c.igSetAllocatorFunctions(old_take, old_give, old_user);
+    var h = try Harness.createDisk(scene_text);
+    defer h.deinit();
+    h.wideCamera();
+    const before = h.ed.items.items.len;
+    try dragAssetRow(h, "prefabs/cube.scene", h.screen(Vec3.v(3, 0, 5)));
+    try expectHas(lastConsoleLine(h), "added prefabs/cube.scene");
+    try std.testing.expectEqual(before + 1, h.ed.items.items.len);
+    const sid = h.ed.doc.primary().?;
+    try std.testing.expectEqualStrings("prefabs/cube.scene", h.game.world.get(scene.PrefabLink, h.ed.doc.entity(sid).?).?.path);
+    try expectVec(Vec3.v(3, 0, 5), h.local(sid).pos, 0.05);
+}
+
+test "editor: a prefab file that does not load, dropped into the 3D view, adds nothing and the Console names the file and the reason" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text, .disk = true, .files = &.{.{ .path = "prefabs/broken.scene", .bytes = ".{ .version = 1, .components = .{\n" }} });
+    defer h.deinit();
+    h.wideCamera();
+    const before = h.ed.items.items.len;
+    try dragAssetRow(h, "prefabs/broken.scene", h.screen(Vec3.v(3, 0, 5)));
+    try std.testing.expectEqual(before, h.ed.items.items.len);
+    var reason: ?[]const u8 = null;
+    for (0..h.ed.console.len()) |i| {
+        const line = h.ed.console.at(i);
+        if (line.level == .err and std.mem.startsWith(u8, line.slice(), "prefabs/broken.scene:")) reason = line.slice();
+    }
+    try expectHas(reason orelse return error.NoReason, "error: ");
+    try expectHas(lastConsoleLine(h), "add scene");
 }
 
 test "editor: the Game view asks for the same image whatever the Scene view overlays show" {

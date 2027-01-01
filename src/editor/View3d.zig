@@ -739,10 +739,20 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         c.igImageEx(ig.imageRef(img), avail, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
     } else c.igDummy(avail);
 
-    const drop_target = c.igBeginDragDropTarget();
-    var dropped: ?[]const u8 = null;
-    if (drop_target) {
-        if (c.igAcceptDragDropPayload("PREFAB", 0)) |pl| dropped = ig.payloadPath(pl);
+    if (c.igBeginDragDropTarget()) {
+        // Dear ImGui frees a delivered payload in igEndDragDropTarget, so the drop runs before it.
+        if (c.igAcceptDragDropPayload("PREFAB", 0)) |pl| {
+            if (ed.doc.editable()) {
+                const path = ig.payloadPath(pl);
+                const at = v.dropPoint(ed, Proj.init(v.cam, pos, avail), ig.io().*.MousePos);
+                if (ed.doc.instantiatePrefab3(path, at)) |sid| {
+                    ed.doc.select(sid);
+                    ed.hierarchy.scroll_to = sid;
+                    ed.console.info("added {s} as #{d}", .{ path, sid });
+                    v.landSelection(.{ .ed = ed });
+                } else |err| ed.report("add scene", err);
+            }
+        }
         if (c.igAcceptDragDropPayload("IMAGE", 0)) |pl| ed.addSprite(ig.payloadPath(pl), null);
         c.igEndDragDropTarget();
     }
@@ -797,18 +807,6 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
 
     const pt: Painter = .{ .dl = c.igGetWindowDrawList(), .p = Proj.init(v.cam, pos, avail) };
     v.frame = .{ .view = pt.p.view, .proj = pt.p.proj };
-
-    if (dropped) |path| {
-        if (ed.doc.editable()) {
-            const at = v.dropPoint(ed, pt.p, mp);
-            if (ed.doc.instantiatePrefab3(path, at)) |sid| {
-                ed.doc.select(sid);
-                ed.hierarchy.scroll_to = sid;
-                ed.console.info("added {s} as #{d}", .{ path, sid });
-                v.landSelection(.{ .ed = ed });
-            } else |err| ed.report("add scene", err);
-        }
-    }
 
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     c.ImDrawList_PushClipRect(pt.dl, pos, ig.v2(pos.x + avail.x, pos.y + avail.y), true);
