@@ -722,10 +722,11 @@ pub fn beginFrame() void {
 /// the panel's place.
 pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     // Models load in the first frames of the game; boxes made before that are only points.
-    const settled = !scene3.modelsPending(&ed.doc, ed.items.items) or ed.frame_no > model_wait_frames;
+    const settled = ed.viewport.scene.settled and (!scene3.modelsPending(&ed.doc, ed.items.items) or ed.frame_no > model_wait_frames);
     if (!v.cam_placed and settled) {
         v.cam_placed = true;
-        v.cam = cam3.firstView(scene3.sceneBounds(&ed.doc, ed.items.items));
+        const selected = if (ed.doc.primary()) |sid| scene3.boundsOf(&ed.doc, ed.items.items, sid) else null;
+        v.cam = cam3.firstView(.{ .bounds = selected orelse scene3.sceneBounds(&ed.doc, ed.items.items), .aspect = ed.viewport.scene.aspect() });
     }
     if (v.focus_wait) |f| if (settled) {
         v.focus_wait = null;
@@ -911,7 +912,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
 }
 
 pub fn frameAll(v: *View3d, ed: *Editor) void {
-    const to = if (scene3.sceneBounds(&ed.doc, ed.items.items)) |b| v.cam.framing(b) else v.cam.centeredOn(Vec3.zero);
+    const to = if (scene3.sceneBounds(&ed.doc, ed.items.items)) |b| v.cam.framing(.{ .box = b, .aspect = ed.viewport.scene.aspect() }) else v.cam.centeredOn(Vec3.zero);
     v.cam_move.start(v.cam, to);
 }
 
@@ -924,17 +925,17 @@ pub fn frameSelection(v: *View3d, ed: *Editor) void {
             held.grow(b.max);
         } else all = b;
     }
-    if (all) |b| v.cam_move.start(v.cam, v.cam.framing(b));
+    if (all) |b| v.cam_move.start(v.cam, v.cam.framing(.{ .box = b, .aspect = ed.viewport.scene.aspect() }));
 }
 
 /// Moves the camera to entity `sid`: to look at it from the same distance, or with `fit` to a distance
 /// that shows its bounds.
 pub fn focus(v: *View3d, ed: *Editor, sid: u32, fit: bool) void {
-    if (scene3.modelsPending(&ed.doc, ed.items.items) and ed.frame_no <= model_wait_frames) {
+    if (!ed.viewport.scene.settled or (scene3.modelsPending(&ed.doc, ed.items.items) and ed.frame_no <= model_wait_frames)) {
         v.focus_wait = .{ .sid = sid, .fit = fit };
         return;
     }
     const b = scene3.boundsOf(&ed.doc, ed.items.items, sid) orelse return;
-    const to = if (fit) v.cam.framing(b) else v.cam.centeredOn(b.center());
+    const to = if (fit) v.cam.framing(.{ .box = b, .aspect = ed.viewport.scene.aspect() }) else v.cam.centeredOn(b.center());
     v.cam_move.start(v.cam, to);
 }

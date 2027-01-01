@@ -61,6 +61,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     c.igPopStyleVar();
     if (!open) {
         v.scene.visible = false;
+        v.scene.settled = false;
         return;
     }
     defer c.igEnd();
@@ -69,12 +70,18 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     const avail = c.igGetContentRegionAvail();
     if (avail.x < 8 or avail.y < 8) {
         v.scene.visible = false;
+        v.scene.settled = false;
         return;
     }
     const settled = v.scene.visible and v.scene.size.x == avail.x and v.scene.size.y == avail.y;
     v.scene.pos = pos;
     v.scene.size = avail;
     v.scene.visible = true;
+    v.scene.settled = settled;
+    if (!v.cam_placed and settled and !(profile.has3d and ed.is3d)) {
+        v.cam_placed = true;
+        v.placeCamera(ed);
+    }
     if (v.frame_when_settled and settled) {
         v.frame_when_settled = false;
         v.frameSelected(ed);
@@ -96,10 +103,6 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     ed.skel2d_editor.overlay(ed);
     if (comptime profile.has3d) ed.bonemap_editor.overlay(ed);
     if (profile.has3d and ed.is3d) return ed.view3d.draw(ed, pos, avail);
-    if (!v.cam_placed) {
-        v.cam_placed = true;
-        v.placeCamera(ed);
-    }
 
     const k = ed.dpi();
     ed.gx.requestView(1, .{
@@ -316,7 +319,8 @@ pub fn gameView(v: *Viewport, ed: *Editor) void {
 }
 
 fn placeCamera(v: *Viewport, ed: *Editor) void {
-    v.frameAll(ed);
+    const selected = ed.doc.primary();
+    if (selected != null and ed.doc.focusOf(selected.?) != null) v.focusEntity(.{ .ed = ed, .sid = selected.?, .fit = true }) else v.frameAll(ed);
     focus.finish(&v.cam, &v.cam_move);
 }
 

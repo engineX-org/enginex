@@ -42,6 +42,7 @@ const expectEqual = std.testing.expectEqual;
 const expectEqualStrings = std.testing.expectEqualStrings;
 const Entity = ecs.Entity;
 const Scratch = test_scratch.Scratch;
+const focus = @import("focus.zig");
 const Vec2 = m.Vec2;
 const Transform2D = transform.Transform2D;
 const Tween = anim.Tween;
@@ -91,6 +92,10 @@ const box_prefab: [:0]const u8 =
     \\.{ .version = 1, .components = .{ .Transform2D = .{}, .Lamp = .{ .energy = 4 } } }
 ;
 
+const lens_prefab: [:0]const u8 =
+    \\.{ .version = 1, .components = .{ .Transform2D = .{ .pos = .{ 300, 80 } }, .Camera2D = .{} } }
+;
+
 const other_scene: [:0]const u8 =
     \\.{ .version = 1, .entities = .{ .{ .id = 1, .name = "solo", .components = .{ .Transform2D = .{} } } } }
 ;
@@ -115,6 +120,7 @@ const files = [_]scene.EmbeddedFile{
     .{ .path = "anim/hero.anim2d", .bytes = hero_sheet },
     .{ .path = "anim/fall.timeline", .bytes = fall_timeline },
     .{ .path = "prefabs/box.scene", .bytes = box_prefab },
+    .{ .path = "prefabs/lens.scene", .bytes = lens_prefab },
     .{ .path = "scenes/other.scene", .bytes = other_scene },
 };
 const source: scene.EmbeddedSource = .{ .files = &files };
@@ -1681,6 +1687,22 @@ test "editor: a session saved at quit restores the tabs in order, the active tab
     try expectEqual(@as(f32, 1.5), ed.viewport.cam.zoom);
     try expect(!ed.view3d.cam_placed);
     try expect(!consoleHas(ed, "session:"));
+}
+
+test "editor: a prefab tab opened before the Scene view has a size shows its instance framed to the size the view gets" {
+    const r = try Rig.open();
+    defer r.close();
+    r.ed.tabs.open(r.ed, "prefabs/lens.scene");
+    const sid = r.ed.doc.primary().?;
+    r.views = true;
+    r.settle();
+    const ed = r.ed;
+    const view = Vec2{ .x = ed.viewport.scene.size.x, .y = ed.viewport.scene.size.y };
+    try expect(view.x > 100);
+    const rig = camera2d.rigBounds(ed.doc.world(), ed.doc.entity(sid).?).?;
+    try expectEqual(rig.center(), ed.viewport.cam.center);
+    try expectEqual(focus.fitZoom(rig, view), ed.viewport.cam.zoom);
+    try expect(ed.viewport.cam.zoom > focus.min_zoom);
 }
 
 test "editor: a session skips a tab whose file is gone and an entity that no longer exists, and says so in the Console" {

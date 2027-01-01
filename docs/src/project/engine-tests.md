@@ -44,7 +44,7 @@ request.
 | `test-hero3d-shadow-bias` | Rendered check of shadow bias in metres (offscreen by default) |
 | `test-hud` | Rendered check of the UI at three window sizes: with fractional and integer scale, anchored panels and a nested one cover their rectangles, labels sit in their text boxes at their alignment, an image, a nine-slice panel and a border; and a menu of buttons in the colours of their states, a row with a filling child, a grid and a wrapped label (window and GPU) |
 | `test-ik` | Only the IK tests (solvers on a skeleton, constraints on animated entities, foot placement on physics ground) |
-| `test-init` | Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU) |
+| `test-init` | Generate a 2D and a 3D game, build, test, run them headless and check them in the editor, in its window and offscreen at 1920 by 1400 (needs a window and a GPU) |
 | `test-install` | Install the CLI, run `enginex init`, run the game: only enginex is installed and no 3D library is built (needs the network) |
 | `test-lights2d` | Rendered check of soft 2D lights (window and GPU) |
 | `test-lint-rules` | Run the table tests of the custom lint rules |

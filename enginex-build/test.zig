@@ -1182,7 +1182,7 @@ pub fn add(b: *std.Build, o: Options) void {
     init_archive.addDirectoryArg(init_release);
     init_archive.has_side_effects = true;
 
-    const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test, run them headless and check them in the editor (needs a window and a GPU)");
+    const test_init = b.step("test-init", "Generate a 2D and a 3D game, build, test, run them headless and check them in the editor, in its window and offscreen at 1920 by 1400 (needs a window and a GPU)");
     var prev: ?*std.Build.Step = null;
     const InitCase = struct { dim: []const u8, name: []const u8, graph: []const u8, unlit: bool = false };
     const init_cases = [_]InitCase{
@@ -1289,8 +1289,28 @@ pub fn add(b: *std.Build, o: Options) void {
             offscreen_size.step.dependOn(last);
             last = &offscreen_size.step;
         }
+        const editor_check = b.addSystemCommand(&.{"sh"});
+        editor_check.addFileArg(b.path("tools/editor-cwd-test.sh"));
+        editor_check.addArgs(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "zig-out/bin", "src", ".enginex/editor-check/scene.png", "--editor" });
+        editor_check.setCwd(dir);
+        editor_check.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");
+        editor_check.has_side_effects = true;
+        editor_check.expectExitCode(0);
+        editor_check.step.dependOn(last);
+        last = &editor_check.step;
+        if (game_backend == .metal or game_backend == .vulkan) {
+            const editor_check_large = b.addSystemCommand(&.{"sh"});
+            editor_check_large.addFileArg(b.path("tools/editor-cwd-test.sh"));
+            editor_check_large.addArgs(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "zig-out/bin", "src", ".enginex/editor-check/scene.png", "--editor", "--offscreen", "--res=1920x1400" });
+            editor_check_large.setCwd(dir);
+            editor_check_large.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");
+            editor_check_large.has_side_effects = true;
+            editor_check_large.expectExitCode(0);
+            editor_check_large.step.dependOn(last);
+            last = &editor_check_large.step;
+        }
         if (std.mem.eql(u8, dim, "2d") and !c.unlit) {
-            const lamp_on = b.addSystemCommand(&.{ "sed", "-i.off", "s/\\.enabled = false, //", "src/scenes/main.scene" });
+            const lamp_on = b.addSystemCommand(&.{ "sed", "-i.off", "s/, \\.enabled = false//", "src/scenes/main.scene" });
             lamp_on.setCwd(dir);
             lamp_on.has_side_effects = true;
             lamp_on.step.dependOn(last);
@@ -1307,15 +1327,6 @@ pub fn add(b: *std.Build, o: Options) void {
             lamp_probe.step.dependOn(&lamp_shot.step);
             last = &lamp_probe.step;
         }
-        const editor_check = b.addSystemCommand(&.{"sh"});
-        editor_check.addFileArg(b.path("tools/editor-cwd-test.sh"));
-        editor_check.addArgs(&.{ b.fmt("./zig-out/bin/{s}", .{name}), "zig-out/bin", "src", ".enginex/editor-check/scene.png", "--editor" });
-        editor_check.setCwd(dir);
-        editor_check.setEnvironmentVariable("ENGINEX_EDITOR_CHECK", "1");
-        editor_check.has_side_effects = true;
-        editor_check.expectExitCode(0);
-        editor_check.step.dependOn(last);
-        last = &editor_check.step;
         prev = last;
     }
     test_init.dependOn(prev.?);

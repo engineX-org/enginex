@@ -91,6 +91,7 @@ failed: bool = false,
 shot_dir_buf: [1024]u8 = undefined,
 shot_dir_len: usize = 0,
 shot_buf: [1100]u8 = undefined,
+ready_view_size: ig.ImVec2 = .{ .x = 0, .y = 0 },
 
 ubefore: ?[]u8 = null,
 usid: u32 = 0,
@@ -312,6 +313,36 @@ fn wholeWindow(ck: *Check, e: *Editor, img: gfx.Rgba, k: f32) ?void {
 fn ready(ck: *Check, e: *Editor) void {
     if (!e.viewport.scene.visible or e.gx.viewImage(1) == null or e.items.items.len == 0) return;
     if (profile.has3d and scene3.modelsPending(&e.doc, e.items.items)) return;
+    const is3d = profile.has3d and e.is3d;
+    const placed = if (is3d) e.view3d.cam_placed else e.viewport.cam_placed;
+    if (!placed) return;
+    const view = e.viewport.scene;
+    const resized = view.size.x != ck.ready_view_size.x or view.size.y != ck.ready_view_size.y;
+    ck.ready_view_size = view.size;
+    if (resized) return;
+    for (e.items.items) |it| {
+        var lo = ig.v2(std.math.inf(f32), std.math.inf(f32));
+        var hi = ig.v2(-std.math.inf(f32), -std.math.inf(f32));
+        if (is3d) {
+            const b = scene3.ownBounds(&e.doc, it.e) orelse continue;
+            for (0..8) |i| {
+                const corner = m3.Vec3{ .x = if (i & 1 == 0) b.min.x else b.max.x, .y = if (i & 2 == 0) b.min.y else b.max.y, .z = if (i & 4 == 0) b.min.z else b.max.z };
+                const at = e.view3d.screenPos(e, corner) orelse return ck.fail("the first view has entity {d} behind the camera", .{it.sid});
+                lo = ig.v2(@min(lo.x, at.x), @min(lo.y, at.y));
+                hi = ig.v2(@max(hi.x, at.x), @max(hi.y, at.y));
+            }
+        } else for (e.doc.shapesOf(it.e).slice()) |s| {
+            const b = s.bounds();
+            const from = view.toScreen(e.viewport.cam, b.pos);
+            const to = view.toScreen(e.viewport.cam, b.end());
+            lo = ig.v2(@min(lo.x, from.x), @min(lo.y, from.y));
+            hi = ig.v2(@max(hi.x, to.x), @max(hi.y, to.y));
+        }
+        if (lo.x > hi.x) continue;
+        if (lo.x < view.pos.x or lo.y < view.pos.y or hi.x > view.pos.x + view.size.x or hi.y > view.pos.y + view.size.y) {
+            return ck.fail("the first view cuts entity {d}: its outline spans {d:.0}, {d:.0} to {d:.0}, {d:.0}, the Scene view {d:.0}, {d:.0} to {d:.0}, {d:.0}", .{ it.sid, lo.x, lo.y, hi.x, hi.y, view.pos.x, view.pos.y, view.pos.x + view.size.x, view.pos.y + view.size.y });
+        }
+    }
     const path = e.doc.sourcePath(&ck.scene_file, e.opts.scene_path) catch return ck.fail("the scene path is too long", .{});
     ck.scene_len = path.len;
     if (debug.Shapes.of(e.doc.world())) |s| s.line_width = overlay_line_width;
@@ -1264,6 +1295,9 @@ fn afterBone(ck: *Check, e: *Editor) void {
 }
 
 fn skelOpen(ck: *Check, e: *Editor) void {
+    e.viewport.focusEntity(.{ .ed = e, .sid = ck.ssid, .fit = true });
+    focus.finish(&e.viewport.cam, &e.viewport.cam_move);
+    e.viewport.cam.zoom *= focus.margin;
     e.doc.select(null);
     ig.c.igSetWindowFocusStr("Skeleton 2D");
     ck.swait = ck.frames;

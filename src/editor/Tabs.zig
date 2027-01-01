@@ -1,7 +1,6 @@
 //! Open files of the editor: the tab bar over the Scene view asks for changes, these functions make
 //! them. Each tab keeps its camera; a file opened for the first time is framed.
 const cam3 = @import("cam3.zig");
-const focus = @import("focus.zig");
 const ig = @import("ig.zig");
 const profile = @import("../profile.zig");
 const scene3 = @import("scene3.zig");
@@ -57,23 +56,11 @@ fn afterChange(t: *Tabs, ed: *Editor, from: usize) void {
     if (to < t.cams.items.len) {
         if (t.cams.items[to]) |cam| {
             ed.viewport.cam = cam;
+            ed.viewport.cam_placed = true;
             return;
         }
     }
-    if (ed.is3d) {
-        if (!ed.view3d.cam_placed and ed.doc.primary() != null) {
-            ed.view3d.cam_placed = true;
-            ed.view3d.cam = cam3.firstView(null);
-            ed.viewport.focusEntity(.{ .ed = ed, .sid = ed.doc.primary().?, .fit = true });
-            ed.view3d.cam_move.finish(&ed.view3d.cam);
-        }
-        return;
-    }
-    // First time here: a prefab tab shows its one instance, framed; a scene tab starts on what it holds.
-    if (ed.doc.primary()) |s| {
-        ed.viewport.focusEntity(.{ .ed = ed, .sid = s, .fit = true });
-        focus.finish(&ed.viewport.cam, &ed.viewport.cam_move);
-    } else ed.viewport.cam_placed = false;
+    if (!ed.is3d) ed.viewport.cam_placed = false;
 }
 
 /// Opens `path` in a tab, or switches to its tab.
