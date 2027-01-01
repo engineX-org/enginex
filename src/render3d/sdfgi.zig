@@ -8,10 +8,10 @@
 //! the size of the grid, so only the cells the move uncovers are written again.
 //!
 //! Voxels. The meshes with `gi_mode == .static` are voxelised on the GPU: the CPU lists the world space
-//! triangles that touch the cells to write (a mesh whose transform, asset or visibility changed marks its old
-//! and new bounds dirty, a moved grid the slab it uncovered), and one compute thread per triangle writes its
-//! albedo (base colour times the average of the base colour texture, none for metal), normal and emission
-//! into every cell it overlaps. Skinned meshes, blended primitives and `.dynamic` or `.disabled` meshes
+//! triangles that touch the cells to write (a mesh whose transform, asset, tint or visibility changed marks its
+//! old and new bounds dirty, a moved grid the slab it uncovered), and one compute thread per triangle writes its
+//! albedo (base colour times the average of the base colour texture and the mesh's `tint`, none for metal),
+//! normal and emission into every cell it overlaps. Skinned meshes, blended primitives and `.dynamic` or `.disabled` meshes
 //! never go in. The level 0 triangles of a visible terrain's chunks go in as patches, each with the colour of
 //! its vertices; a chunk whose triangles, colours or transform changed marks its old and new bounds dirty.
 //!
@@ -113,6 +113,8 @@ pub const Static = struct {
     world: Mat4,
     /// The material the mesh is drawn with: part of what its look depends on.
     effect: u16,
+    /// The linear colour of the mesh's `Mesh3D.tint`, which multiplies its albedo.
+    tint: [3]f32 = .{ 1, 1, 1 },
 };
 
 /// Triangles the voxels are made of that are not a model's: a chunk of a terrain. They give off no light.
@@ -601,6 +603,7 @@ const Img = struct {
 const Entry = struct {
     asset: assets.Handle = assets.invalid,
     effect: u16 = 0,
+    tint: [3]f32 = .{ 1, 1, 1 },
     version: u64 = 0,
     rows: [12]f32,
     bounds: Aabb,
@@ -675,7 +678,7 @@ const Set = struct {
 
     fn track(s: *Set, key: u64, now: Entry) void {
         if (s.table.getPtr(key)) |e| {
-            if (e.asset == now.asset and e.effect == now.effect and e.version == now.version and std.mem.eql(f32, &e.rows, &now.rows)) {
+            if (e.asset == now.asset and e.effect == now.effect and std.mem.eql(f32, &e.tint, &now.tint) and e.version == now.version and std.mem.eql(f32, &e.rows, &now.rows)) {
                 e.seen = true;
                 return;
             }
@@ -860,7 +863,7 @@ fn trackStatics(s: *Set, r: *const Run) void {
     for (r.statics) |st| {
         const a = r.models.get(st.asset);
         if (a.skinned()) continue;
-        s.track(st.id, .{ .asset = st.asset, .effect = st.effect, .rows = st.world.rows3x4(), .bounds = a.model.bounds.transformed(st.world) });
+        s.track(st.id, .{ .asset = st.asset, .effect = st.effect, .tint = st.tint, .rows = st.world.rows3x4(), .bounds = a.model.bounds.transformed(st.world) });
     }
     for (r.patches) |pa| s.track(@as(u64, 1) << 63 | pa.id, .{ .version = pa.version, .rows = pa.world.rows3x4(), .bounds = pa.bounds });
     var gone: std.ArrayList(u64) = .empty;
@@ -949,9 +952,9 @@ fn gatherTriangles(s: *Set, r: *const Run, region: Aabb) u32 {
                         return @intCast(s.tri_data.items.len - first);
                     }
                     s.tri_data.append(alloc, .{
-                        p0.x,           p0.y,           p0.z,           lk.albedo[0],
-                        p1.x,           p1.y,           p1.z,           lk.albedo[1],
-                        p2.x,           p2.y,           p2.z,           lk.albedo[2],
+                        p0.x,           p0.y,           p0.z,           lk.albedo[0] * st.tint[0],
+                        p1.x,           p1.y,           p1.z,           lk.albedo[1] * st.tint[1],
+                        p2.x,           p2.y,           p2.z,           lk.albedo[2] * st.tint[2],
                         lk.emission[0], lk.emission[1], lk.emission[2], 0,
                     }) catch @panic("oom");
                 }

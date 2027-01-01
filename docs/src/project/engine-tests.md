@@ -138,6 +138,8 @@ request.
 | `test-checks3d-terrainmotion` | Rendered check of Terrain3D in the velocity of TAA: a camera that backs away sees the vertices that slide between levels of detail move (window and GPU) |
 | `test-checks3d-terrainssr` | Rendered check of Terrain3D in the ssr stage: a mirror shows the crest of a terrain where its vertices have slid between levels of detail (window and GPU) |
 | `test-checks3d-textures` | Rendered check of the textures of a material: a sampler per texture, sRGB, HDR, mips and the environment's sky (window and GPU) |
+| `test-checks3d-tintgi` | Rendered check of a Mesh3D's tint in SDFGI: a wall tinted red bounces red light onto the floor before it (window and GPU) |
+| `test-checks3d-tintmask` | Rendered check of a Mesh3D's tint alpha on a masked material: below the cutoff the mesh is gone from the colour and from the velocity of TAA alike (window and GPU) |
 | `test-checks3d-trails` | Rendered check of trails (window and GPU) |
 | `test-checks3d-twoskin` | Rendered check of a file with two skins on one armature: both meshes bend with the joints they share (window and GPU) |
 | `test-checks3d-volfog` | Rendered check of volumetric fog (window and GPU) |

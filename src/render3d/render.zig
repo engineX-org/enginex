@@ -1024,6 +1024,10 @@ fn velocityLayout(skinned: bool, cut: bool) sg.VertexLayoutState {
     }
     if (cut and skinned) l.buffers[2].stride = @sizeOf(assets.Vertex);
     l.attrs[if (cut) 10 else 7] = .{ .format = .FLOAT3, .offset = 0, .buffer_index = 4 };
+    if (cut) {
+        l.buffers[look_slot] = .{ .stride = @sizeOf(Look), .step_func = .PER_INSTANCE };
+        l.attrs[11] = .{ .format = .FLOAT4, .offset = @offsetOf(Look, "tint"), .buffer_index = look_slot };
+    }
     return l;
 }
 
@@ -1552,7 +1556,8 @@ pub const Render3d = struct {
             for (ch.entities(), ch.slice(Mesh3D), ch.slice(tr.GlobalTransform3D)) |ent, mr, g| {
                 if (mr.gi_mode != .static or !mr.visible or mr.rt.failed or !models.alive(mr.rt.asset) or models.madeByGame(mr.rt.asset)) continue;
                 const effect = if (mr.rt.material != no_effect) mr.rt.material else self.opaque_material;
-                self.gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect }) catch @panic("oom");
+                const tint = mr.tint.toLinear();
+                self.gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect, .tint = .{ tint.r, tint.g, tint.b } }) catch @panic("oom");
             }
         }
         var tit = self.terrains.of(w);

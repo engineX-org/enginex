@@ -74,6 +74,7 @@ layout(location=7) in vec2 uv0;
 layout(location=8) in vec2 uv1;
 layout(location=9) in vec4 color;
 layout(location=10) in vec3 ppos;
+layout(location=11) in vec4 inst_tint;
 out vec3 v_cur;
 out vec3 v_prev;
 out vec2 v_uv;
@@ -89,7 +90,7 @@ void main() {
     vec4 q = prev_vp * wp;
     v_uv = uv0;
     v_uv1 = uv1;
-    v_alpha = color.a;
+    v_alpha = color.a * inst_tint.a;
     v_cur = vec3(c.xy, c.w);
     v_prev = vec3(q.xy, q.w);
 }
