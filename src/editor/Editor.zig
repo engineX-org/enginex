@@ -51,6 +51,7 @@ const Editor = @This();
 const GraphPanel = @import("GraphPanel.zig");
 const Hierarchy = @import("Hierarchy.zig");
 const Inspector = @import("Inspector.zig");
+const KeyTransform = @import("KeyTransform.zig");
 const Navigation = @import("Navigation.zig");
 const NewComponent = @import("NewComponent.zig");
 const ProjectSettings = @import("ProjectSettings.zig");
@@ -83,6 +84,7 @@ scene_tool: gizmo.Op = .translate,
 stamp: Stamp = .{},
 scatter: Scatter = .{},
 tile_paint: TilePaint = .{},
+key_transform: KeyTransform = .{},
 paste_sources: struct { tab_hash: u64 = 0, sids: std.ArrayList(u32) = .empty } = .{},
 tabs: Tabs = .{},
 
@@ -590,6 +592,13 @@ pub fn hookPace(ctx: *anyopaque) loop.Pace {
     return .{ .running = e.doc.mode == .playing, .scale = e.time_scale, .step = step };
 }
 
+/// Ends the edit in progress as one undo step, once per frame before the panels are drawn. It
+/// waits while a widget is held, or a drag, the gizmo or a keyboard transform of the Scene view runs.
+pub fn closeIdleEdit(e: *Editor) void {
+    if (c.igIsAnyItemActive() or e.viewport.drag != null or e.view3d.gz.active or e.key_transform.on()) return;
+    e.report("edit", e.doc.closeEdit());
+}
+
 /// Decides which side has the keyboard. The game has it while it plays, until a click outside the Game
 /// view gives it to the editor. A click in the Game view, Play and Resume give it back. A text field of
 /// the editor that has the focus keeps the keyboard. On a change the side that loses the keyboard sees
@@ -654,7 +663,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.runScript3();
     e.syncKeyboard();
     if (e.freeze_preview) e.gx.frame_dt = 0;
-    if (!c.igIsAnyItemActive() and e.viewport.drag == null and !e.view3d.gz.active) e.report("edit", e.doc.closeEdit());
+    e.closeIdleEdit();
     e.doc.forgetShapes();
     e.report("list", e.doc.list(&e.items));
     e.is3d = profile.has3d and scene3.is3d(&e.doc, e.items.items);
@@ -783,6 +792,7 @@ fn reportLoad(e: *Editor) void {
 pub fn shortcuts(e: *Editor) void {
     const io = ig.io();
     if (io.*.WantTextInput) return;
+    if (e.key_transform.on()) return e.key_transform.keyboard(e);
     const d = &e.doc;
     if (keys.Shortcut.redo.pressed() or keys.Shortcut.redo_alt.pressed()) {
         e.report("redo", d.redo());
@@ -796,16 +806,15 @@ pub fn shortcuts(e: *Editor) void {
     if (keys.Shortcut.frame_all.pressed()) e.viewport.frameAll(e);
     if (d.editable() and keys.Shortcut.select_tool.pressed()) e.endPainting();
     if (d.editable() and !e.view3d.flying and !io.*.KeyCtrl and !io.*.KeySuper and !io.*.KeyAlt) {
-        inline for (.{ keys.Shortcut.move_tool, keys.Shortcut.rotate_tool, keys.Shortcut.scale_tool }, .{ .translate, .rotate, .scale }) |key, op| {
-            if (key.pressed()) {
-                e.scene_tool = op;
-                e.endPainting();
-            }
+        inline for (.{ keys.Shortcut.move, keys.Shortcut.rotate, keys.Shortcut.scale }, .{ .translate, .rotate, .scale }) |key, op| {
+            if (key.pressed()) e.key_transform.begin(e, op);
         }
+        if (e.key_transform.on()) return;
         if (e.is3d and c.igIsKeyPressed(c.ImGuiKey_X)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
         if (e.is3d and e.stamp.path() != null and keys.Shortcut.stamp_turn.pressed()) e.stamp.turns +%= 1;
         if (!e.is3d and TilePaint.present(d.world())) {
             for (std.enums.values(TilePaint.Tool)) |tool| {
+                if (tool == .fill and e.tile_paint.tool == null) continue;
                 if (tool.shortcut().pressed()) e.tile_paint.use(.{ .ed = e, .tool = tool });
             }
         }
@@ -1045,9 +1054,9 @@ pub fn toolbar(e: *Editor) void {
     const stamped = e.stamp.path();
     const painting = stamped != null or e.scatter.on() or e.tile_paint.tool != null;
     const tools = [3]struct { op: gizmo.Op, key: keys.Shortcut, label: [:0]const u8, name: []const u8, tip2d: []const u8 }{
-        .{ .op = .translate, .key = .move_tool, .label = "Move##gizmo_move", .name = "Move", .tip2d = ". Drag an arrow to move along one axis, or the entity to move freely. Snap uses the grid step." },
-        .{ .op = .rotate, .key = .rotate_tool, .label = "Rotate##gizmo_rotate", .name = "Rotate", .tip2d = std.fmt.comptimePrint(". Drag the ring. Snap turns in steps of {d} degrees.", .{handles2d.snap_rotate_deg}) },
-        .{ .op = .scale, .key = .scale_tool, .label = "Scale##gizmo_scale", .name = "Scale", .tip2d = std.fmt.comptimePrint(". Drag a bar to scale along one axis, or the centre square to scale both. Snap scales in steps of {d}.", .{handles2d.snap_scale_step}) },
+        .{ .op = .translate, .key = .move, .label = "Move##gizmo_move", .name = "Move", .tip2d = ". Drag an arrow to move along one axis, or the entity to move freely. Snap uses the grid step." },
+        .{ .op = .rotate, .key = .rotate, .label = "Rotate##gizmo_rotate", .name = "Rotate", .tip2d = std.fmt.comptimePrint(". Drag the ring. Snap turns in steps of {d} degrees.", .{handles2d.snap_rotate_deg}) },
+        .{ .op = .scale, .key = .scale, .label = "Scale##gizmo_scale", .name = "Scale", .tip2d = std.fmt.comptimePrint(". Drag a bar to scale along one axis, or the centre square to scale both. Snap scales in steps of {d}.", .{handles2d.snap_scale_step}) },
     };
     c.igBeginDisabled(!d.editable());
     for (tools) |t| {
@@ -1060,8 +1069,8 @@ pub fn toolbar(e: *Editor) void {
         if (on) c.igPopStyleColor();
         if (c.igIsItemHovered(0)) {
             var kb: [32]u8 = undefined;
-            var tb: [200]u8 = undefined;
-            c.igSetTooltip(ig.labelf(&tb, "{s} ({s}){s}", .{ t.name, t.key.label(&kb), if (e.is3d) "" else t.tip2d }).ptr);
+            var tb: [320]u8 = undefined;
+            c.igSetTooltip(ig.labelf(&tb, "{s}{s}\n{s} over the Scene view starts it from the pointer, without the handles.", .{ t.name, if (e.is3d) "" else t.tip2d, t.key.label(&kb) }).ptr);
         }
         c.igSameLine();
     }
@@ -1322,6 +1331,7 @@ test {
     _ = @import("pickers_tests.zig");
     _ = @import("polish_tests.zig");
     _ = @import("handles2d_tests.zig");
+    _ = @import("key_transform_tests.zig");
     _ = @import("selection_tests.zig");
     _ = @import("clipboard_tests.zig");
     _ = @import("assets_tests.zig");

@@ -51,14 +51,9 @@ gizmo in the same way.
 
 ## The gizmo
 
-| Key | Mode |
-| --- | --- |
-| W | Move |
-| E | Rotate |
-| R | Scale |
-| X | Switch between global and local axes |
-
-The toolbar has the same buttons and shows the mode. Hold Ctrl (Cmd) to snap:
+The Move, Rotate and Scale buttons of the toolbar pick the mode of the gizmo,
+and the toolbar shows it. X, or the button next to them, switches between
+global and local axes. Hold Ctrl (Cmd) to snap:
 one grid step when moving, 15 degrees when rotating and 0.1 when scaling.
 The field next to the Grid checkbox of the toolbar is the grid step in
 metres. It starts at 0.5 m, or at the `grid` the game sets in the editor
@@ -75,6 +70,31 @@ place.
 Hold Alt (Option) while dragging a handle to duplicate the selection and move
 the copies. The entities stay where they were, and the whole drag is one undo
 step. Alt and a left drag anywhere else in the view orbits.
+
+## Keyboard transforms
+
+G moves the selection, R turns it and S scales it from the pointer, without
+the gizmo. The keys, the typed number, snapping, Enter, Esc and the two mouse
+buttons work as in a 2D scene, see
+[Keyboard transforms](editor.md#keyboard-transforms). A 3D scene adds this:
+
+- Distances are in metres, and a move snaps to the grid step of the toolbar.
+- X, Y and Z keep a move or a scale to that axis. Shift and an axis key keeps
+  it to the plane of the other two.
+- A move with no axis key stays in the plane that faces the camera through
+  the middle of the selection.
+- A turn with no axis key is about the line of sight, and a positive typed
+  angle turns clockwise on the screen. X, Y or Z turns about that axis, and a
+  positive typed angle is then counterclockwise seen from the tip of the axis.
+- A second press of an axis key uses that axis of the entity selected last,
+  whatever the global and local switch of the gizmo says.
+- While a transform runs the gizmo is hidden, X is an axis key, and a right
+  click cancels the transform and does not fly the camera.
+- With Surface on, a move [snaps to a surface](#snapping-to-a-surface) as a
+  gizmo move does. With no axis key the selection follows the model face
+  under the pointer. A move kept to Y, or to a plane that holds Y, does not
+  snap, and a move with a number typed for Y does not.
+- The keys do nothing while the stamp tool or the scatter brush is on.
 
 ## Overlays
 
@@ -103,6 +123,7 @@ Surface in the toolbar puts an entity on the model below it. It applies to:
 
 - a scene file dropped into the view or added from Assets;
 - a move with the gizmo, for every selected entity;
+- a [keyboard move](#keyboard-transforms), for every selected entity;
 - a paste and a duplicate, also the duplicate of an Alt drag.
 
 The editor casts a ray straight down from 2 m above the entity's pivot and
@@ -164,7 +185,7 @@ such as trees and rocks on a terrain.
    drag paints again each time the pointer has moved half a radius.
 3. Hold Shift when you press the button to erase instead. The stroke deletes
    the instances of the ticked prefabs inside the brush and nothing else.
-4. Press Esc, Select, or a gizmo tool to end it.
+4. Press Esc, Select, or the toolbar button of a gizmo mode to end it.
 
 The brush is a sphere around the point under the pointer. The view draws its
 outline on the surface. The Scatter popup holds its settings:

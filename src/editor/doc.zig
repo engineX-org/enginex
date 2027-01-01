@@ -308,6 +308,7 @@ pub const Doc = struct {
     redo_stack: std.ArrayList(Command) = .empty,
     /// The field edit in progress (a drag or typing): later changes of the same component merge in.
     open: ?Command = null,
+    dirty_before_open: bool = false,
     /// The copies `takeBefore` gave that `freeBytes` has not taken back.
     befores: std.ArrayList([*]const u8) = .empty,
     data_befores: std.AutoHashMapUnmanaged([*]const u8, Arena.State) = .empty,
@@ -741,6 +742,7 @@ pub const Doc = struct {
                 errdefer items.deinit(d.gpa);
                 try items.append(d.gpa, .{ .sid = o.sid, .old = old, .new = new });
                 d.open = .{ .label = label, .mem = mem.state, .data = .{ .field = .{ .entry = @intCast(o.entry), .items = items } } };
+                d.dirty_before_open = d.dirty;
             }
         }
         d.dirty = true;
@@ -786,6 +788,21 @@ pub const Doc = struct {
             d.rebuild_pending = false;
             try d.rebuild();
         }
+    }
+
+    /// Takes back the field edit in progress: its components hold what they held before it, the
+    /// selection stays, and no undo step is left. An edit of another kind is ended as `closeEdit`
+    /// ends it.
+    pub fn cancelEdit(d: *Doc) Error!void {
+        var c = d.open orelse return;
+        if (c.data != .field) return d.closeEdit();
+        d.open = null;
+        defer d.freeCommand(&c);
+        const selected = d.gpa.dupe(u32, d.selection.items) catch return error.OutOfMemory;
+        defer d.gpa.free(selected);
+        try d.apply(.{ .c = c, .backwards = true });
+        try d.selectMany(.{ .ids = selected });
+        d.dirty = d.dirty_before_open;
     }
 
     fn dupeBytes(d: *Doc, entry: usize, b: []const u8) Error!Copy {

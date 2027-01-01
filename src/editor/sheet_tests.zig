@@ -238,7 +238,7 @@ const Rig = struct {
     fn frame(r: *Rig) void {
         const ed = r.ed;
         c.igNewFrame();
-        if (!c.igIsAnyItemActive()) ed.report("edit", ed.doc.closeEdit());
+        ed.closeIdleEdit();
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(ig.v2(500, 1200), 0);
