@@ -89,6 +89,7 @@ tabs: Tabs = .{},
 /// The Scene view shows a 3D scene (`scene3.is3d`); set each frame.
 is3d: bool = false,
 
+/// The grid step of the 2D Scene view, in world units.
 grid: f32,
 show_grid: bool = true,
 show_outlines: bool = true,
@@ -161,7 +162,8 @@ pub fn create(o: struct { gpa: Allocator, config: Options, gfx: *gfx.Gfx, assets
         .run_assets = o.assets,
         .doc = undefined,
         .opts = o.config,
-        .grid = o.config.grid,
+        .grid = o.config.grid orelse default_grid,
+        .view3d = .{ .grid = o.config.grid orelse View3d.default_grid },
         .graph_panel = .{ .console = &ed.console },
         .anim_editor = .{ .console = &ed.console },
         .skel2d_editor = .{ .console = &ed.console },
@@ -198,12 +200,12 @@ pub fn dpi(ed: *const Editor) f32 {
     return ed.dpi_override orelse ed.gx.windowScale();
 }
 
-/// The side of a stamp cell, and how far a duplicate or a paste sits from its source: the grid step
-/// in a 2D scene, the gizmo's snap step in a 3D one.
+/// How far a duplicate or a paste sits from its source: the grid step of the scene.
 pub fn snapStep(ed: *const Editor) f32 {
-    return if (profile.has3d and ed.is3d) View3d.snap_translate else ed.grid;
+    return if (profile.has3d and ed.is3d) ed.view3d.grid else ed.grid;
 }
 
+pub const default_grid: f32 = 16;
 const system_clipboard_bytes = 1 << 20;
 
 /// Copies the selection as scene text, for `paste` in any tab and, through the system clipboard, for
@@ -783,6 +785,7 @@ pub fn shortcuts(e: *Editor) void {
             }
         }
         if (e.is3d and c.igIsKeyPressed(c.ImGuiKey_X)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
+        if (e.is3d and e.stamp.path() != null and keys.Shortcut.stamp_turn.pressed()) e.stamp.turns +%= 1;
         if (!e.is3d and TilePaint.present(d.world())) {
             for (std.enums.values(TilePaint.Tool)) |tool| {
                 if (tool.shortcut().pressed()) e.tile_paint.use(.{ .ed = e, .tool = tool });
@@ -1052,6 +1055,11 @@ pub fn toolbar(e: *Editor) void {
         c.igSameLine();
         _ = c.igCheckbox("Grid##grid3", &e.show_grid);
         c.igSameLine();
+        c.igSetNextItemWidth(70);
+        _ = c.igDragFloatEx("##grid3_step", &e.view3d.grid, 0.05, View3d.grid_min, View3d.grid_max, "%.2f m", c.ImGuiSliderFlags_AlwaysClamp);
+        e.inspector.marks.mark("grid3_step", .{});
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Grid step in metres. The gizmo moves by it while it snaps, and a stamp cell is rounded to it when a prefab is picked.");
+        c.igSameLine();
         _ = c.igCheckbox("Surface##snap_surface", &e.view3d.surface_snap);
         if (c.igIsItemHovered(0)) c.igSetTooltip("A dropped, pasted, duplicated or moved entity goes onto the model below it.");
         c.igSameLine();
@@ -1126,6 +1134,18 @@ pub fn toolbar(e: *Editor) void {
         c.igSetTooltip(ig.labelf(&tb, "Pick a prefab, then click or drag in the Scene view to place an instance in each grid cell. Hold {s} to erase. {s}, Select, Move, Rotate or Scale ends it.", .{ keys.Modifier.erase.name(), select_key }).ptr);
     }
     if (profile.has3d and e.is3d) {
+        if (stamped != null) {
+            c.igSameLine();
+            c.igSetNextItemWidth(80);
+            var metres = e.stamp.cell3;
+            if (c.igDragFloatEx("##stamp_cell", &metres, 0.05, Stamp.cell_min, Stamp.cell_max, "%.2f m", c.ImGuiSliderFlags_AlwaysClamp)) e.stamp.setCell(metres);
+            e.inspector.marks.mark("stamp_cell", .{});
+            if (c.igIsItemHovered(0)) {
+                var tb: [260]u8 = undefined;
+                var tk: [16]u8 = undefined;
+                c.igSetTooltip(ig.labelf(&tb, "The side of a stamp cell in metres. Picking a prefab sets it to the prefab's size, rounded to the grid step. {s} turns the next instances a quarter turn.", .{keys.Shortcut.stamp_turn.label(&tk)}).ptr);
+            }
+        }
         c.igSameLine();
         e.scatter.toolbar(e);
     } else if (TilePaint.present(d.world())) {

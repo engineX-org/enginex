@@ -34,8 +34,9 @@ pub const Options = struct {
     restart_args: []const [:0]const u8 = &.{},
     /// Components (by name) a new empty entity starts with.
     new_entity_components: []const []const u8 = &.{"Transform2D"},
-    /// World units between grid lines of the scene view, and the step of snapping.
-    grid: f32 = 16,
+    /// The step of snapping, in world units: the space between the grid lines of the 2D Scene view, and the
+    /// step the 3D gizmo moves by and stamp cells are rounded to. Null: 16 in a 2D scene, 0.5 in a 3D one.
+    grid: ?f32 = null,
     /// The render graph layer the game's world is drawn into: the context preview joins it.
     world_layer: []const u8 = "world",
     /// The actions of the game, for the Project Settings panel: the tags of its `input.ActionMap` enums.

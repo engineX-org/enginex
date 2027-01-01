@@ -170,7 +170,7 @@ pub const StdFlags = struct {
 
 pub const EditorTweaks = struct {
     new_entity_components: []const []const u8 = &.{"Transform2D"},
-    grid: f32 = 16,
+    grid: ?f32 = null,
     world_layer: []const u8 = "world",
 };
 

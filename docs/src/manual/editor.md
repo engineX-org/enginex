@@ -208,10 +208,11 @@ made of tiles or blocks.
 4. Press Esc or the Select button of the toolbar to go back to selecting. The
    Move, Rotate and Scale tools end it too: W, E, R or their toolbar buttons.
 
-- A cell is centred on a point of the snap grid, so a stamped instance sits
-  where a snapped drag would put it. In a 2D scene the cell is one grid step
-  wide. In a 3D scene the cells are on the ground plane, y = 0, and 0.5 units
-  wide.
+- A cell is centred on a multiple of its side. In a 2D scene the cell is one
+  grid step wide, so a stamped instance sits where a snapped drag would put
+  it. In a 3D scene the cells are on the ground plane, y = 0, and the toolbar
+  has a field for their side. See
+  [Stamping in a 3D scene](editor-3d.md#stamping-in-a-3d-scene).
 - A cell takes one instance of the prefab. A drag back over a filled cell
   adds nothing. A cell is filled when an instance of the picked prefab with
   the same parent sits at its centre.

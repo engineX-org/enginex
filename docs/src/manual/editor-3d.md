@@ -45,7 +45,7 @@ selects every entity. See
 
 While the stamp tool is on, a left click or drag places instances of the
 picked prefab on the ground plane and the gizmo is hidden. See
-[Stamping a prefab](editor.md#stamping-a-prefab).
+[Stamping in a 3D scene](#stamping-in-a-3d-scene).
 The [scatter brush](#scattering-prefabs) takes the left button and hides the
 gizmo in the same way.
 
@@ -59,7 +59,11 @@ gizmo in the same way.
 | X | Switch between global and local axes |
 
 The toolbar has the same buttons and shows the mode. Hold Ctrl (Cmd) to snap:
-0.5 m when moving, 15 degrees when rotating and 0.1 when scaling. A drag
+one grid step when moving, 15 degrees when rotating and 0.1 when scaling.
+The field next to the Grid checkbox of the toolbar is the grid step in
+metres. It starts at 0.5 m, or at the `grid` the game sets in the editor
+options, see [Editor hooks](editor-hooks.md). The editor does not save a
+changed step. A drag
 changes the entity's local `Transform3D` through its parent, and only the part
 the mode changes. A drag is one undo step. Nothing can be edited while the
 game runs.
@@ -113,6 +117,34 @@ normal of that triangle. The turn is the shortest one, so the entity keeps
 its heading.
 
 The snap is part of the undo step of the move, drop, paste or duplicate.
+
+## Stamping in a 3D scene
+
+[Stamping a prefab](editor.md#stamping-a-prefab) describes the stamp tool.
+In a 3D scene it has a cell size and a turn.
+
+- The field next to the Stamp list of the toolbar is the side of a cell in
+  metres. Picking a prefab sets it to the larger of the width and the depth
+  of the prefab's models, rounded to the grid step and at least one step. A
+  4 m floor tile gets 4 m cells, so a stroke places one tile every 4 m. A
+  prefab without a model gets a cell of one grid step. A streamed model that
+  is not loaded at the pick sets the cell once it loads.
+- Type or drag another size to change it. The size stays until you pick
+  another prefab. The editor does not save it in the scene or between
+  sessions.
+- T turns the next instances a quarter turn about the up axis, on top of the
+  rotation the prefab's root has. Four presses give the first direction
+  again, and picking another prefab takes the turn back. The key does
+  nothing while the game plays.
+- The outline under the pointer is the box the prefab's models fill in that
+  cell, on the ground plane, so a piece whose origin is at a corner shows
+  where it lands. A line from the centre of the outline to its front side,
+  the -z axis of the piece, shows the turn. A prefab without a model gets
+  the outline of the cell. The line at the top of the view shows the cell
+  size and the turn in degrees.
+- A stroke over a cell whose instance is turned another way replaces that
+  instance, in the undo step of the stroke. An instance with the same turn
+  stays.
 
 ## Scattering prefabs
 
