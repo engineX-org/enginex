@@ -329,7 +329,7 @@ pub const Harness = struct {
         io.*.LogFilename = null;
         io.*.DisplaySize = ig.v2(1000, 700);
         io.*.DeltaTime = 1.0 / 60.0;
-        io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
+        io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures | c.ImGuiBackendFlags_RendererHasVtxOffset;
         io.*.ConfigWindowsMoveFromTitleBarOnly = true;
         h.settle();
         return h;
@@ -1199,6 +1199,87 @@ test "editor: Save As refuses the path of a file the scene instances, directly o
     }
     try doc.saveAs("scenes/copy.scene");
     try std.testing.expectEqualStrings("scenes/copy.scene", doc.activePath());
+}
+
+fn drawnVertices(window: []const u8) c_int {
+    const dd = c.igGetDrawData().?;
+    if (dd.*.CmdLists.Size == 0) return 0;
+    for (dd.*.CmdLists.Data[0..@intCast(dd.*.CmdLists.Size)]) |l| {
+        if (l.*._OwnerName != null and std.mem.eql(u8, std.mem.span(l.*._OwnerName), window)) return l.*.VtxBuffer.Size;
+    }
+    return 0;
+}
+
+const Drawn = struct { vertices: c_int = 0, indices: c_int = 0 };
+
+fn drawnInAll() Drawn {
+    const dd = c.igGetDrawData().?;
+    var sum: Drawn = .{};
+    if (dd.*.CmdLists.Size == 0) return sum;
+    for (dd.*.CmdLists.Data[0..@intCast(dd.*.CmdLists.Size)]) |l| {
+        sum.vertices += l.*.VtxBuffer.Size;
+        sum.indices += l.*.IdxBuffer.Size;
+    }
+    return sum;
+}
+
+fn consoleCount(h: *const Harness, part: []const u8) usize {
+    var n: usize = 0;
+    for (0..h.ed.console.len()) |i| {
+        if (std.mem.find(u8, h.ed.console.at(i).slice(), part) != null) n += 1;
+    }
+    return n;
+}
+
+test "editor: with 4000 entities selected and Outlines and Grid on, the interface fits its buffers, the panels are drawn and the Console says once that outlines are left out" {
+    var text: std.Io.Writer.Allocating = .init(alloc);
+    defer text.deinit();
+    try text.writer.writeAll(".{ .version = 1, .entities = .{\n");
+    for (0..4000) |i| {
+        const x: f32 = @floatFromInt(i % 64);
+        const z: f32 = @floatFromInt(i / 64);
+        try text.writer.print("    .{{ .id = {d}, .name = \"b{d}\", .components = .{{ .Transform3D = .{{ .pos = .{{ {d}, 0, {d} }}, .scale = .{{ 0.05, 0.05, 0.05 }} }}, .Mesh3D = .{{ .mesh = \"builtin:cube\" }}, .Collider3D = .{{ .shape = .{{ .box = .{{ 0.5, 0.5, 0.5 }} }}, .layer = .world }} }} }},\n", .{ i + 1, i + 1, x * 0.1 - 3, z * 0.1 - 3 });
+    }
+    try text.writer.writeAll("} }\n");
+    var h = try Harness.create(.{ .gpa = alloc, .text = text.written() });
+    defer h.deinit();
+    h.wideCamera();
+    h.hierarchy = true;
+    h.ed.show_grid = true;
+    h.ed.show_outlines = true;
+    try h.ed.doc.selectAll();
+    for (0..5) |_| {
+        h.frame();
+        h.ed.fitUi();
+        const all = drawnInAll();
+        try std.testing.expect(all.vertices <= Editor.ui_vertices);
+        try std.testing.expect(all.indices <= Editor.ui_vertices * 3);
+        try std.testing.expect(drawnVertices("Scene") > 0);
+        try std.testing.expect(drawnVertices("Hierarchy") > 0);
+    }
+    try std.testing.expectEqual(@as(usize, 1), consoleCount(h, "leaves out some outlines"));
+    try std.testing.expectEqual(@as(usize, 0), consoleCount(h, "is left empty"));
+}
+
+test "editor: a frame of the interface too large for its buffers leaves the largest window empty, draws the others and says so once" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
+    defer h.deinit();
+    for (0..4) |frame| {
+        c.igNewFrame();
+        _ = c.igBegin("Small", null, 0);
+        c.igTextUnformatted("kept");
+        c.igEnd();
+        _ = c.igBegin("Large", null, 0);
+        for (0..Editor.ui_vertices / 4 + 1) |_| c.ImDrawList_AddRectFilled(c.igGetWindowDrawList(), ig.v2(0, 0), ig.v2(4, 4), 0xffffffff);
+        c.igEnd();
+        c.igEndFrame();
+        h.ed.fitUi();
+        if (frame == 0) continue;
+        try std.testing.expect(drawnInAll().vertices <= Editor.ui_vertices);
+        try std.testing.expectEqual(@as(c_int, 0), drawnVertices("Large"));
+        try std.testing.expect(drawnVertices("Small") > 0);
+    }
+    try std.testing.expectEqual(@as(usize, 1), consoleCount(h, "Large is left empty"));
 }
 
 fn modelHarness() !*Harness {

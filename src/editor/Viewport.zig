@@ -59,9 +59,39 @@ box: ?state.BoxSelect = null,
 last_click: ig.ImVec2 = .{ .x = -100, .y = -100 },
 cycle: usize = 0,
 hovered_sid: ?u32 = null,
+overlay_base: c_int = 0,
+overlay_cut: bool = false,
+overlay_cut_told: bool = false,
 frame_when_settled: bool = false,
 /// In window points, as drawn last frame.
 readout: WindowRect = .{},
+
+/// The most vertices the outlines and glyphs of the entities add to the draw list of the Scene view
+/// in one frame. The interface has `Editor.ui_vertices`, so the panels keep more than half.
+pub const overlay_vertices: c_int = 120_000;
+
+/// Starts the count of `overlayRoom` at what `dl` holds now.
+pub fn beginOverlays(v: *Viewport, dl: *c.ImDrawList) void {
+    v.overlay_base = dl.VtxBuffer.Size;
+    v.overlay_cut = false;
+}
+
+/// Whether the overlays have added fewer than `share` vertices to `dl` since `beginOverlays`. A
+/// loop over entities asks before each one and ends when the answer is false.
+pub fn overlayRoom(v: *Viewport, o: struct { dl: *c.ImDrawList, share: c_int = overlay_vertices }) bool {
+    if (o.dl.VtxBuffer.Size - v.overlay_base < o.share) return true;
+    v.overlay_cut = true;
+    return false;
+}
+
+/// When a loop ended early since `beginOverlays`: writes a note at `at` in the view, and a Console
+/// line the first frame it happens.
+pub fn endOverlays(v: *Viewport, o: struct { ed: *Editor, dl: *c.ImDrawList, at: ig.ImVec2 }) void {
+    defer v.overlay_cut_told = v.overlay_cut;
+    if (!v.overlay_cut) return;
+    c.ImDrawList_AddText(o.dl, o.at, ig.col32(255, 200, 80, 255), "Some outlines are left out: too many to draw. Zoom in to see them.");
+    if (!v.overlay_cut_told) o.ed.console.warn("the Scene view leaves out some outlines: the entities in view need more than {d} vertices. Zoom in to see them", .{overlay_vertices});
+}
 
 pub fn sceneView(v: *Viewport, ed: *Editor) void {
     c.igPushStyleVarImVec2(c.ImGuiStyleVar_WindowPadding, ig.v2(0, 0));
@@ -245,9 +275,11 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     c.ImDrawList_PushClipRect(dl, pos, ig.v2(pos.x + avail.x, pos.y + avail.y), true);
     defer c.ImDrawList_PopClipRect(dl);
     if (ed.show_grid) v.drawGrid(dl, ed.grid);
+    v.beginOverlays(dl);
     if (ed.show_outlines) v.drawOutlines(ed, dl);
     v.drawPlaceholders(ed, dl);
     v.drawSelection(ed, dl);
+    v.endOverlays(.{ .ed = ed, .dl = dl, .at = ig.v2(pos.x + 8, pos.y + 8) });
     if (v.resizable(ed)) |held| {
         const col = if (held.collider.trigger) col_trigger else col_collider;
         for (held.collider.grips(), 0..) |at, i| {
@@ -652,8 +684,9 @@ fn visibleShape(v: *const Viewport, s: Shape) bool {
     return !(e.x < p.pos.x or a.x > p.pos.x + p.size.x or e.y < p.pos.y or a.y > p.pos.y + p.size.y);
 }
 
-fn drawOutlines(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
+fn drawOutlines(v: *Viewport, ed: *Editor, dl: *c.ImDrawList) void {
     for (ed.items.items) |it| {
+        if (!v.overlayRoom(.{ .dl = dl, .share = overlay_vertices / 2 })) break;
         const list = ed.doc.shapesOf(it.e);
         for (list.slice()) |s| {
             if (!v.visibleShape(s)) continue;
@@ -691,7 +724,7 @@ fn drawPlaceholders(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
     }
 }
 
-fn drawSelection(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
+fn drawSelection(v: *Viewport, ed: *Editor, dl: *c.ImDrawList) void {
     if (v.hovered_sid) |hs| {
         if (ed.doc.entity(hs)) |e| {
             const list = ed.doc.shapesOf(e);
@@ -699,6 +732,7 @@ fn drawSelection(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
         }
     }
     for (ed.doc.selection.items) |sid| {
+        if (!v.overlayRoom(.{ .dl = dl })) break;
         const e = ed.doc.entity(sid) orelse continue;
         v.outlineSelected(.{ .ed = ed, .dl = dl, .e = e, .primary = sid == ed.doc.primary() });
     }

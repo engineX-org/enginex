@@ -111,6 +111,11 @@ The view draws:
 - collider wireframes, switched with Outlines;
 - the box of each selected entity and the hovered object.
 
+The view draws the glyphs, wireframes and boxes of as many entities as fit in 120,000 vertices
+in one frame. When the entities in view need more, it leaves the rest out,
+writes "Some outlines are left out" in its corner and adds one line to the
+Console. Zoom in to see them.
+
 ### Collider handles
 
 With Outlines on, the `Collider3D` of the entity selected last has six square

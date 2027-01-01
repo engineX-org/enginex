@@ -134,6 +134,11 @@ Each selected entity has a yellow outline, and the entity under the mouse has
 a white one. With Outlines on, colliders are green, triggers orange and
 crosses purple.
 
+The view draws the outlines of as many entities as fit in 120,000 vertices
+in one frame. When the entities in view need more, it leaves the rest out,
+writes "Some outlines are left out" in its corner and adds one line to the
+Console. Zoom in to see them.
+
 ### Collider handles
 
 With Outlines on, the `Collider2D` of the entity selected last has four

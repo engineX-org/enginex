@@ -176,6 +176,9 @@ const Painter = struct {
 
     fn line(pt: Painter, a: Vec3, b: Vec3, col: u32, th: f32) void {
         const s = pt.p.segment(a, b) orelse return;
+        const lo = pt.p.pos;
+        const hi = ig.v2(lo.x + pt.p.size.x, lo.y + pt.p.size.y);
+        if ((s[0].x < lo.x and s[1].x < lo.x) or (s[0].x > hi.x and s[1].x > hi.x) or (s[0].y < lo.y and s[1].y < lo.y) or (s[0].y > hi.y and s[1].y > hi.y)) return;
         c.ImDrawList_AddLineEx(pt.dl, s[0], s[1], col, th);
     }
 
@@ -276,6 +279,7 @@ const Painter = struct {
     fn drawEntities(pt: Painter, ed: *Editor) void {
         const w = ed.doc.world();
         for (ed.items.items) |it| {
+            if (!ed.viewport.overlayRoom(.{ .dl = pt.dl, .share = Viewport.overlay_vertices / 2 })) break;
             const g = scene3.worldOf(w, it.e) orelse continue;
             const sel = ed.doc.isSelected(it.sid);
             const hov = ed.viewport.hovered_sid != null and ed.viewport.hovered_sid.? == it.sid;
@@ -300,7 +304,10 @@ const Painter = struct {
             }
         }
         if (ed.viewport.hovered_sid) |hs| pt.drawBounds(ed, hs, col_hover, 1);
-        for (ed.doc.selection.items) |s| pt.drawBounds(ed, s, col_select, if (s == ed.doc.primary()) 2 else 1);
+        for (ed.doc.selection.items) |s| {
+            if (!ed.viewport.overlayRoom(.{ .dl = pt.dl })) break;
+            pt.drawBounds(ed, s, col_select, if (s == ed.doc.primary()) 2 else 1);
+        }
         const spawned = ed.doc.runtimeSelected() orelse return;
         if (scene3.boxOf(w, spawned)) |b| return pt.box(b.world, b.local, col_select, 2);
         if (scene3.ownBounds(&ed.doc, spawned)) |b| pt.box(Mat4.identity, b, col_select, 2);
@@ -924,7 +931,9 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     c.ImDrawList_PushClipRect(pt.dl, pos, ig.v2(pos.x + avail.x, pos.y + avail.y), true);
     defer c.ImDrawList_PopClipRect(pt.dl);
     if (ed.show_grid) pt.drawGrid(v.cam);
+    ed.viewport.beginOverlays(pt.dl);
     pt.drawEntities(ed);
+    ed.viewport.endOverlays(.{ .ed = ed, .dl = pt.dl, .at = ig.v2(pos.x + 8, pos.y + 8) });
 
     gizmo.setViewport(.{ .drawlist = pt.dl, .x = pos.x, .y = pos.y, .w = avail.x, .h = avail.y, .orthographic = false });
     const stamping = ed.stamp.path() != null;
