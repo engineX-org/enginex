@@ -193,6 +193,15 @@ pub const Options = struct {
     max_texture_size: u32 = 2048,
     /// The side of a decal texture, a power of two.
     decal_size: u32 = 512,
+    /// The most GPU buffers the run holds at once. A model that does not fit, past `render3d.assets.PoolNeed.reserve`,
+    /// is reported once, with the pool and its size, and draws nothing.
+    buffer_pool_size: u32 = gfx.default_buffer_pool_size,
+    /// The most GPU images the run holds at once. A model that does not fit, past `render3d.assets.PoolNeed.reserve`,
+    /// is reported once, with the pool and its size, and draws nothing.
+    image_pool_size: u32 = gfx.default_image_pool_size,
+    /// The most GPU views the run holds at once. A model that does not fit, past `render3d.assets.PoolNeed.reserve`,
+    /// is reported once, with the pool and its size, and draws nothing.
+    view_pool_size: u32 = gfx.default_view_pool_size,
     audio: bool = true,
     high_dpi: bool = true,
     loading_frame: bool = false,
@@ -1052,6 +1061,9 @@ fn Runner(G: type) type {
                 .unthrottled = flags.unthrottled,
                 .report_startup = flags.report_startup,
                 .loading_frame = o.loading_frame,
+                .buffer_pool_size = o.buffer_pool_size,
+                .image_pool_size = o.image_pool_size,
+                .view_pool_size = o.view_pool_size,
                 .render_graph = .{ .name = graph, .embedded = embedded, .materials = r.materials, .path = path },
             };
             if (@hasDecl(G, "configure")) {

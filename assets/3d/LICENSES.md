@@ -22,6 +22,7 @@
 | `checks/BoxAnimated.glb` | CC BY 4.0, see below |
 | `checks/TextureTransformTest/` | CC0 1.0, see below |
 | `checks/VertexColorTest.glb` | CC BY 4.0, see below |
+| `checks/scene_child.gltf`, `checks/scene_child_fixed.gltf`, `checks/bind_pose.gltf`, `checks/many_meshes.gltf` | CC0 1.0 (public domain dedication), made by `tools/make_model_limits.py` for the model loading check and tests: a scene that lists child nodes and its repaired twin, a skinned bar with a turned and scaled armature, and 160 cubes that are each their own mesh |
 | `checks/uv1_quads.glb` | CC0 1.0 (public domain dedication), made by `tools/make_gltf_import.py` for the glTF import check: quads that read their texture through the second set of texture coordinates |
 
 ## checks/AnimatedMorphCube.glb

@@ -207,6 +207,7 @@ const SkinJob = struct {
     morph: u32,
     wide: bool,
     cur_off: u32,
+    rest: bool,
     prev_off: u32,
     cur_rows: []const anim.Rows,
     prev_rows: []const anim.Rows,
@@ -407,14 +408,17 @@ fn resolve(w: *ecs.World, gx: ?*gfx.Gfx, loaded: *Assets) void {
 /// model that was unloaded is dropped and the model resolved again from `mesh`.
 pub fn resolveOne(o: struct { assets: *Assets, pool: ?*jobs.Pool, gfx: ?*gfx.Gfx, mr: *Mesh3D }) void {
     const mr = o.mr;
-    if (mr.rt.failed) return;
+    if (mr.rt.failed) {
+        if (mr.rt.failed_at == o.assets.models.forgets) return;
+        mr.rt.failed = false;
+    }
     if (mr.rt.asset != assets.invalid and !o.assets.models.alive(mr.rt.asset)) mr.rt.asset = assets.invalid;
     if (mr.rt.asset == assets.invalid and std.mem.startsWith(u8, mr.mesh, model_mod.runtime_prefix)) {
         mr.rt.asset = o.assets.models.find(mr.mesh) orelse return;
     } else if (mr.rt.asset == assets.invalid and mr.mesh.len > 0 and !o.assets.streaming.holds(mr.mesh)) {
         mr.rt.asset = o.assets.models.load(o.pool, mr.mesh) catch {
-            log.err("render3d: cannot load model '{s}'\n", .{mr.mesh});
             mr.rt.failed = true;
+            mr.rt.failed_at = o.assets.models.forgets;
             return;
         };
     }
@@ -422,6 +426,7 @@ pub fn resolveOne(o: struct { assets: *Assets, pool: ?*jobs.Pool, gfx: ?*gfx.Gfx
     if (mr.rt.material == no_effect and mr.material.len > 0 and !device.headless) {
         mr.rt.material = device.ensureMaterial(mr.material) orelse blk: {
             mr.rt.failed = true;
+            mr.rt.failed_at = o.assets.models.forgets;
             break :blk no_effect;
         };
         if (mr.rt.material != no_effect) mr.rt.blend = device.effectDesc(mr.rt.material).blend != .none;
@@ -1179,6 +1184,9 @@ pub const Render3d = struct {
     pal_view: [view_sets]sg.View = @splat(.{}),
     pal_cap: [view_sets]u32 = @splat(0),
     pal_stage: std.ArrayList(anim.Rows) = .empty,
+    pal_rest: std.ArrayList(anim.Rows) = .empty,
+    pal_rest_at: std.AutoHashMapUnmanaged(assets.Handle, u32) = .empty,
+    pal_base_rest: i32 = pal_ident_slots,
     pal_base_cur: i32 = pal_ident_slots,
     pal_base_prev: i32 = pal_ident_slots,
     morph_sets: [view_sets]MorphSet = @splat(.{}),
@@ -1284,6 +1292,18 @@ pub const Render3d = struct {
                 }
             };
         }
+        var rest = false;
+        if (cur_rows.len == 0 and asset.model.rest_palette.len > 0) {
+            cur_rows = asset.model.rest_palette;
+            if (!moved) prev_rows = cur_rows;
+            const at = self.pal_rest_at.getOrPut(alloc, e.asset) catch @panic("oom");
+            if (!at.found_existing) {
+                at.value_ptr.* = @intCast(self.pal_rest.items.len);
+                self.pal_rest.appendSlice(alloc, cur_rows) catch @panic("oom");
+            }
+            cur_off = at.value_ptr.*;
+            rest = true;
+        }
         const wide = self.skin_influence_cap > 4 and mesh.influences() == 8;
         var h = std.hash.Wyhash.init(0x5c1);
         h.update(std.mem.asBytes(&[_]u32{ @bitCast(e.asset), mesh_i, morph_job, @intFromBool(wide) }));
@@ -1315,6 +1335,7 @@ pub const Render3d = struct {
             .morph = morph_job,
             .wide = wide,
             .cur_off = cur_off,
+            .rest = rest,
             .prev_off = prev_off,
             .cur_rows = cur_rows,
             .prev_rows = prev_rows,
@@ -1363,6 +1384,7 @@ pub const Render3d = struct {
         };
         for (asset.model.instances) |inst| {
             const mesh = &asset.meshes[inst.mesh];
+            if (asset.has_gpu and mesh.ib.id == 0) continue;
             const mat = e.world.mul(inst.offset);
             const skinned = asset.model.meshes[inst.mesh].skinned();
             const job: u32 = if (asset.model.meshes[inst.mesh].morph != null) self.morphJob(e, @intCast(inst.mesh)) else no_morph;
@@ -2340,15 +2362,18 @@ pub const Render3d = struct {
         const ncur: usize = fp.used[fp.cur];
         const nprev: usize = if (self.frame.taa_on and self.pal_prev_ok) fp.used[fp.cur ^ 1] else 0;
         const ident: usize = @intCast(pal_ident_slots);
-        const slots = ident + ncur + nprev;
+        const nrest = self.pal_rest.items.len;
+        const slots = ident + ncur + nprev + nrest;
         self.pal_stage.resize(alloc, slots) catch @panic("oom");
         const st = self.pal_stage.items;
         @memset(st[0..ident], anim.identity_rows);
         @memcpy(st[ident..][0..ncur], fp.bufs[fp.cur][0..ncur]);
         if (nprev > 0) @memcpy(st[ident + ncur ..][0..nprev], fp.bufs[fp.cur ^ 1][0..nprev]);
+        @memcpy(st[ident + ncur + nprev ..][0..nrest], self.pal_rest.items);
         self.stats.palette_slots = @intCast(slots);
         self.pal_base_cur = pal_ident_slots;
         self.pal_base_prev = pal_ident_slots + @as(i32, @intCast(ncur));
+        self.pal_base_rest = self.pal_base_prev + @as(i32, @intCast(nprev));
         const v = self.view_set;
         if (self.pal_cap[v] < slots) {
             if (self.pal_buf[v].id != 0) {
@@ -2422,6 +2447,8 @@ pub const Render3d = struct {
         self.skin_jobs.clearRetainingCapacity();
         self.skin_index.clearRetainingCapacity();
         self.skin_shared.clearRetainingCapacity();
+        self.pal_rest.clearRetainingCapacity();
+        self.pal_rest_at.clearRetainingCapacity();
         self.skin_vertices = 0;
     }
 
@@ -2508,7 +2535,7 @@ pub const Render3d = struct {
     }
 
     fn skinPose(self: *Render3d, o: struct { p: *shd_skin.SkParams, k: usize, job: *const SkinJob, src_cur: sg.View, src_prev: sg.View, first_cur: u32, first_prev: u32 }) void {
-        const base_cur: i32 = if (o.job.cur_off == no_palette) 0 else self.pal_base_cur + @as(i32, @intCast(o.job.cur_off));
+        const base_cur: i32 = if (o.job.rest) self.pal_base_rest + @as(i32, @intCast(o.job.cur_off)) else if (o.job.cur_off == no_palette) 0 else self.pal_base_cur + @as(i32, @intCast(o.job.cur_off));
         const base_prev: i32 = if (o.job.moved) self.pal_base_prev + @as(i32, @intCast(o.job.prev_off)) else base_cur;
         const same = base_prev == base_cur and o.src_prev.id == o.src_cur.id and o.first_prev == o.first_cur;
         const prev_mode: i32 = if (!self.velocity_stage) 0 else if (o.job.want_prev and self.frame.taa_on and !same) 1 else 2;
@@ -4405,6 +4432,8 @@ pub const Render3d = struct {
         self.prev_pool.deinit(alloc);
         self.poses.deinit(alloc);
         self.pal_stage.deinit(alloc);
+        self.pal_rest.deinit(alloc);
+        self.pal_rest_at.deinit(alloc);
         self.morph_jobs.deinit(alloc);
         self.morph_index.deinit(alloc);
         for (&self.morph_sets) |*ms| for (&ms.slots) |*sl| sl.deinit(alloc);

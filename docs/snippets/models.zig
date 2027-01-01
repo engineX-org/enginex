@@ -185,3 +185,22 @@ test "models: a model's import settings stand it on y = 0 at half its size, and 
     const md = &h.ctx.assets.models.get(h.ctx.assets.models.find("boat.glb").?).model;
     try std.testing.expectEqual(e.render3d.model_import.Settings.Up.z, md.import.up);
 }
+
+// ANCHOR: pool
+const city_options: e.app.Options = .{
+    .name = "city",
+    .files = options.files,
+    .assets = false,
+    .audio = false,
+    .buffer_pool_size = 16384,
+    .image_pool_size = 8192,
+    .view_pool_size = 16384,
+};
+// ANCHOR_END: pool
+
+test "models: a game with a larger buffer pool runs" {
+    var h = try e.app.Harness(Game).init(gpa, city_options);
+    defer h.deinit();
+    h.tick(2);
+    try std.testing.expect(h.ctx.world.entityCount() > 0);
+}

@@ -183,12 +183,15 @@ fn outOfRange(sc: *const Scan, mr: *const Mesh3D, dc: f32) bool {
     return mr.shadow_distance > 0 and dc > mr.shadow_distance + mr.shadow_distance_margin + sc.lead;
 }
 
-fn finishScan(e: *Entry, mr: *Mesh3D) void {
+fn finishScan(e: *Entry, mr: *Mesh3D, forgets: u32) void {
     switch (e.phase) {
         .ready => {
             if (mr.rt.asset != e.handle) mr.rt.asset = e.handle;
         },
-        .failed => mr.rt.failed = true,
+        .failed => {
+            mr.rt.failed = true;
+            mr.rt.failed_at = forgets;
+        },
         .absent, .loading => {
             if (mr.rt.asset != assets.invalid) mr.rt.asset = assets.invalid;
         },
@@ -663,10 +666,10 @@ fn scanOne(sc: *Scan, mr: *Mesh3D, g: tr.GlobalTransform3D) void {
     const r = e.radius * sx;
     const dc = g.pos.sub(sc.focus).length();
     const ds = @max(dc - r, 0);
-    if (outOfRange(sc, mr, dc)) return finishScan(e, mr);
+    if (outOfRange(sc, mr, dc)) return finishScan(e, mr, sc.streamer.owner.models.forgets);
     e.dist = @min(e.dist, ds);
     if (r > 0) e.need_px = @max(e.need_px, 2 * r * sc.view_scale / @max(ds, 0.25));
-    finishScan(e, mr);
+    finishScan(e, mr, sc.streamer.owner.models.forgets);
 }
 
 // ------------------------------------------------------------------------------ tests

@@ -63,6 +63,7 @@ test {
     _ = @import("scene_test.zig");
     _ = @import("probe_test.zig");
     _ = @import("terrain_test.zig");
+    _ = @import("model_load_test.zig");
     _ = @import("particles_seed_test.zig");
     _ = @import("attach_test.zig");
     _ = @import("ik_test.zig");

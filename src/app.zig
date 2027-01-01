@@ -77,6 +77,10 @@ pub const Config = struct {
     /// rest of the backlog is dropped, so a sim that costs more than a frame slows down instead of
     /// spiralling. null keeps up with the wall clock (only frames over 0.25 s are clipped).
     max_ticks_per_frame: ?u32 = null,
+    /// The most GPU buffers, images and views the run holds at once (`app.Options.buffer_pool_size` and the two after it).
+    buffer_pool_size: u32 = gfx.default_buffer_pool_size,
+    image_pool_size: u32 = gfx.default_image_pool_size,
+    view_pool_size: u32 = gfx.default_view_pool_size,
     /// The render graph: the embedded text and, in Debug builds, a file to load and watch.
     render_graph: gfx.GraphSource,
 };

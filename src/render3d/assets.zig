@@ -180,7 +180,34 @@ pub const Asset = struct {
     }
 };
 
-pub const LoadError = model_mod.LoadError;
+/// `PoolFull`: a GPU pool has no room for the model's buffers, views or textures past what the renderer keeps free.
+pub const LoadError = model_mod.LoadError || error{PoolFull};
+
+pub const PoolNeed = struct {
+    buffers: u32 = 0,
+    views: u32 = 0,
+    images: u32 = 0,
+
+    /// What a model load leaves free in each pool for the buffers, views and targets the renderer makes while the game
+    /// runs.
+    pub const reserve: PoolNeed = .{ .buffers = 64, .views = 128, .images = 32 };
+
+    fn fits(need: PoolNeed, o: struct { path: []const u8, diag: *ModelDiag }) bool {
+        const st = sg.queryStats().total;
+        const desc = sg.queryDesc();
+        const pools = [_]struct { name: []const u8, need: u32, free: u32, size: i32, keep: u32, setting: []const u8 }{
+            .{ .name = "buffer", .need = need.buffers, .free = st.buffers.free, .size = desc.buffer_pool_size, .keep = reserve.buffers, .setting = " (app.Options.buffer_pool_size)" },
+            .{ .name = "view", .need = need.views, .free = st.views.free, .size = desc.view_pool_size, .keep = reserve.views, .setting = " (app.Options.view_pool_size)" },
+            .{ .name = "image", .need = need.images, .free = st.images.free, .size = desc.image_pool_size, .keep = reserve.images, .setting = " (app.Options.image_pool_size)" },
+        };
+        for (pools) |pl| {
+            if (pl.need + pl.keep <= pl.free) continue;
+            o.diag.print("model: {s}: needs {d} GPU {s}s, and the {s} pool of {d}{s} has {d} free past the {d} the renderer keeps; the model draws nothing\n", .{ o.path, pl.need, pl.name, pl.name, pl.size, pl.setting, pl.free -| pl.keep, pl.keep });
+            return false;
+        }
+        return true;
+    }
+};
 pub const VertexError = error{ Invalid, OutOfMemory };
 
 /// The look of a model made by `Models.fromVertices`, in linear colour.
@@ -204,6 +231,8 @@ pub const Runtime = struct {
     ib_bytes: usize = 0,
     pending: bool = true,
     moving: bool = false,
+    /// The GPU pools had no room for its buffers: the model draws nothing. Reported once.
+    no_room: bool = false,
 
     fn deinit(rt: *Runtime) void {
         rt.vertices.deinit(alloc);
@@ -240,9 +269,16 @@ pub const Models = struct {
     copies: std.ArrayList(StagedCopy) = .empty,
     flushed_frame: u64 = std.math.maxInt(u64),
     samplers: std.ArrayList(struct { settings: model_mod.TexSampler, sampler: sg.Sampler }) = .empty,
+    failed: std.ArrayList(Failed) = .empty,
+    /// Counts the calls of `forget`, so that what failed to load can tell that a file may have changed since.
+    forgets: u32 = 0,
+
+    const Failed = struct { path: []u8, err: LoadError };
 
     pub fn deinit(m: *Models) void {
         m.unloadAll();
+        for (m.failed.items) |f| alloc.free(f.path);
+        m.failed.clearAndFree(alloc);
         m.slots.clearAndFree(alloc);
         for (m.graph_bindings.items) |b| b.binding.deinit(alloc);
         m.graph_bindings.clearAndFree(alloc);
@@ -320,6 +356,18 @@ pub const Models = struct {
     /// is unloaded.
     pub fn forget(m: *Models, rel: []const u8) void {
         const settings_of = model_import.modelOf(rel);
+        m.forgets +%= 1;
+        var i: usize = 0;
+        while (i < m.failed.items.len) {
+            const f = m.failed.items[i];
+            const named = fileio.isOrBelow(f.path, rel) or (if (settings_of) |model| std.mem.eql(u8, f.path, model) else false);
+            if (!named) {
+                i += 1;
+                continue;
+            }
+            alloc.free(f.path);
+            _ = m.failed.swapRemove(i);
+        }
         for (m.slots.items) |slot| if (slot.asset) |a| {
             if (fileio.isOrBelow(a.path, rel)) a.forgotten = true;
             if (settings_of) |model| if (std.mem.eql(u8, a.path, model)) {
@@ -329,21 +377,36 @@ pub const Models = struct {
     }
 
     /// Loads `path` (relative to the asset root) or returns the handle it already has. The images decode on `pool`
-    /// (a world's `pool`), or on the calling thread when it is null.
+    /// (a world's `pool`), or on the calling thread when it is null. A path that failed gives its error again, without
+    /// reading the file or logging, until `forget` names it.
     pub fn load(m: *Models, pool: ?*jobs.Pool, path: []const u8) LoadError!Handle {
         if (m.find(path)) |h| return h;
+        if (m.failure(path)) |err| return err;
         m.loadMany(pool, &.{path});
-        return m.find(path) orelse error.NotFound;
+        if (m.find(path)) |h| return h;
+        return m.failure(path) orelse error.NotFound;
+    }
+
+    /// Why `path` failed to load, or null when it did not fail (or `forget` named it since).
+    pub fn failure(m: *const Models, path: []const u8) ?LoadError {
+        for (m.failed.items) |f| if (std.mem.eql(u8, f.path, path)) return f.err;
+        return null;
+    }
+
+    fn fail(m: *Models, path: []const u8, err: LoadError) void {
+        if (m.failure(path) != null) return;
+        m.failed.append(alloc, .{ .path = alloc.dupe(u8, path) catch @panic("oom"), .err = err }) catch @panic("oom");
     }
 
     /// Loads every model in `paths` that is not loaded yet. The files are parsed one after the other, then
     /// the images of all of them decode (and get their mips) together on the worker pool, then the GPU
-    /// objects are made. A model that fails is reported and skipped (`find` returns null for it).
+    /// objects are made. A model that fails is reported once and skipped: `find` returns null for it, and `load` and
+    /// `loadMany` do not read it again until `forget` names it.
     pub fn loadMany(m: *Models, pool: ?*jobs.Pool, paths: []const []const u8) void {
         var fresh: std.ArrayList(*Asset) = .empty;
         defer fresh.deinit(alloc);
         for (paths) |path| {
-            if (m.find(path) != null) continue;
+            if (m.find(path) != null or m.failure(path) != null) continue;
             var dup: bool = false;
             for (fresh.items) |f| {
                 if (std.mem.eql(u8, f.path, path)) dup = true;
@@ -352,6 +415,7 @@ pub const Models = struct {
             var diag: ModelDiag = .{};
             const a = m.parse(path, &diag) catch |err| {
                 log.err("render3d: cannot load model '{s}': {s}\n", .{ path, if (diag.len > 0) std.mem.trimEnd(u8, diag.message(), "\n") else @errorName(err) });
+                m.fail(path, err);
                 continue;
             };
             fresh.append(alloc, a) catch @panic("oom");
@@ -359,8 +423,9 @@ pub const Models = struct {
         if (m.owner.device) m.predecode(pool, fresh.items);
         for (fresh.items) |a| {
             defer freePre(a);
-            m.buildPrims(a) catch {
+            m.buildPrims(a) catch |err| {
                 log.err("render3d: cannot build '{s}'\n", .{a.path});
+                m.fail(a.path, err);
                 continue;
             };
             (a).measure();
@@ -372,7 +437,7 @@ pub const Models = struct {
         const a = try m.parseCpu(.{ .path = path, .timed = true, .diag = diag });
         errdefer m.freeAsset(a);
         const m_up = startup.Mark.begin(m.owner.load_times, "mesh upload");
-        if (a.has_gpu) try m.uploadModel(a);
+        if (a.has_gpu) try m.uploadModel(a, diag);
         m_up.end();
         return a;
     }
@@ -678,6 +743,15 @@ pub const Models = struct {
             const rt = a.runtime orelse continue;
             if (!a.has_gpu) continue;
             const g = &a.meshes[0];
+            if (rt.no_room) continue;
+            if (rt.pending and g.vb.id == 0) {
+                var diag: ModelDiag = .{};
+                if (!(PoolNeed{ .buffers = 3 }).fits(.{ .path = a.path, .diag = &diag })) {
+                    log.err("render3d: cannot make model '{s}': {s}\n", .{ a.path, std.mem.trimEnd(u8, diag.message(), "\n") });
+                    rt.no_room = true;
+                    continue;
+                }
+            }
             if (rt.pending) {
                 const vb = rt.vertices.items.len * @sizeOf(Vertex);
                 const ib = rt.indices.items.len * 4;
@@ -754,8 +828,37 @@ pub const Models = struct {
         };
     }
 
-    fn uploadModel(m: *Models, a: *Asset) LoadError!void {
+    fn uploadModel(m: *Models, a: *Asset, diag: *ModelDiag) LoadError!void {
         m.defaults();
+        var need: PoolNeed = .{};
+        const made = try alloc.alloc(bool, 2 * a.model.images.len);
+        defer alloc.free(made);
+        @memset(made, false);
+        for (a.model.meshes) |mesh| {
+            need.buffers += 2;
+            if (mesh.morph != null) {
+                need.buffers += 2;
+                need.views += 3;
+            }
+            if (mesh.skinned()) {
+                need.buffers += 1;
+                need.views += 2;
+                if (mesh.influences() == 8) {
+                    need.buffers += 1;
+                    need.views += 1;
+                }
+            }
+            for (mesh.primitives) |p| {
+                const mt = a.model.materials[p.material];
+                for ([_]u32{ mt.base_color_image, mt.normal_image, mt.orm_image, mt.emissive_image }, [_]bool{ true, false, false, true }) |im, srgb| {
+                    if (im == model_mod.none or made[2 * im + @intFromBool(srgb)]) continue;
+                    made[2 * im + @intFromBool(srgb)] = true;
+                    need.images += 1;
+                    need.views += 1;
+                }
+            }
+        }
+        if (!need.fits(.{ .path = a.path, .diag = diag })) return error.PoolFull;
         for (a.model.meshes, a.meshes) |mesh, *g| {
             const morphs = mesh.morph != null;
             g.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = morphs or mesh.skinned() }, .data = .{ .ptr = mesh.vertices.ptr, .size = mesh.vertices.len * @sizeOf(Vertex) } });
@@ -939,7 +1042,9 @@ pub const Models = struct {
     /// Puts a staged model on the GPU and in the asset list. Main thread. Null, with everything freed, when
     /// it cannot be built.
     pub fn finish(m: *Models, a: *Asset) ?Handle {
-        if (a.has_gpu) m.uploadModel(a) catch {
+        var diag: ModelDiag = .{};
+        if (a.has_gpu) m.uploadModel(a, &diag) catch |err| {
+            log.err("render3d: cannot load model '{s}': {s}\n", .{ a.path, if (diag.len > 0) std.mem.trimEnd(u8, diag.message(), "\n") else @errorName(err) });
             m.freeAsset(a);
             return null;
         };

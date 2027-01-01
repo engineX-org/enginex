@@ -12,6 +12,7 @@ const anim_clip = @import("../anim/clip.zig");
 const anim_pose = @import("../anim/pose.zig");
 const c = @import("cgltf");
 const fileio = @import("../fileio.zig");
+const gltf_file = @import("gltf_file.zig");
 const lod = @import("lod.zig");
 const log = @import("../log.zig");
 const m3 = @import("../math3d.zig");
@@ -309,6 +310,9 @@ pub const Model = struct {
     instances: []Instance,
     skin: ?Skin,
     skeleton: ?anim_pose.Skeleton = null,
+    /// The palette of the skeleton's rest pose, one row set per joint: what a skinned mesh with no `Animator3D` draws
+    /// with, the same as an animator that plays no clip. Empty without a skeleton.
+    rest_palette: []const anim_pose.Rows = &.{},
     clips: []Clip,
     /// Union of all instances in model space (bind pose).
     bounds: Aabb,
@@ -490,16 +494,25 @@ pub const Model = struct {
     pub fn loadBytes(o: struct { gpa: std.mem.Allocator, files: ?*const fileio.AssetFiles = null, path: []const u8, data: []u8, lod: lod.Settings = .{}, keep_raw: bool = false, diag: ?*Diag = null, import: model_import.Settings = .{} }) LoadError!Model {
         const gpa = o.gpa;
         const rel_path = o.path;
-        const data = o.data;
+        var data = o.data;
         errdefer fileio.alloc.free(data);
         var opts = std.mem.zeroes(c.cgltf_options);
-        var gl: ?*c.cgltf_data = null;
-        if (c.cgltf_parse(&opts, data.ptr, data.len, &gl) != c.cgltf_result_success) {
-            problem(o.diag, "model: {s}: not a valid glTF file\n", .{rel_path});
-            return error.Invalid;
+        var why_buf: [256]u8 = undefined;
+        var why = std.Io.Writer.fixed(&why_buf);
+        const parsed = gltf_file.Parsed.parse(.{ .data = data, .opts = &opts, .why = &why }) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Invalid => {
+                problem(o.diag, "model: {s}: not a valid glTF file: {s}\n", .{ rel_path, why.buffered() });
+                return error.Invalid;
+            },
+        };
+        defer c.cgltf_free(parsed.g);
+        if (parsed.repaired > 0) {
+            fileio.alloc.free(data);
+            data = parsed.data;
+            log.warn("model: {s}: repaired: {d} of its scenes listed a node that is a child of another node, and now list its top ancestor\n", .{ rel_path, parsed.repaired });
         }
-        defer c.cgltf_free(gl.?);
-        const g = gl.?;
+        const g = parsed.g;
         var path_buf: [1024]u8 = undefined;
         const full = if (o.files) |f| f.path(&path_buf, rel_path) else fileio.pathIn(&path_buf, "", rel_path).?;
         if (c.cgltf_load_buffers(&opts, g, full.ptr) != c.cgltf_result_success) {
@@ -766,6 +779,23 @@ pub const Model = struct {
                 try mesh_skins.append(args.a, mo);
             }
         }
+        const kept_of = try args.a.alloc(i32, mesh_src.items.len);
+        @memset(kept_of, -1);
+        for (md.nodes) |nd| if (nd.mesh >= 0) {
+            kept_of[@intCast(nd.mesh)] = 0;
+        };
+        var kept: usize = 0;
+        for (kept_of, 0..) |*ko, k| if (ko.* == 0) {
+            ko.* = @intCast(kept);
+            mesh_src.items[kept] = mesh_src.items[k];
+            mesh_skins.items[kept] = mesh_skins.items[k];
+            kept += 1;
+        };
+        mesh_src.shrinkRetainingCapacity(kept);
+        mesh_skins.shrinkRetainingCapacity(kept);
+        for (md.nodes) |*nd| if (nd.mesh >= 0) {
+            nd.mesh = kept_of[@intCast(nd.mesh)];
+        };
         md.meshes = try args.a.alloc(Mesh, mesh_src.items.len);
         var warned_influences = false;
         for (md.meshes, mesh_src.items, mesh_skins.items) |*mesh, src_m, ms| {
@@ -774,6 +804,13 @@ pub const Model = struct {
         }
 
         try md.buildSkeleton(.{ .a = args.a, .world = world, .xf = if (corrected) args.xf else null });
+        if (md.skeleton) |*sk| {
+            const rows = try args.a.alloc(anim_pose.Rows, sk.joints);
+            var arena: anim_pose.PoseArena = undefined;
+            arena.reset();
+            sk.palette(arena.pose(sk), rows);
+            md.rest_palette = rows;
+        }
         const lod_node = try args.a.alloc(bool, md.nodes.len);
         @memset(lod_node, false);
         try attachNodeLods(args.a, md, args.g, world, lod_node);
@@ -2143,7 +2180,7 @@ test "gltf: invalid bytes are refused" {
     const data = try fileio.alloc.dupe(u8, "not a gltf file at all");
     var d: Diag = .{};
     try testing.expectError(error.Invalid, Model.loadBytes(.{ .gpa = testing.allocator, .path = "x.glb", .data = data, .diag = &d }));
-    try testing.expectEqualStrings("model: x.glb: not a valid glTF file\n", d.message());
+    try testing.expectEqualStrings("model: x.glb: not a valid glTF file: cgltf_result_invalid_json: the JSON does not parse\n", d.message());
 }
 
 test "gltf: the builtin ground and cube are valid meshes" {
