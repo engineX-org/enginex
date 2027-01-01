@@ -95,6 +95,7 @@ is3d: bool = false,
 grid: f32,
 show_grid: bool = true,
 show_outlines: bool = true,
+ui_cut_told: bool = false,
 /// Whether the Scene view of a tab of each kind is drawn unlit (`sceneUnlit`).
 unlit: std.EnumArray(doc_mod.TabKind, bool) = .init(.{ .scene = false, .prefab = true }),
 navigation: Navigation = .{},
@@ -510,7 +511,7 @@ fn hookInit(ctx: *anyopaque) void {
     e.gx.postFrame = postFrame;
     e.gx.post_ctx = e;
     e.gx.shot_format = e.gx.windowFormat();
-    sokol.imgui.setup(.{ .logger = .{ .func = sokol.log.func } });
+    sokol.imgui.setup(.{ .max_vertices = ui_vertices, .logger = .{ .func = sokol.log.func } });
 
     const io = ig.io();
     io.*.ConfigFlags |= c.ImGuiConfigFlags_DockingEnable | c.ImGuiConfigFlags_NavEnableKeyboard;
@@ -1305,8 +1306,44 @@ fn buildLayout(id: c.ImGuiID, size: ig.ImVec2, split_views: bool) void {
     ig.igDockBuilderFinish(id);
 }
 
+/// The vertices of one frame of the interface that sokol_imgui has room for, four times its default.
+pub const ui_vertices = 1 << 18;
+
+/// Ends the frame of the interface and makes what it drew fit in `ui_vertices` and three times as
+/// many indices. sokol_imgui stops at the first window that does not fit and draws none after it,
+/// so when the frame is too large the window with the most vertices is drawn empty, then the next,
+/// until the rest fits. The Console says which, once until a frame fits again.
+pub fn fitUi(e: *Editor) void {
+    c.igRender();
+    const dd = c.igGetDrawData() orelse return;
+    if (dd.*.CmdLists.Size == 0) return;
+    const lists = dd.*.CmdLists.Data[0..@intCast(dd.*.CmdLists.Size)];
+    var vertices = dd.*.TotalVtxCount;
+    var indices = dd.*.TotalIdxCount + 4 * dd.*.CmdLists.Size;
+    const wanted = vertices;
+    var emptied: ?[]const u8 = null;
+    while (vertices > ui_vertices or indices > ui_vertices * 3) {
+        var most = lists[0];
+        for (lists) |l| {
+            if (l.*.VtxBuffer.Size > most.*.VtxBuffer.Size) most = l;
+        }
+        if (most.*.VtxBuffer.Size == 0) break;
+        vertices -= most.*.VtxBuffer.Size;
+        indices -= most.*.IdxBuffer.Size;
+        most.*.CmdBuffer.Size = 0;
+        most.*.VtxBuffer.Size = 0;
+        most.*.IdxBuffer.Size = 0;
+        emptied = if (most.*._OwnerName != null) std.mem.span(most.*._OwnerName) else "a window";
+    }
+    defer e.ui_cut_told = emptied != null;
+    if (emptied) |name| {
+        if (!e.ui_cut_told) e.console.err("the interface needs {d} vertices this frame and the editor draws {d}: {s} is left empty until it fits", .{ wanted, ui_vertices, name });
+    }
+}
+
 fn postFrame(ctx: ?*anyopaque, shot: gfx.ShotTarget) void {
     const e = self(ctx orelse return);
+    e.fitUi();
     sokol.imgui.flush();
     var pa = sg.PassAction{};
     pa.colors[0] = .{ .load_action = .CLEAR, .clear_value = .{ .r = 0.07, .g = 0.07, .b = 0.08, .a = 1 } };

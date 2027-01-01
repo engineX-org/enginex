@@ -391,7 +391,7 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
     const lo = c.igGetItemRectMin();
     const mid_y = 0.5 * (lo.y + c.igGetItemRectMax().y);
     const icon = h.iconOf(w, it.e);
-    icon.draw(ig.v2(arrow_x + 0.5 * (c.igGetTreeNodeToLabelSpacing() + icon_side), mid_y));
+    if (c.igIsItemVisible()) icon.draw(ig.v2(arrow_x + 0.5 * (c.igGetTreeNodeToLabelSpacing() + icon_side), mid_y));
     if (h.rows_len < h.rows.len) {
         h.rows[h.rows_len] = .{ .sid = it.sid, .at = .{ .x = lo.x + 70, .y = mid_y }, .arrow = ig.v2(arrow_x, mid_y), .icon = icon };
         h.rows_len += 1;
@@ -489,12 +489,14 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
         if (hot) c.igSetTooltip(if (inherited) "Locked by an entity above it." else "Lock: the Scene view does not pick, box select or move a locked entity or the entities below it. The Hierarchy still selects it.");
         const mid = ig.itemCentre();
         const col = c.igColorConvertFloat4ToU32(if (locked_here) lock_col else if (inherited) dim else ig.v4(dim.x, dim.y, dim.z, if (hot) 0.9 else 0.3));
-        const dl = c.igGetWindowDrawList();
-        const body_lo = ig.v2(mid.x - 4, mid.y - 1);
-        const body_hi = ig.v2(mid.x + 4, mid.y + 5);
-        if (locked_here or inherited) c.ImDrawList_AddRectFilled(dl, body_lo, body_hi, col) else c.ImDrawList_AddRectEx(dl, body_lo, body_hi, col, 0, 1, 0);
-        c.ImDrawList_PathArcTo(dl, ig.v2(mid.x, mid.y - 1), 2.5, std.math.pi, 2 * std.math.pi, 8);
-        c.ImDrawList_PathStroke(dl, col, 1.5, 0);
+        if (c.igIsItemVisible()) {
+            const dl = c.igGetWindowDrawList();
+            const body_lo = ig.v2(mid.x - 4, mid.y - 1);
+            const body_hi = ig.v2(mid.x + 4, mid.y + 5);
+            if (locked_here or inherited) c.ImDrawList_AddRectFilled(dl, body_lo, body_hi, col) else c.ImDrawList_AddRectEx(dl, body_lo, body_hi, col, 0, 1, 0);
+            c.ImDrawList_PathArcTo(dl, ig.v2(mid.x, mid.y - 1), 2.5, std.math.pi, 2 * std.math.pi, 8);
+            c.ImDrawList_PathStroke(dl, col, 1.5, 0);
+        }
         if (pressed) o.ed.report("lock", doc.setLocked(.{ .ids = &.{it.sid}, .locked = !locked_here }));
     }
     return open;
