@@ -12,6 +12,8 @@ pub const Run = struct {
     features: ?[]const []const u8 = null,
     /// A run that breaks the feature on purpose: the check must fail it.
     fails: bool = false,
+    /// The size of the GPU buffer pool of the run (`app.Options.buffer_pool_size`); null keeps the default.
+    buffer_pool_size: ?u32 = null,
 };
 
 pub const Check = struct {
@@ -347,6 +349,12 @@ pub const checks = [_]Check{
         .msaa = false,
         .runs = &.{ .{ .name = "check" }, .{ .name = "four", .fails = true } },
         .about = "Rendered check of vertices weighted to 8 joints (window and GPU)",
+    },
+    .{
+        .name = "modelload",
+        .scene = "scenes/modelload.scene",
+        .runs = &.{ .{ .name = default_run }, .{ .name = "smallpool", .buffer_pool_size = 256 } },
+        .about = "Rendered check of model loading: 160 meshes on 320 buffers all show, a skinned model with no Animator3D draws in its bind pose as one with an animator that plays no clip does, and with a pool of 256 buffers the 160 meshes fail with one line in the log and the rest draws (window and GPU)",
     },
     .{
         .name = "twoskin",

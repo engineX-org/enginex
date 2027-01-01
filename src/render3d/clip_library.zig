@@ -34,6 +34,7 @@ const anim_pose = @import("../anim/pose.zig");
 const Assets = @import("../Assets.zig");
 const c = @import("cgltf");
 const fileio = @import("../fileio.zig");
+const gltf_file = @import("gltf_file.zig");
 const glue = @import("retarget.zig");
 const hum = @import("../anim/humanoid.zig");
 const log = @import("../log.zig");
@@ -354,13 +355,15 @@ pub const Library = struct {
         const path = into.path;
         defer fileio.alloc.free(data);
         var opts = std.mem.zeroes(c.cgltf_options);
-        var gl: ?*c.cgltf_data = null;
-        if (c.cgltf_parse(&opts, data.ptr, data.len, &gl) != c.cgltf_result_success) {
-            into.note("{s}: not a valid glTF file\n", .{path});
+        var why_buf: [256]u8 = undefined;
+        var why = std.Io.Writer.fixed(&why_buf);
+        const parsed = gltf_file.Parsed.parse(.{ .data = data, .opts = &opts, .why = &why }) catch |err| {
+            into.note("{s}: not a valid glTF file: {s}\n", .{ path, if (err == error.OutOfMemory) "out of memory" else why.buffered() });
             return false;
-        }
-        defer c.cgltf_free(gl.?);
-        const g = gl.?;
+        };
+        defer if (parsed.repaired > 0) fileio.alloc.free(parsed.data);
+        defer c.cgltf_free(parsed.g);
+        const g = parsed.g;
         var path_buf: [1024]u8 = undefined;
         const full = into.owner.files().path(&path_buf, path);
         if (c.cgltf_load_buffers(&opts, g, full.ptr) != c.cgltf_result_success) {

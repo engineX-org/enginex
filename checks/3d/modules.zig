@@ -19,6 +19,7 @@ pub const influence8 = @import("skin/influence8.zig");
 pub const line3d = @import("geometry/line3d.zig");
 pub const lod = @import("geometry/lod.zig");
 pub const material = @import("lighting/material.zig");
+pub const modelload = @import("geometry/modelload.zig");
 pub const morph = @import("skin/morph.zig");
 pub const occlusion = @import("geometry/occlusion.zig");
 pub const particles = @import("particles/particles.zig");

@@ -119,7 +119,9 @@ pub const Mesh3D = struct {
         /// Registry index of the override material, or 0xffff.
         material: u16 = 0xffff,
         blend: bool = false,
+        /// The model or the material did not load. The renderer tries again once `Models.forgets` is past `failed_at`.
         failed: bool = false,
+        failed_at: u32 = 0,
         /// Hysteresis of a mesh with a margin and no fade (see `distance.Shown`).
         shown: distance.Shown = .unknown,
         /// The levels of detail the last frame chose for the camera and for the shadow maps; they carry the

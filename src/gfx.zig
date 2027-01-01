@@ -1552,10 +1552,12 @@ pub const Gfx = struct {
         return self.fixed_size != null and !(self.offscreen and self.is_vk);
     }
 
-    /// Starts the graphics device and loads the render graph. A headless run has neither: `setupHeadless`.
-    pub fn setup(self: *Gfx, src: GraphSource) void {
+    /// Starts the graphics device with room for `buffer_pool_size` GPU buffers, `image_pool_size` images and
+    /// `view_pool_size` views, and loads the render graph `graph`. A headless run has neither: `setupHeadless`.
+    pub fn setup(self: *Gfx, o: struct { graph: GraphSource, buffer_pool_size: u32, image_pool_size: u32, view_pool_size: u32 }) void {
         if (self.headless) return;
-        sg.setup(.{ .environment = self.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = uniform_buffer_size, .view_pool_size = 2048, .image_pool_size = 1024, .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
+        const src = o.graph;
+        sg.setup(.{ .environment = self.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = uniform_buffer_size, .buffer_pool_size = @intCast(o.buffer_pool_size), .view_pool_size = @intCast(o.view_pool_size), .image_pool_size = @intCast(o.image_pool_size), .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
         self.white_tex = textureFromPixels(1, 1, &white_pixel, .RGBA8);
         self.smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
         self.smp_nearest = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
@@ -3091,6 +3093,9 @@ extern fn gpu_vk_max_samples() c_int;
 
 /// Bytes of sokol's uniform buffer, which holds every `sg.applyUniforms` of a frame.
 const uniform_buffer_size = 4 * 1024 * 1024;
+pub const default_buffer_pool_size: u32 = 4096;
+pub const default_image_pool_size: u32 = 4096;
+pub const default_view_pool_size: u32 = 8192;
 extern fn gpu_vk_max_uniform_buffer_range() c_int;
 extern "c" fn glGetIntegerv(pname: c_uint, data: *c_int) void;
 

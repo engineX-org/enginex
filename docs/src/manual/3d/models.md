@@ -40,6 +40,50 @@ A file that breaks a limit fails to load with an error that names it:
 A vertex keeps up to 8 joint weights from `JOINTS_0` and `JOINTS_1`. A file
 with more sets keeps the 8 largest weights of each vertex.
 
+A file that cgltf refuses fails with `not a valid glTF file` and cgltf's
+result, such as `cgltf_result_invalid_json`, with what that result means. A
+scene that lists a node that is also a child of another node is refused by
+cgltf, so the engine repairs it before cgltf reads the file: the scene lists
+the top ancestor of each such node instead. The model then has the instances
+of the repaired file, and a warning says that the file was repaired.
+
+A model that fails to load logs one line for its path, however many entities
+name it. Later entities that name the path do not read the file again.
+`Assets.forget` on the path, which the editor calls when the file changes,
+lets the next load read it, and the entities that name it load it again.
+
+The engine builds only the meshes that a node of the file draws. A mesh that
+no node uses takes no memory and no GPU buffer.
+
+A skinned model on an entity without an `Animator3D` draws in the rest pose of
+its skeleton, with the transforms of the nodes above its joints applied. It
+looks the same as with an `Animator3D` that plays no clip.
+
+## GPU pools
+
+A loaded model takes GPU objects from three pools, and `app.Options` sets the
+size of each:
+
+| Pool   | Option             | Default | What a model takes from it |
+| ------ | ------------------ | ------- | -------------------------- |
+| Buffer | `buffer_pool_size` | 4096    | Two per mesh, one or two more per skinned mesh, two more per mesh with morph targets, three for a model made by `fromVertices` |
+| Image  | `image_pool_size`  | 4096    | One per texture, two when materials read it both as colour and as data |
+| View   | `view_pool_size`   | 8192    | One per texture, two or three per skinned mesh, three per mesh with morph targets |
+
+The render graph's targets take images and views from the same pools. The
+defaults hold a scene of a few hundred models with four textures each. A game
+with more sets larger pools:
+
+```zig
+{{#include ../../../snippets/models.zig:pool}}
+```
+
+The pools are sized when the graphics device starts. A model load leaves
+`render3d.assets.PoolNeed.reserve` free in each pool for the renderer. A
+model that does not fit fails to load, and the log names the model, the pool, what the model
+needs, the pool's size and what is free. The model draws nothing, and the game
+goes on.
+
 ## Import settings
 
 Models from different sources come in at different sizes, turned different

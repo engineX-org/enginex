@@ -106,6 +106,7 @@ request.
 | `test-checks3d-line3d` | Rendered check of Line3D: hidden by a wall in front of it, lit by the sun, casting a shadow, fogged far away, and with the motion of its points in the velocity target (window and GPU) |
 | `test-checks3d-lod` | Rendered check of mesh levels of detail (window and GPU) |
 | `test-checks3d-material` | Rendered check of materials on the builtin meshes (window and GPU) |
+| `test-checks3d-modelload` | Rendered check of model loading: 160 meshes on 320 buffers all show, a skinned model with no Animator3D draws in its bind pose as one with an animator that plays no clip does, and with a pool of 256 buffers the 160 meshes fail with one line in the log and the rest draws (window and GPU) |
 | `test-checks3d-morph` | Rendered check of morph targets (window and GPU) |
 | `test-checks3d-occlusion` | Rendered check of occlusion culling (window and GPU) |
 | `test-checks3d-particles` | Rendered check of GPU particles (window and GPU) |

@@ -219,6 +219,13 @@ pub const Game = struct {
         return c.graph;
     }
 
+    pub fn configure(cfg: *e.app.Config, f: Flags) void {
+        const c = entry(f.check orelse return) orelse return;
+        for (c.runs) |r| if (std.mem.eql(u8, r.name, runOf(f))) {
+            if (r.buffer_pool_size) |n| cfg.buffer_pool_size = n;
+        };
+    }
+
     pub fn configureEditor(o: *e.editor.Options, f: Flags) void {
         o.new_entity_components = &.{"Transform3D"};
         o.grid = 1;

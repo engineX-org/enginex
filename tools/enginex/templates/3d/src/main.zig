@@ -78,6 +78,9 @@ pub const options: e.app.Options = .{
     .audio = false,
     .high_dpi = false,
     .loading_frame = true,
+    .buffer_pool_size = 4096,
+    .image_pool_size = 4096,
+    .view_pool_size = 8192,
     .editor = .{ .new_entity_components = &.{"Transform3D"}, .grid = 1 },
 };
 
