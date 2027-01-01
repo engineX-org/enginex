@@ -155,7 +155,7 @@ pub fn paint(s: *Stamp, o: struct { ed: *Editor, at: ?Vec3, hovered: bool }) voi
     const p = o.at orelse return;
     if (s.stroke == null) {
         if (!o.hovered or !c.igIsMouseClicked(c.ImGuiMouseButton_Left) or !ed.doc.editable()) return;
-        if (std.mem.eql(u8, file, ed.doc.activePath())) return ed.console.warn("stamp: {s} is the open file and cannot hold an instance of itself", .{file});
+        ed.doc.checkNoCycle(.{ .path = file }) catch |err| return ed.report("stamp", err);
         const up = if (ed.doc.primaryEntity()) |e| ed.doc.parentOf(e) else null;
         s.stroke = .{ .erases = keys.Modifier.erase.held(), .parent = if (up) |e| ed.doc.sidOf(e) else null, .last = p };
     }

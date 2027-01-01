@@ -59,12 +59,12 @@ pub fn holds(s: *const Scatter, file: []const u8) bool {
 /// Adds the prefab file `file`, a path below the source folder, to the picked ones, or takes it
 /// out when it is one of them. The brush is on while a file is picked, and the stamp tool and the
 /// tile tools end. A stroke in progress ends first, as its own undo step. A file that
-/// `Doc.checkStampable` refuses and the open file are not picked.
+/// `Doc.checkNoCycle` or `Doc.checkStampable` refuses is not picked.
 pub fn toggle(s: *Scatter, o: struct { ed: *Editor, file: []const u8 }) void {
     const ed = o.ed;
     s.endStroke(ed);
     if (s.indexOf(o.file)) |i| return ed.gpa.free(s.paths.swapRemove(i));
-    if (std.mem.eql(u8, o.file, ed.doc.activePath())) return ed.console.warn("scatter: {s} is the open file and cannot hold an instance of itself", .{o.file});
+    ed.doc.checkNoCycle(.{ .path = o.file }) catch |err| return ed.report("scatter", err);
     ed.doc.checkStampable(o.file) catch return;
     const kept = ed.gpa.dupe(u8, o.file) catch |err| return ed.report("scatter", err);
     s.paths.append(ed.gpa, kept) catch |err| {

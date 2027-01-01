@@ -760,6 +760,31 @@ test "scene: a prefab that contains itself is a cycle with a readable path" {
     try loadFails(&prefabs, ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/self.scene\" } } }", "prefabs/self.scene:1:28: error: prefab cycle: prefabs/self.scene -> prefabs/self.scene");
 }
 
+test "scene: a scene file that instances itself, or a file that instances it, loads a placeholder with the chain as its problem" {
+    const reg = registry();
+    const files = embedded(&.{
+        .{ .path = "scenes/self.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"scenes/self.scene\" } } }" },
+        .{ .path = "scenes/a.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .id = 1, .prefab = \"prefabs/m.scene\" } } }" },
+        .{ .path = "prefabs/m.scene", .bytes = ".{ .version = 1, .entities = .{ .{ .local = 1, .prefab = \"scenes/a.scene\" } } }" },
+    });
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = files.source() });
+    defer prefabs.deinit();
+    prefabs.quiet = true;
+    for ([_][2][]const u8{
+        .{ "scenes/self.scene", "error: prefab cycle: scenes/self.scene -> scenes/self.scene" },
+        .{ "scenes/a.scene", "error: prefab cycle: prefabs/m.scene -> scenes/a.scene -> prefabs/m.scene" },
+    }) |case| {
+        var w = try newWorld();
+        defer w.deinit();
+        var loaded = try scene.load(&w, &prefabs, case[0], .{ .quiet = true });
+        defer loaded.deinit();
+        try std.testing.expectEqual(@as(usize, 1), loaded.problems.len);
+        try std.testing.expect(std.mem.endsWith(u8, loaded.problems[0], case[1]));
+        try std.testing.expectEqual(@as(usize, 1), w.entityCount());
+        try std.testing.expect(w.get(scene.Unread, loaded.entities[0]).?.prefab != null);
+    }
+}
+
 test "scene: removing a component at the scene and at a variant" {
     const reg = registry();
     const files = embedded(&.{

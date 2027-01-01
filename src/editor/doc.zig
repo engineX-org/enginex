@@ -91,7 +91,7 @@ pub const Error = error{
     NoTransform,
     /// The root of a prefab file cannot be deleted, duplicated or given a parent.
     PrefabRoot,
-    /// The prefab file cannot hold this edit; the console says why.
+    /// The file of the tab cannot hold this edit; the console says why.
     NotSavable,
     /// The game does not register `ChildOf`, so a prefab file cannot have nodes below its root.
     NoHierarchy,
@@ -1367,6 +1367,7 @@ pub const Doc = struct {
     }
 
     /// Makes an entity of the prefab file at `path`, with the same tree and overrides of nothing.
+    /// `error.NotSavable` for a file that `checkNoCycle` refuses.
     pub fn instantiatePrefab(d: *Doc, path: []const u8, at: ?m.Vec2) Error!u32 {
         return d.instantiateAt(path, at, null);
     }
@@ -1379,9 +1380,9 @@ pub const Doc = struct {
     fn instantiateAt(d: *Doc, path: []const u8, at: ?m.Vec2, at3: ?m3.Vec3) Error!u32 {
         const Ctx = struct { path: []const u8, at: ?m.Vec2, at3: ?m3.Vec3, parent: ?u32 };
         var parent: ?u32 = null;
-        if (d.mode == .edit and d.isPrefabTab()) {
-            parent = try d.tabParent();
-            try d.checkNoCycle(path);
+        if (d.mode == .edit) {
+            if (d.isPrefabTab()) parent = try d.tabParent();
+            try d.checkNoCycle(.{ .path = path });
         }
         const r = (try d.structural("Add prefab", Ctx{ .path = path, .at = at, .at3 = at3, .parent = parent }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
@@ -1416,7 +1417,7 @@ pub const Doc = struct {
     /// cell adds nothing. A 3D instance there that is turned another way than `rot` gives is deleted
     /// first and the position filled, in the same undo step. An instance that is a node of another
     /// prefab's tree stays. No undo step when every position is skipped. `error.NoTransform` for a
-    /// prefab that `checkStampable` refuses.
+    /// prefab that `checkStampable` refuses, and `error.NotSavable` for one that `checkNoCycle` refuses.
     pub fn stampPrefab(d: *Doc, o: struct { path: []const u8, parent: ?u32, at: []const m3.Vec3, rot: m3.Quat = .{}, slack: f32 }) Error!void {
         const parent = try d.stampParent(.{ .paths = &.{o.path}, .parent = o.parent });
         var free: std.ArrayList(m3.Vec3) = .empty;
@@ -1473,9 +1474,9 @@ pub const Doc = struct {
         const tab = d.isPrefabTab();
         const parent = if (tab) o.parent orelse prefab_root_id else o.parent;
         if (parent) |ps| _ = d.entity(ps) orelse return error.NoSuchEntity;
+        for (o.paths) |path| try d.checkNoCycle(.{ .path = path });
         if (tab) {
             try d.tabAddable();
-            for (o.paths) |path| try d.checkNoCycle(path);
             if (!d.isOwnNode(d.entity(parent.?).?)) {
                 d.opts.console.warn("#{d} comes from a nested prefab: select a node of this file to stamp under", .{parent.?});
                 return error.NotSavable;
@@ -1491,7 +1492,7 @@ pub const Doc = struct {
     /// Places the instances `at` under entity `parent` (null: no parent, or the root in a prefab
     /// tab), as one undo step that leaves the selection alone. No undo step when `at` is empty.
     /// `error.NoTransform` for a prefab that `checkStampable` refuses or whose root has no
-    /// `Transform3D`.
+    /// `Transform3D`, and `error.NotSavable` for one that `checkNoCycle` refuses.
     pub fn scatterPrefabs(d: *Doc, o: struct { parent: ?u32, at: []const Scattered }) Error!void {
         if (o.at.len == 0) return;
         var paths: std.ArrayList([]const u8) = .empty;
@@ -1582,20 +1583,34 @@ pub const Doc = struct {
         }
     }
 
-    /// A prefab tab cannot hold an instance of a prefab that contains the tab's own file.
-    fn checkNoCycle(d: *Doc, path: []const u8) Error!void {
-        const me = d.activePath();
-        var bad = std.mem.eql(u8, path, me);
-        var diag: scene.Diag = .{};
-        if (d.refs().prefabs.get(path, &diag)) |t| {
-            for (t.nodes) |n| {
-                for (n.sources) |sp| bad = bad or std.mem.eql(u8, sp, me);
+    /// `error.NotSavable` when the scene file `holder` (null: the file of the active tab) cannot hold
+    /// an instance of the scene file `path`: `path` is that file, or instances it directly or through
+    /// other files. The Console gets a line that names the chain of files, unless `quiet`. A `path`
+    /// that does not load passes.
+    pub fn checkNoCycle(d: *Doc, o: struct { path: []const u8, holder: ?[]const u8 = null, quiet: bool = false }) Error!void {
+        const me = o.holder orelse d.activePath();
+        var through: []const []const u8 = &.{};
+        if (!std.mem.eql(u8, o.path, me)) {
+            var diag: scene.Diag = .{};
+            const t = d.refs().prefabs.get(o.path, &diag) catch return;
+            var holds = false;
+            scan: for (t.nodes) |n| {
+                for (n.sources, 0..) |sp, i| {
+                    if (!std.mem.eql(u8, sp, me)) continue;
+                    through = n.sources[i + 1 ..];
+                    holds = true;
+                    break :scan;
+                }
             }
-        } else |err| d.opts.console.err("{s}: cannot check it for a cycle: {s}", .{ path, @errorName(err) });
-        if (bad) {
-            d.opts.console.err("{s} contains {s}, so {s} cannot hold an instance of it", .{ path, me, me });
-            return error.NotSavable;
+            if (!holds) return;
         }
+        if (o.quiet) return error.NotSavable;
+        var chain: std.Io.Writer.Allocating = .init(d.gpa);
+        defer chain.deinit();
+        var i = through.len;
+        while (i > 0) : (i -= 1) chain.writer.print("{s} -> ", .{through[i - 1]}) catch return error.OutOfMemory;
+        d.opts.console.err("{s} cannot hold an instance of {s}: the file would contain itself ({s} -> {s}{s})", .{ me, o.path, me, chain.written(), me });
+        return error.NotSavable;
     }
 
     fn writePos(d: *Doc, e: Entity, p: m.Vec2) void {
@@ -1946,8 +1961,10 @@ pub const Doc = struct {
     /// entities become the selection.
     ///
     /// In a prefab tab they are new nodes of the file, under the root when the primary is the root or
-    /// nothing is selected. `error.NotSavable` when that parent comes from a nested prefab, or when the
-    /// text holds an instance of a file that contains the tab's own.
+    /// nothing is selected. `error.NotSavable` when that parent comes from a nested prefab.
+    ///
+    /// `error.NotSavable` in any tab when the text holds an instance of a file that `checkNoCycle`
+    /// refuses.
     ///
     /// `error.NotSceneText` when `text` is not a scene, and `error.SceneError`, with the lines in the
     /// console, when the scene does not load.
@@ -1993,9 +2010,7 @@ pub const Doc = struct {
                 var made: std.ArrayList(u32) = .empty;
                 defer made.deinit(dd.gpa);
                 for (pasted) |x| {
-                    if (dd.isPrefabTab()) {
-                        if (w.get(scene.PrefabLink, x)) |link| try dd.checkNoCycle(link.path);
-                    }
+                    if (w.get(scene.PrefabLink, x)) |link| try dd.checkNoCycle(.{ .path = link.path });
                     if (w.has(scene.PrefabChild, x) or dd.parentOf(x) != null) continue;
                     if (under) |p| try dd.attachTo(x, p, .local);
                     dd.nudge(x, c.step);
@@ -2307,12 +2322,15 @@ pub const Doc = struct {
 
     /// Points a placeholder at the prefab file `typed`. When that file loads, the rebuild makes the
     /// entity an instance of it with the overrides the scene file had. One undo step.
-    /// `error.NotAnInstance` for an entity that is not a placeholder.
+    /// `error.NotAnInstance` for an entity that is not a placeholder, and `error.NotSavable` for a
+    /// file that `checkNoCycle` refuses.
     pub fn setPlaceholderPrefab(d: *Doc, sid: u32, typed: []const u8) Error!void {
         const e = d.entity(sid) orelse return error.NoSuchEntity;
         if (d.placeholderOf(e) == null) return error.NotAnInstance;
+        const path = try d.sourceName(typed);
+        try d.checkNoCycle(.{ .path = path });
         const Ctx = struct { sid: u32, path: []const u8 };
-        _ = try d.structural("Set prefab path", Ctx{ .sid = sid, .path = try d.sourceName(typed) }, struct {
+        _ = try d.structural("Set prefab path", Ctx{ .sid = sid, .path = path }, struct {
             fn run(c: Ctx, dd: *Doc) Error!?u32 {
                 const u = dd.world().get(scene.Unread, dd.entity(c.sid).?).?;
                 u.prefab.?.path = try dd.pool.allocator().dupe(u8, c.path);
@@ -4509,12 +4527,20 @@ pub const Doc = struct {
 
     /// Writes the active scene tab under `path` (relative to the source directory, ending in `.scene`)
     /// and keeps editing it under that name. The scene is written as it is now; the old file stays.
+    /// `error.NotSavable`, with nothing written, when the scene holds an instance that `checkNoCycle`
+    /// refuses for a file at `path`.
     pub fn saveAs(d: *Doc, typed: []const u8) Error!void {
         if (d.mode != .edit) return error.NotInEditMode;
         const path = try d.sourceName(typed);
         try checkScenePath(path);
         if (d.isPrefabTab()) return error.NotAScene;
         try d.closeEdit();
+        var links = d.world().query(.{ scene.PrefabLink, scene.SceneId }).chunks();
+        while (links.next()) |ch| {
+            for (ch.slice(scene.PrefabLink), ch.slice(scene.SceneId)) |link, id| {
+                if (id.scope == d.refs().loaded.scope) try d.checkNoCycle(.{ .path = link.path, .holder = path });
+            }
+        }
         const bytes = try d.sceneBytes();
         defer d.gpa.free(bytes);
         try d.writeSceneFile(path, bytes);
