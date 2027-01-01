@@ -549,9 +549,11 @@ fn hookExit(ctx: *anyopaque) void {
     e.restart.deinit(e.gpa);
 }
 
-fn styleUp() void {
+/// Sets the editor's colours and sizes on the current Dear ImGui context.
+pub fn styleUp() void {
     c.igStyleColorsDark(null);
     const st = c.igGetStyle();
+    st.*.DockingSeparatorSize = 8;
     st.*.WindowRounding = 0;
     st.*.FrameRounding = 3;
     st.*.TabRounding = 3;
