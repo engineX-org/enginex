@@ -15,18 +15,10 @@ fn selfHosted(G: type) bool {
 /// A tier 1 game's host reads the runner's world and scene and forwards the optional `editor*` methods;
 /// a tier 2 game is its own host (see `bind`) and sets `scene_path` in `configureEditor`.
 pub fn options(R: type, G: type, r: *R) editor.Options {
-    const collider_layers = comptime blk: {
-        var out: []const editor.ColliderLayers = &.{};
-        for (if (@hasDecl(G, "components")) G.components else .{}) |T| {
-            if (@hasDecl(T, "LayerType") and @hasDecl(T, "scene_name")) out = out ++ [_]editor.ColliderLayers{.{ .collider = T.scene_name, .layers = @typeInfo(T.LayerType).@"enum".field_names }};
-        }
-        break :blk out;
-    };
     const o: editor.Options = .{
         .host = if (comptime selfHosted(G)) null else host(R, G, r),
         .scene_path = if (r.project.start_scene.len != 0) r.sceneFile() else "",
         .actions = R.action_names,
-        .collider_layers = collider_layers,
         .new_entity_components = r.opts.editor.new_entity_components,
         .grid = r.opts.editor.grid,
         .world_layer = r.opts.editor.world_layer,

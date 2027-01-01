@@ -1,0 +1,7 @@
+.{
+    .version = 1,
+    .collisions = .{
+        .player = .{ .world, .one_way, .hazard },
+        .enemy = .{ .world, .one_way },
+    },
+}

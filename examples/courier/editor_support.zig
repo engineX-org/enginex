@@ -28,6 +28,11 @@ pub fn reload(g: *Game, bytes: []const u8) void {
     g.load();
 }
 
+pub fn collisions(g: *Game, rows: []const e.project.Collision) void {
+    const file: e.project.Project = .{ .collisions = rows };
+    g.session.layers = file.collisionMatrix(comps.Layer) catch return;
+}
+
 pub fn files(g: *Game) *e.scene.Source {
     return &g.session.editor_files.first;
 }

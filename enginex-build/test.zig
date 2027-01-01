@@ -972,7 +972,7 @@ pub fn add(b: *std.Build, o: Options) void {
     test_hero3d.dependOn(&hero3d_tests_run.step);
 
     // Needs a window and a GPU.
-    const test_hero3d_editor_nav = b.step("test-hero3d-editor-nav", "Editor check of navigation on hero3d: bake, overlay, agent path (window and GPU)");
+    const test_hero3d_editor_nav = b.step("test-hero3d-editor-nav", "Editor check of hero3d: the collision grid of Project Settings, and navigation: bake, overlay, agent path (window and GPU)");
     if (opt_editor) {
         const r = b.addRunArtifact(hero3d.exe);
         r.setCwd(b.path("."));

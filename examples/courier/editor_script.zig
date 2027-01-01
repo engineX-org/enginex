@@ -5,11 +5,13 @@
 //! The session is a check too (`zig build test-courier-editor`): every edit it makes must show in the
 //! document, every picture must be written, and the pictures it takes in pairs must differ or be equal
 //! as the pair says. At the end it presses Play: the Hierarchy must list the entities the game spawns in code
-//! under Runtime, one of them must select into the Inspector, and Stop must empty the section. It ends with
-//! exit code 1 when one of these fails.
+//! under Runtime, one of them must select into the Inspector, the physics must have the collision layers of
+//! `project.zon`, and Stop must empty the section. Project Settings must then show a box for each pair of
+//! Courier's collision layers. It ends with exit code 1 when one of these fails.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
+const Layer = @import("components.zig").Layer;
 const m = e.math;
 
 const shot_names = [_][]const u8{
@@ -295,10 +297,24 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             if (s.doc().runtimeSelected() == null) sc.fail("no entity of the Runtime section is selected during Play", .{});
             if (s.ed.inspector.marks.rect("runtime") == null) sc.fail("the Inspector does not show the selected entity of the Runtime section", .{});
             sc.shot(s, "editor_runtime");
+            const file = s.ed.project_settings.value.collisionMatrix(Layer) catch return sc.fail("project.zon names a collision layer Courier lacks", .{});
+            const physics = s.doc().world().resource(e.physics2d.Physics2D) orelse return sc.fail("the world of Play has no 2D physics", .{});
+            if (!std.mem.eql(u64, &file.rows, &physics.masks)) sc.fail("the physics of Play does not have the collision layers of project.zon", .{});
         },
         565 => s.doc().stop(),
-        585 => if (s.ed.hierarchy.runtime_total != 0) sc.fail("the Hierarchy still lists {d} entities under Runtime after Stop", .{s.ed.hierarchy.runtime_total}),
-        590 => s.quit(sc.finish(s)),
+        585 => {
+            if (s.ed.hierarchy.runtime_total != 0) sc.fail("the Hierarchy still lists {d} entities under Runtime after Stop", .{s.ed.hierarchy.runtime_total});
+            s.showProjectSettings(.{ .on = true });
+        },
+        588 => s.focusWindow("Project Settings"),
+        595 => for (std.enums.values(Layer)) |a| {
+            for (std.enums.values(Layer)) |b| {
+                var kb: [64]u8 = undefined;
+                const box = std.mem.print(&kb, "collide:{s}:{s}", .{ @tagName(a), @tagName(b) }) catch continue;
+                if (s.projectSettingsRect(box) == null) sc.fail("Project Settings has no box for the layers {s} and {s}", .{ @tagName(a), @tagName(b) });
+            }
+        },
+        600 => s.quit(sc.finish(s)),
         else => {},
     }
 }

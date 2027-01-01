@@ -101,6 +101,7 @@ const Game = struct {
 
     gpa: std.mem.Allocator,
     registry: e.scene.Registry,
+    layers: game.L.Matrix,
     sim: *game.Sim = undefined,
     map: e.input.ActionMap(Act) = .{},
     in_editor: bool = false,
@@ -162,6 +163,7 @@ const Game = struct {
         g.* = .{
             .gpa = o.gpa,
             .registry = game.initRegistry(),
+            .layers = try ctx.project.collisionMatrix(game.Layer),
             .font = .{ .font = ctx.assets.fonts.loadUpTo("fonts/Cormorant.ttf", 126) },
             .trace_buf = std.Io.Writer.Allocating.init(e.fileio.alloc),
             .tick_hash_buf = std.Io.Writer.Allocating.init(e.fileio.alloc),
@@ -183,7 +185,7 @@ const Game = struct {
         g.in_editor = ctx.mode == .editor;
         g.sim_workers = ctx.flags.workers;
         g.link = &ctx.run.link;
-        g.sim = try game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = ctx.flags.workers, .link = g.link, .scene_text = g.scene_override, .editor = g.in_editor, .files = g.editor_files.source() });
+        g.sim = try game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = ctx.flags.workers, .link = g.link, .scene_text = g.scene_override, .editor = g.in_editor, .files = g.editor_files.source(), .layers = g.layers });
         if (g.ap != null and g.show_trace) g.ap.?.trace = &g.trace_buf.writer;
         if (g.ap != null) if (f.tick_hash) |path| {
             g.tick_hash_path = path;
@@ -352,12 +354,17 @@ const Game = struct {
     pub fn editorReload(g: *Game, bytes: []const u8) void {
         const scene_copy = e.fileio.alloc.dupeSentinel(u8, bytes, 0) catch @panic("oom");
         g.sim.destroy(e.fileio.alloc);
-        g.sim = game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = g.sim_workers, .link = g.link, .scene_text = scene_copy, .editor = true, .files = g.editor_files.source() }) catch |err| {
+        g.sim = game.Sim.create(e.fileio.alloc, .{ .registry = &g.registry, .workers = g.sim_workers, .link = g.link, .scene_text = scene_copy, .editor = true, .files = g.editor_files.source(), .layers = g.layers }) catch |err| {
             e.log.err("hero3d: the editor handed over a scene that does not load: {s}\n", .{@errorName(err)});
             @panic("scene");
         };
         if (g.sim_text) |old| e.fileio.alloc.free(old);
         g.sim_text = scene_copy;
+    }
+
+    pub fn editorCollisions(g: *Game, rows: []const e.project.Collision) void {
+        const file: e.project.Project = .{ .collisions = rows };
+        g.layers = file.collisionMatrix(game.Layer) catch return;
     }
 
     pub fn editorFiles(g: *Game) *e.scene.Source {

@@ -2,6 +2,7 @@
 //! from the end screen): the seed of a run, the scene text the editor last handed over, the styles read
 //! so far (an unsaved edit survives a rebuild), and the draw lists, whose memory is reused every frame.
 //! The app that owns the `Game` creates it; the `Game` points to it.
+const comps = @import("components.zig");
 const e = @import("enginex");
 const render = @import("render.zig");
 const std = @import("std");
@@ -13,6 +14,9 @@ pub const Session = struct {
     seed: ?u64,
     ctx: *e.app.Ctx,
     scene_override: ?[:0]u8 = null,
+    /// Which collision layers touch, for the physics of the next `Game.load`: the rows of `project.zon`, or the
+    /// rows the editor last gave.
+    layers: comps.L.Matrix,
     // zlinter-disable-next-line example_scene_source - backlog 153: Courier builds its own scene sources until it is ported, and the editor's slot outlives each `Game.load`
     editor_files: e.scene.LayeredSource = .{ .first = e.scene.Source.none, .second = e.scene.Source.none },
     scratch: render.Scratch = .{},
@@ -21,7 +25,8 @@ pub const Session = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, seed: ?u64, ctx: *e.app.Ctx }) !*Session {
         const s = try o.gpa.create(Session);
-        s.* = .{ .gpa = o.gpa, .seed = o.seed, .ctx = o.ctx, .styles = terrain.Styles.init(), .data_sets = undefined };
+        errdefer o.gpa.destroy(s);
+        s.* = .{ .gpa = o.gpa, .seed = o.seed, .ctx = o.ctx, .layers = try o.ctx.project.collisionMatrix(comps.Layer), .styles = terrain.Styles.init(), .data_sets = undefined };
         s.data_sets = .{s.styles.store.dataSet("style", ".style")};
         return s;
     }

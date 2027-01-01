@@ -155,7 +155,7 @@ after it in `.post_update` sees the moved bodies. The hero and the enemies set
 `Body2D.velocity`
 before the move and read `CharacterState2D` after it. Collision layers: `world`,
 `one_way`, `player`,
-`enemy`, `hazard`; the hero and the enemies collide with `world` and `one_way`
+`enemy`, `hazard`. `project.zon` says which touch: the hero and the enemies collide with `world` and `one_way`
 and not with each other.
 The screen fades, HUD alphas, music volumes and the flash are fields of the `ScreenFx` component on one entity, tweened by path with `anim`. Delayed actions (respawn, bridge collapse, hit-stop end) are timers made with `timer.Timers.after`, whose `timer.Fired` events the game handles after the world update, changing the world
 directly; systems and the

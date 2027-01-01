@@ -31,23 +31,13 @@ pub const CharacterState2D = physics2d.CharacterState2D;
 
 // ---------------------------------------------------------------------------- layers
 
-/// The hero and the enemies collide with the level (`world` and `one_way`), never with each other.
-/// `hazard` colliders are triggers.
+/// `project.zon` says which layers touch: the hero and the enemies collide with the level (`world` and
+/// `one_way`), never with each other. `hazard` colliders are triggers.
 pub const Layer = enum { world, one_way, player, enemy, hazard };
 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const L = physics2d.Layers(Layer);
 // zlinter-disable-next-line declaration_naming - zlinter cannot resolve a type that comes from a generic call or an alias, so it reads the TitleCase type name as a constant
 pub const Collider = L.Collider2D;
-
-pub fn matrix() L.Matrix {
-    var mx = L.Matrix.none();
-    for ([_]Layer{ .player, .enemy }) |who| {
-        mx.collide(who, .world);
-        mx.collide(who, .one_way);
-    }
-    mx.collide(.player, .hazard);
-    return mx;
-}
 
 /// What rays and strikes see of the level.
 pub const level_mask = L.mask(&.{ .world, .one_way });

@@ -27,7 +27,8 @@
 //! A row of `.collisions` is a collision layer and the layers it touches. The layers are the tags of the
 //! enum the game makes its colliders with, and `collisionMatrix` gives the matrix for `physics2d.install`
 //! and `physics3d.install`. The runner logs a warning at the start of a game whose file has `.collisions`
-//! while its physics runs with another matrix or with none.
+//! while its physics runs with another matrix or with none. A game that is its own editor host keeps
+//! its colliders in its own registry, so the runner does not warn it about a file with no collider.
 const gfx = @import("gfx.zig");
 const input = @import("input.zig");
 const log = @import("log.zig");
