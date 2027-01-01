@@ -172,7 +172,7 @@ const Harness = struct {
         const ed = h.ed;
         h.game.shapes.frameDone();
         c.igNewFrame();
-        ed.report("edit", ed.doc.closeEdit());
+        ed.closeIdleEdit();
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = false;
         c.igSetNextWindowPos(ig.v2(0, 0), 0);

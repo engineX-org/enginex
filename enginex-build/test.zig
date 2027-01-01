@@ -689,7 +689,7 @@ pub fn add(b: *std.Build, o: Options) void {
         r.expectExitCode(0);
         test_tiles2d.dependOn(&r.step);
     }
-    const test_tiles2d_editor = b.step("test-tiles2d-editor", "Editor check of the keyboard during Play on tiles2d: the running game gets the keys and no tool or keyboard focus of the editor changes, a click outside the Game view gives the keys to the editor and a click in it gives them back, and after Stop the tool keys work (window and GPU)");
+    const test_tiles2d_editor = b.step("test-tiles2d-editor", "Editor check of the keyboard during Play on tiles2d: the running game gets the keys and no tool or keyboard focus of the editor changes, a click outside the Game view gives the keys to the editor and a click in it gives them back, and after Stop the tool keys work and G with a typed number moves the selection (window and GPU)");
     if (opt_editor) {
         const r = b.addRunArtifact(o.tiles2d_check.exe);
         r.setCwd(b.path("."));

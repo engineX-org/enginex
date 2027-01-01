@@ -97,7 +97,7 @@ const Rig = struct {
         const ed = r.ed;
         for (0..3) |_| {
             c.igNewFrame();
-            if (!c.igIsAnyItemActive()) ed.report("edit", ed.doc.closeEdit());
+            ed.closeIdleEdit();
             ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
             ed.assets.sync(.{ .ed = ed, .dt = 0 });
             c.igSetNextWindowPos(ig.v2(0, 0), 0);

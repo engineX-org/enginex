@@ -76,7 +76,7 @@ request.
 | `test-steering` | Only the steering tests (neighbour grid, ORCA avoidance, goals, a door with nav paths) |
 | `test-steering2d` | Headless check of the steering example with 0 and 4 workers |
 | `test-tiles2d` | Rendered check of tile maps: every cell shows its tile of the atlas, a zoomed view records only the cells it sees, painted cells, draw order with sprites, and the lit and plain paths (window and GPU) |
-| `test-tiles2d-editor` | Editor check of the keyboard during Play on tiles2d: the running game gets the keys and no tool or keyboard focus of the editor changes, a click outside the Game view gives the keys to the editor and a click in it gives them back, and after Stop the tool keys work (window and GPU) |
+| `test-tiles2d-editor` | Editor check of the keyboard during Play on tiles2d: the running game gets the keys and no tool or keyboard focus of the editor changes, a click outside the Game view gives the keys to the editor and a click in it gives them back, and after Stop the tool keys work and G with a typed number moves the selection (window and GPU) |
 | `test-ui` | Only the UI tests (anchors, element sizes, draw order, pause, scene files) |
 
 ## Rendered 3D checks

@@ -197,7 +197,7 @@ pub const Rig = struct {
         r.game.shapes.frameDone();
         c.igNewFrame();
         if (ed.doc.mode == .edit) tr.propagate2D(ed.doc.world());
-        if (!c.igIsAnyItemActive() and ed.viewport.drag == null) ed.report("edit", ed.doc.closeEdit());
+        ed.closeIdleEdit();
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = false;
         ed.shortcuts();

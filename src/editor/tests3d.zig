@@ -275,6 +275,7 @@ pub const Harness = struct {
     inspector: bool = false,
     assets: bool = false,
     view: ImVec2,
+    shortcuts: bool = false,
 
     fn createNav(text: []const u8) !*Harness {
         return create(.{ .gpa = alloc, .text = text, .nav = true });
@@ -360,11 +361,12 @@ pub const Harness = struct {
         c.igNewFrame();
         View3d.beginFrame();
         ed.view3d.cam_move.step(&ed.view3d.cam, 1.0 / 60.0);
-        if (!c.igIsAnyItemActive() and ed.viewport.drag == null and !ed.view3d.gz.active) ed.report("edit", ed.doc.closeEdit());
+        ed.closeIdleEdit();
         ed.tabs.applyRequests(ed);
         context_mod.attach3D(ed.doc.context, ed.gx);
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = scene3.is3d(&ed.doc, ed.items.items);
+        if (h.shortcuts) ed.shortcuts();
         c.igSetNextWindowPos(ig.v2(0, 0), 0);
         c.igSetNextWindowSize(h.view, 0);
         ed.viewport.sceneView(ed);
@@ -427,12 +429,23 @@ pub const Harness = struct {
         h.frame();
     }
 
+    pub fn press(h: *Harness, k: c.ImGuiKey) void {
+        h.key(.{ .k = k, .down = true });
+        h.key(.{ .k = k, .down = false });
+    }
+
+    pub fn typeText(h: *Harness, chars: [:0]const u8) void {
+        c.ImGuiIO_AddInputCharactersUTF8(ig.io(), chars.ptr);
+        h.frame();
+        h.frame();
+    }
+
     pub fn click3(h: *Harness, p: Vec3) void {
         h.click(h.screen(p));
         h.settle();
     }
 
-    fn click(h: *Harness, p: ImVec2) void {
+    pub fn click(h: *Harness, p: ImVec2) void {
         h.mouseTo(p);
         h.button(.{ .b = 0, .down = true });
         h.button(.{ .b = 0, .down = false });
@@ -467,7 +480,7 @@ pub const Harness = struct {
     }
 
     /// A click point on the screen that is on box a and away from the gizmo's axes: a lower corner.
-    fn cubeSpot(h: *Harness) ImVec2 {
+    pub fn cubeSpot(h: *Harness) ImVec2 {
         return h.screen(Vec3.v(0.3, 0.9, 0.5));
     }
 

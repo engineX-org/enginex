@@ -58,7 +58,7 @@ pub const Tool = enum {
             .brush => ig.labelf(buf, "Brush ({s}). Click or drag in the Scene view to put the picked tile in every cell the pointer crosses. Hold {s} at the press to erase.", .{ key, erase }),
             .line => ig.labelf(buf, "Line ({s}). Press, drag and let go to put the picked tile in a straight line of cells. Hold {s} at the press to erase.", .{ key, erase }),
             .rect => ig.labelf(buf, "Rectangle ({s}). Press, drag and let go to fill a rectangle of cells with the picked tile. Hold {s} at the press for the outline only, and {s} to erase.", .{ key, keys.Modifier.outline.name(), erase }),
-            .fill => ig.labelf(buf, "Fill ({s}). Click a cell to put the picked tile in it and in the cells joined to it that hold the same tile. Hold {s} to empty them.", .{ key, erase }),
+            .fill => ig.labelf(buf, "Fill ({s} while a tile tool is on). Click a cell to put the picked tile in it and in the cells joined to it that hold the same tile. Hold {s} to empty them.", .{ key, erase }),
             .erase => ig.labelf(buf, "Erase ({s}). Click or drag to empty every cell the pointer crosses.", .{key}),
             .pick => ig.labelf(buf, "Pick ({s}). Click a cell to make its tile the picked tile. The brush is on after the click.", .{key}),
         };

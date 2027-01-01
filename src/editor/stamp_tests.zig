@@ -194,7 +194,7 @@ fn pressTurn(h: *tests3d.Harness) void {
     h.key(.{ .k = c.ImGuiKey_T, .down = false });
 }
 
-test "editor: a stamp stroke in the 3D Scene view places one instance per cell of the prefab's size, one undo takes the stroke back, and W, E or R ends the tool" {
+test "editor: a stamp stroke in the 3D Scene view places one instance per cell of the prefab's size, one undo takes the stroke back, and Esc ends the tool" {
     if (comptime !profile.has3d) return error.SkipZigTest;
     var h = try tests3d.Harness.create(.{ .gpa = alloc, .text = tests3d.scene_text });
     defer h.deinit();
@@ -220,13 +220,11 @@ test "editor: a stamp stroke in the 3D Scene view places one instance per cell o
     try expectEqual(before, h.ed.items.items.len);
     try expect(!doc.canUndo());
 
-    for ([_]c.ImGuiKey{ c.ImGuiKey_W, c.ImGuiKey_E, c.ImGuiKey_R }) |k| {
-        h.ed.stamp.pick(.{ .ed = h.ed, .file = "prefabs/cube.scene" });
-        h.key(.{ .k = k, .down = true });
-        h.ed.shortcuts();
-        h.key(.{ .k = k, .down = false });
-        try expect(h.ed.stamp.path() == null);
-    }
+    h.ed.stamp.pick(.{ .ed = h.ed, .file = "prefabs/cube.scene" });
+    h.key(.{ .k = c.ImGuiKey_Escape, .down = true });
+    h.ed.shortcuts();
+    h.key(.{ .k = c.ImGuiKey_Escape, .down = false });
+    try expect(h.ed.stamp.path() == null);
 }
 
 test "editor: a 4 m prefab stamped along 8 m of the 3D ground gives three instances 4 m apart, T turns the next ones a quarter turn, and a cell size set in the toolbar field spaces them until another prefab is picked" {

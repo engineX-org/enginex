@@ -152,7 +152,8 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         v.cam.center = v.cam.center.add(before.sub(after));
     }
     const space = c.igIsKeyDown(c.ImGuiKey_Space);
-    if (c.igIsItemActive() and (c.igIsMouseDragging(c.ImGuiMouseButton_Middle, 0) or (space and c.igIsMouseDragging(c.ImGuiMouseButton_Left, 0)) or c.igIsMouseDragging(c.ImGuiMouseButton_Right, 0))) {
+    const transforming = ed.key_transform.on();
+    if (!transforming and c.igIsItemActive() and (c.igIsMouseDragging(c.ImGuiMouseButton_Middle, 0) or (space and c.igIsMouseDragging(c.ImGuiMouseButton_Left, 0)) or c.igIsMouseDragging(c.ImGuiMouseButton_Right, 0))) {
         const d = io.*.MouseDelta;
         v.cam_move.cancel();
         v.cam.center = v.cam.center.sub(.{ .x = d.x / v.cam.zoom, .y = d.y / v.cam.zoom });
@@ -168,7 +169,9 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     const layout = v.handles(ed);
     const handle_hot: ?state.Grip = if (v.drag) |d| d.grip else if (layout != null and hovered) layout.?.gripAt(mp) else null;
     const stamp_at: ?m3.Vec3 = if (space) null else .{ .x = world_mouse.x, .y = world_mouse.y, .z = 0 };
-    if (ed.stamp.path() != null) {
+    if (transforming) {
+        ed.key_transform.pointer(.{ .ed = ed, .lens = .{ .flat = .{ .panel = v.scene, .cam = v.cam } }, .dl = dl });
+    } else if (ed.stamp.path() != null) {
         ed.stamp.paint(.{ .ed = ed, .at = stamp_at, .hovered = hovered });
     } else if (ed.tile_paint.tool != null) {
         ed.tile_paint.paint(.{ .ed = ed, .at = if (space) null else world_mouse, .hovered = hovered });
@@ -232,7 +235,10 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     var nb: [300]u8 = undefined;
     const running: []const u8 = if (ed.doc.mode != .edit) "   (game running)" else "";
     const tool = if (ed.tile_paint.tool != null) ed.tile_paint.note(&nb) else ed.stamp.note(.{ .ed = ed, .buf = &nb });
-    const info = if (hovered)
+    var kb: [200]u8 = undefined;
+    const info = if (ed.key_transform.on())
+        ig.labelf(&tb, "{s}", .{ed.key_transform.note(&kb)})
+    else if (hovered)
         ig.labelf(&tb, "x {d:.0}  y {d:.0}   zoom {d:.0}%{s}{s}", .{ world_mouse.x, world_mouse.y, v.cam.zoom * 100, tool, running })
     else
         ig.labelf(&tb, "zoom {d:.0}%{s}{s}", .{ v.cam.zoom * 100, tool, running });
@@ -374,7 +380,7 @@ pub fn focusEntity(v: *Viewport, o: struct { ed: *Editor, sid: u32, fit: bool })
 }
 
 fn handles(v: *const Viewport, ed: *Editor) ?handles2d.Layout {
-    if (!ed.doc.editable() or ed.stamp.path() != null or ed.tile_paint.tool != null or ed.skel2d_editor.wantsMouse(&ed.doc)) return null;
+    if (!ed.doc.editable() or ed.key_transform.on() or ed.stamp.path() != null or ed.tile_paint.tool != null or ed.skel2d_editor.wantsMouse(&ed.doc)) return null;
     const sid = ed.doc.primary() orelse return null;
     if (ed.doc.movablePos(sid) == null) return null;
     const world = tr.computeWorld2D(ed.doc.world(), ed.doc.entity(sid) orelse return null) orelse return null;

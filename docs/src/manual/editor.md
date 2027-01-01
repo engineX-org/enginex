@@ -85,6 +85,7 @@ The project keeps the rest of a session. See
 | Move along one axis | With the Move tool, left drag the red arrow for x or the green arrow for y |
 | Rotate | With the Rotate tool, left drag the ring |
 | Scale | With the Scale tool, left drag a bar for one axis or the centre square for both |
+| Move, turn or scale from the keyboard | G, R or S with the pointer over the Scene view. See [Keyboard transforms](#keyboard-transforms). |
 | Move a copy | Hold Alt (Option) and left drag an entity. The selection is duplicated when the drag starts, and the copies move. The whole drag is one undo step. |
 | Snap | Hold Ctrl (Cmd), or tick Snap in the toolbar. A move snaps to the grid step of the toolbar, a turn to 15 degrees and a scale to 0.1. |
 
@@ -100,13 +101,13 @@ through `editorShapes`. An entity with no outline shows as a cross at its
 
 ### The handles
 
-| Key | Tool | Handles |
-| --- | --- | --- |
-| W | Move | A red arrow along x and a green arrow along y. A drag on an arrow moves along that axis only. |
-| E | Rotate | A ring. A drag around it turns the entity by the angle the pointer sweeps. |
-| R | Scale | A red bar along the entity's x axis, a green bar along its y axis and a square at the centre. A bar scales one axis and the square scales both. |
+| Tool | Handles |
+| --- | --- |
+| Move | A red arrow along x and a green arrow along y. A drag on an arrow moves along that axis only. |
+| Rotate | A ring. A drag around it turns the entity by the angle the pointer sweeps. |
+| Scale | A red bar along the entity's x axis, a green bar along its y axis and a square at the centre. A bar scales one axis and the square scales both. |
 
-The toolbar has the same three buttons and shows the tool. The handles sit on
+The toolbar has a button for each tool and shows the tool. The handles sit on
 the `Transform2D` of the entity selected last. A left drag on an entity moves
 it with any tool. The handles are hidden while the game runs, while the stamp
 tool or a tool of the Skeleton 2D panel is on, and for an entity whose
@@ -121,6 +122,43 @@ starts to duplicate the selection and change the copies.
 Each selected entity has a yellow outline, and the entity under the mouse has
 a white one. With Outlines on, colliders are green, triggers orange and
 crosses purple.
+
+### Keyboard transforms
+
+G moves the selection, R turns it and S scales it, without a handle. Press the
+key with the pointer over the Scene view. The selection then follows the
+pointer until you end the transform.
+
+| Input | What it does |
+| --- | --- |
+| G, R or S | Begins a move, a turn or a scale. Another of the three keys switches to it and starts again from the pointer. |
+| The pointer | A move follows it. A turn takes the angle the pointer sweeps around the middle of the selection. A scale takes the pointer's distance from that middle, as a multiple of the distance at the start, and mirrors the selection once the pointer is on the other side of the middle. |
+| A number | Sets the amount: world units for a move, degrees for a turn, a factor for a scale. The pointer then changes nothing. Minus flips the sign, and Backspace deletes the last character. |
+| Tab | Moves the typing of a move or a scale to the next axis it is free on, so each axis has its own number. An axis with no number does not move, or keeps its scale. |
+| X or Y | Keeps a move or a scale to that world axis. A second press uses that axis of the entity selected last, and a third press frees the transform. |
+| Shift and X or Y | Leaves that axis out, so a 2D move or scale keeps to the other one. |
+| Ctrl (Cmd), or Snap in the toolbar | A move goes in grid steps, a turn in steps of 15 degrees and a scale in steps of 0.1. A typed number is not snapped. |
+| Enter or a left click | Ends the transform as one undo step. |
+| Esc or a right click | Ends the transform and puts every entity back where it was. No undo step is left. |
+
+- The middle of the selection is the mean position of the selected entities
+  that have no selected parent. A turn and a scale move the entities around
+  it. A child keeps its place under a parent that moves.
+- A typed distance with no axis key goes along x. A positive angle turns
+  clockwise on the screen.
+- A scale along a world axis changes the `scale` of a turned entity on the
+  axes of the entity that lie along it.
+- The text at the top left of the view names the transform, the axes it is
+  kept to, the typed number after `=` and the amount. After Tab it lists the
+  number of each axis, with the one being typed in brackets. A line through
+  the middle of the selection shows the one axis it is kept to.
+- The handles differ in two ways: the Rotate tool turns around the entity
+  selected last, and the Scale tool scales each entity about its own
+  `Transform2D`.
+- The keys do nothing while the game runs, while a text field has the
+  keyboard, with nothing selected, with the pointer outside the Scene view,
+  and while the stamp tool, a tile tool or a tool of the Skeleton 2D panel is
+  on. While a transform runs, no other shortcut does.
 
 ## Selecting several entities
 
@@ -230,7 +268,7 @@ made of tiles or blocks.
    the instances of the picked prefab in the cells it crosses and nothing
    else.
 4. Press Esc or the Select button of the toolbar to go back to selecting. The
-   Move, Rotate and Scale tools end it too: W, E, R or their toolbar buttons.
+   Move, Rotate and Scale buttons of the toolbar end it too.
 
 - A cell is centred on a multiple of its side. In a 2D scene the cell is one
   grid step wide, so a stamped instance sits where a snapped drag would put
@@ -270,12 +308,13 @@ drawn. A map whose tile set does not load shows the error of the file there.
 | Brush | B | Puts the picked tile in every cell the pointer crosses until the button is let go. A fast drag leaves no gaps. |
 | Line | L | Puts the picked tile in the straight line of cells between the press and where the button is let go. |
 | Rectangle | U | Fills the rectangle of cells between the press and where the button is let go. With Alt (Option) held at the press, only its outline. |
-| Fill | G | Puts the picked tile in the clicked cell and in every cell joined to it by an edge through cells that held the same tile. |
+| Fill | G, while a tile tool is on | Puts the picked tile in the clicked cell and in every cell joined to it by an edge through cells that held the same tile. |
 | Erase | D | Empties every cell the pointer crosses. |
 | Pick | I | Makes the tile of the clicked cell the picked tile, then turns the brush on. An empty cell picks no tile, and the brush then empties cells. |
 
 Pick a tool with its key, its button in the Tile Palette, or the Tiles list of
-the toolbar. Each tooltip names the key and the modifiers.
+the toolbar. Each tooltip names the key and the modifiers. With no tile tool
+on, G begins a [keyboard move](#keyboard-transforms).
 
 - Hold Shift at the press to erase with the brush, the line, the rectangle or
   the fill.

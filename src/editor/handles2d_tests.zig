@@ -34,7 +34,8 @@ test "editor: an arrow of the 2D move tool moves the selection along its axis on
     defer r.close();
     const doc = &r.ed.doc;
     try doc.selectMany(.{ .ids = &.{ sel.a_id, sel.b_id } });
-    r.press(c.ImGuiKey_W);
+    r.ed.scene_tool = .translate;
+    r.settle();
 
     const on_x = near(r, sel.b_id, 30, 0);
     r.drag(on_x, .{ .x = on_x.x + 40, .y = on_x.y + 30 });
@@ -71,7 +72,8 @@ test "editor: the ring of the 2D rotate tool turns the selection around the prim
     defer r.close();
     const doc = &r.ed.doc;
     try doc.selectMany(.{ .ids = &.{ sel.c_id, sel.b_id } });
-    r.press(c.ImGuiKey_E);
+    r.ed.scene_tool = .rotate;
+    r.settle();
 
     r.drag(near(r, sel.b_id, handles2d.ring_pt, 0), near(r, sel.b_id, 0, handles2d.ring_pt));
     try r.expectPos(sel.b_id, .{ .x = 40, .y = 0 });
@@ -110,7 +112,8 @@ test "editor: the bars of the 2D scale tool scale one axis and the centre square
     defer r.close();
     const doc = &r.ed.doc;
     try doc.selectMany(.{ .ids = &.{ sel.a_id, sel.b_id } });
-    r.press(c.ImGuiKey_R);
+    r.ed.scene_tool = .scale;
+    r.settle();
 
     r.drag(near(r, sel.b_id, 40, 0), near(r, sel.b_id, 80, 0));
     try expectScale(r, sel.b_id, .{ .x = 2, .y = 1 });
@@ -149,7 +152,8 @@ test "editor: an arrow of the 2D move tool moves a child of a turned and scaled 
     r.settle();
     try expect(r.worldPos(sel.kid_id).dist(.{ .x = -20, .y = 20 }) < 1e-3);
     doc.select(sel.kid_id);
-    r.press(c.ImGuiKey_W);
+    r.ed.scene_tool = .translate;
+    r.settle();
 
     const on_x = near(r, sel.kid_id, 30, 0);
     r.drag(on_x, .{ .x = on_x.x + 40, .y = on_x.y + 30 });
@@ -168,7 +172,8 @@ test "editor: the bars of the 2D scale tool follow the turn of the entity" {
     const doc = &r.ed.doc;
     try doc.setField(sel.b_id, "Transform2D", "rot_deg", @as(f32, 90));
     doc.select(sel.b_id);
-    r.press(c.ImGuiKey_R);
+    r.ed.scene_tool = .scale;
+    r.settle();
 
     r.drag(near(r, sel.b_id, 40, 0), near(r, sel.b_id, 80, 0));
     try expectScale(r, sel.b_id, .{ .x = 1, .y = 1 });

@@ -147,7 +147,7 @@ const Harness = struct {
         if (ed.doc.mode == .edit) {
             tr.propagate2D(ed.doc.world());
         }
-        ed.report("edit", ed.doc.closeEdit());
+        ed.closeIdleEdit();
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = false;
         c.igSetNextWindowPos(ig.v2(0, 0), 0);

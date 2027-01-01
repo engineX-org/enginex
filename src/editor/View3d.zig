@@ -771,7 +771,8 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     const mp = io.*.MousePos;
     const dt = io.*.DeltaTime;
 
-    if (hovered and v.cam_drag == .none) {
+    const transforming = ed.key_transform.on();
+    if (hovered and v.cam_drag == .none and !transforming) {
         if (c.igIsMouseClicked(c.ImGuiMouseButton_Right)) {
             v.cam_drag = .fly;
         } else if (c.igIsMouseClicked(c.ImGuiMouseButton_Middle)) {
@@ -824,7 +825,8 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     const stamping = ed.stamp.path() != null;
     const scattering = ed.scatter.on();
     if (stamping or scattering) v.endGizmo(ed);
-    const over_gizmo = !stamping and !scattering and v.gizmoCapturesPointer(ed, pt);
+    ed.key_transform.pointer(.{ .ed = ed, .lens = .{ .solid = pt.p }, .dl = pt.dl });
+    const over_gizmo = !stamping and !scattering and !transforming and v.gizmoCapturesPointer(ed, pt);
     v.gz_hot_last_frame = over_gizmo;
     var view = pt.p.view;
     gizmo.viewCube(.{ .view = &view, .length = v.cam.dist, .x = pos.x + avail.x - view_cube_px - 8, .y = pos.y + 8, .w = view_cube_px, .h = view_cube_px, .background = ig.col32(20, 20, 24, 70) });
@@ -834,7 +836,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         v.cam.setView(view);
     }
 
-    const idle = hovered and !over_gizmo and !over_cube and !v.flying and !c.igIsMouseDown(c.ImGuiMouseButton_Middle);
+    const idle = hovered and !transforming and !over_gizmo and !over_cube and !v.flying and !c.igIsMouseDown(c.ImGuiMouseButton_Middle);
     if (idle) {
         v.pickAll(ed, pt.p, mp);
         ed.viewport.hovered_sid = if (v.hits.items.len > 0) v.hits.items[0].sid else null;
@@ -907,7 +909,11 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         .rotate => "Rotate",
         .scale => "Scale",
     };
-    const info = ig.labelf(&tb, "{s}  {s}   camera {d:.1} m/s{s}{s}", .{ mode, if (v.gizmo_world) "Global" else "Local", v.cam.speed, tool, running });
+    var kb: [200]u8 = undefined;
+    const info = if (ed.key_transform.on())
+        ig.labelf(&tb, "{s}", .{ed.key_transform.note(&kb)})
+    else
+        ig.labelf(&tb, "{s}  {s}   camera {d:.1} m/s{s}{s}", .{ mode, if (v.gizmo_world) "Global" else "Local", v.cam.speed, tool, running });
     c.ImDrawList_AddText(pt.dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
 }
 

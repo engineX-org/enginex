@@ -287,7 +287,7 @@ const Rig = struct {
         const ed = r.ed;
         c.igNewFrame();
         ed.tabs.applyRequests(ed);
-        if (!c.igIsAnyItemActive()) ed.report("edit", ed.doc.closeEdit());
+        ed.closeIdleEdit();
         ed.tabs.applyRequests(ed);
         ed.unsaved.draw(ed);
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
