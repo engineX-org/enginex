@@ -29,7 +29,7 @@ axis.
 | `visible` | true | False hides the terrain. It still casts a shadow while `cast_shadows` is true. |
 | `cast_shadows` | true | The terrain casts a shadow. |
 | `render_layers` | 1 | The layers of the terrain for decals and reflection probes, as `layers` of `Mesh3D`. |
-| `collision_layer` | empty | The physics layer of the collider. Empty is no collider. |
+| `collision_layer` | empty | The physics layer of the collider. Empty is no collider. The Inspector lists the layers of the game's `Collider3D`, with None first. |
 | `friction` | 0.6 | The friction of the collider. |
 
 ## The height image

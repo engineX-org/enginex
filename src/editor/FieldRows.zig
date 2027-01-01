@@ -798,7 +798,7 @@ const PickList = struct {
         const name = choice.name;
         p.n += 1;
         if (std.mem.eql(u8, name, p.filter)) p.exact = true;
-        if (p.filter.len > 0 and ig.indexOfIgnoreCase(name, p.filter) == null) return;
+        if (name.len > 0 and p.filter.len > 0 and ig.indexOfIgnoreCase(name, p.filter) == null) return;
         p.shown += 1;
         if (p.shown > 400) return;
         if (choice.group.len > 0 and !std.mem.eql(u8, choice.group, p.group[0..p.group_len])) {
@@ -810,7 +810,8 @@ const PickList = struct {
         var sb: [200]u8 = undefined;
         c.igPushIDInt(@intCast(p.n));
         defer c.igPopID();
-        const hit = c.igSelectableEx(ig.labelf(&sb, "{s}", .{name}).ptr, std.mem.eql(u8, name, p.current), 0, ig.v2(0, 0));
+        const shown = if (name.len == 0) "None" else name;
+        const hit = c.igSelectableEx(ig.labelf(&sb, "{s}", .{shown}).ptr, std.mem.eql(u8, name, p.current), 0, ig.v2(0, 0));
         p.marks.mark("opt:{s}", .{name});
         if (choice.detail.len > 0) {
             c.igSameLine();
@@ -838,9 +839,12 @@ fn pickWidget(ctx: *FieldRows, f: *const Field, bytes: []u8, pick: scene.Pick) b
         break :blk scene.pick.sliceBytes(bytes);
     };
     var pb: [160]u8 = undefined;
-    const preview = ig.labelf(&pb, "{s}", .{if (current.len == 0) "(none)" else current});
+    const has_none = pick == .collision_layer and pick.collision_layer.none;
+    const empty = if (has_none) "None" else "(none)";
+    const preview = ig.labelf(&pb, "{s}", .{if (current.len == 0) empty else current});
     const open = c.igBeginCombo(ui.lbl("##v"), preview.ptr, 0);
     ui.marks.mark("pick:{s}", .{ctx.at()});
+    ui.marks.mark("pick_text:{s}:{s}", .{ ctx.at(), preview });
     if (!open) return false;
     defer c.igEndCombo();
     ui.filterBox();

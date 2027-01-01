@@ -155,7 +155,7 @@ fields it reads:
 | `.{ .clip = .{ .set = "sheet", .from = .{"sheet"} } }` | A clip of a clip set, which reads the siblings in `from`. With `.variant_of = "clip"`, the variants of the clip that sibling names. |
 | `.{ .entity_with = .{ .component = Transform2D } }` | An entity with that component. `.named_by = "path"` takes the component from the start of a sibling string. |
 | `.output` | An output of the camera brain. |
-| `.{ .collision_layer = .{ .collider = "Collider2D" } }` | A layer of the collider type registered under that name: a tag of the layer enum the game made the type with. |
+| `.{ .collision_layer = .{ .collider = "Collider2D" } }` | A layer of the collider type registered under that name: a tag of the layer enum the game made the type with. With `.none = true` the list starts with None, which gives the empty name, for a field whose empty value means no collider. |
 | `.{ .field_path = .{ .target = "target", .value = "to" } }` | An animatable field of the entity in `target`. Picking one writes the field's value into the sibling `value`. |
 
 The engine's clip sets are `"model"` for an `Animator3D`, `"skel2d"` and

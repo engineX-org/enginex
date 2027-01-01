@@ -78,6 +78,7 @@ pub const Terrain3D = struct {
         .size = .{ .min = 0.01 },
         .lod_distance = .{ .min = 0 },
         .render_layers = .{ .bits = "mesh3d" },
+        .collision_layer = .{ .pick = .{ .collision_layer = .{ .collider = "Collider3D", .none = true } } },
     };
 
     /// The height image, relative to the asset root: a PNG of 16 or 8 bits (a colour one is read as its luminance),
@@ -110,7 +111,8 @@ pub const Terrain3D = struct {
     /// bit with its `mask`, a reflection probe captures it when they share one with the probe's `cull_mask`.
     render_layers: u32 = 1,
     /// The collision layer of the height field collider: a tag of the enum the game gives `physics3d.install`.
-    /// Empty is no collider; a name the enum lacks logs a warning and makes none.
+    /// Empty is no collider; a name the enum lacks logs a warning and makes none. The Inspector lists the
+    /// layers of the game's `Collider3D` with None first, and notes a name that is not among them.
     collision_layer: []const u8 = "",
     /// The friction of the collider, as `Collider3D.friction`.
     friction: f32 = 0.6,

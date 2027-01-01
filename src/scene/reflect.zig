@@ -154,7 +154,9 @@ pub const Pick = union(enum) {
     /// `named_by` names none, entities that have a registered component.
     pub const EntityWith = struct { component: []const u8 = "", named_by: []const u8 = "" };
     /// A tag of the layer enum of the collider type registered as `collider`, such as `"Collider2D"`.
-    pub const CollisionLayer = struct { collider: []const u8 };
+    /// With `none`, the list starts with a None row that gives the empty name, for a field whose empty
+    /// value means no collider.
+    pub const CollisionLayer = struct { collider: []const u8, none: bool = false };
 
     pub fn siblings(p: Pick, buf: *[8][]const u8) []const []const u8 {
         var n: usize = 0;

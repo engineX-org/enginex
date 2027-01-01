@@ -32,6 +32,7 @@ const Entity = ecs.Entity;
 pub const Pick = reflect.Pick;
 
 pub const Choice = struct {
+    /// The value the choice writes. The Inspector shows an empty name as None.
     name: []const u8,
     detail: []const u8 = "",
     group: []const u8 = "",
@@ -145,10 +146,13 @@ pub const Request = struct {
             return .listed;
         }
         if (kind == .collision_layer) {
-            const i = req.reg.find(req.pick.collision_layer.collider) orelse return .unknown;
+            const want = req.pick.collision_layer;
+            const i = req.reg.find(want.collider) orelse return .unknown;
             const layers = req.reg.entries[i].collision_layers;
+            if (layers.len == 0) return .unknown;
+            if (want.none) out.name("");
             for (layers) |layer| out.name(layer);
-            return if (layers.len > 0) .listed else .unknown;
+            return .listed;
         }
         const set: []const u8 = switch (req.pick) {
             .clip => |c| c.set,
