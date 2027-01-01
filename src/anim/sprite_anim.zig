@@ -81,6 +81,35 @@ pub const Grid = struct {
     rows: u32 = 0,
     margin: Vec2 = .{},
     spacing: Vec2 = .{},
+
+    /// The rectangle of cell `index`, counted row by row from the top left.
+    pub fn cellRect(g: Grid, index: usize) Rect {
+        const col: f32 = @floatFromInt(index % @max(g.columns, 1));
+        const row: f32 = @floatFromInt(index / @max(g.columns, 1));
+        return .{ .pos = .{ .x = g.margin.x + col * (g.frame.x + g.spacing.x), .y = g.margin.y + row * (g.frame.y + g.spacing.y) }, .size = g.frame };
+    }
+
+    /// The cell that holds the texel `at`, or null between cells and outside the grid.
+    pub fn cellAt(g: Grid, at: Vec2) ?u32 {
+        const step = g.frame.add(g.spacing);
+        if (!(step.x > 0 and step.y > 0) or at.x < g.margin.x or at.y < g.margin.y) return null;
+        const col = @floor((at.x - g.margin.x) / step.x);
+        const row = @floor((at.y - g.margin.y) / step.y);
+        if (col >= @as(f32, @floatFromInt(g.columns)) or row >= @as(f32, @floatFromInt(g.rows))) return null;
+        const index = @as(u32, @intFromFloat(row)) * g.columns + @as(u32, @intFromFloat(col));
+        return if (g.cellRect(index).hasPoint(at)) index else null;
+    }
+
+    /// The grid with the columns and rows that hold the most whole frames of an image of `image`
+    /// texels, after the margin and with the spacing between frames: at least one each way and at
+    /// most `max`. A side whose frame size is not above 0 keeps its count.
+    pub fn fitCounts(g: Grid, o: struct { image: Vec2, max: u32 }) Grid {
+        var out = g;
+        const most: f32 = @floatFromInt(@max(o.max, 1));
+        if (g.frame.x > 0) out.columns = @intFromFloat(std.math.clamp(@floor((o.image.x - g.margin.x + g.spacing.x) / (g.frame.x + g.spacing.x)), 1, most));
+        if (g.frame.y > 0) out.rows = @intFromFloat(std.math.clamp(@floor((o.image.y - g.margin.y + g.spacing.y) / (g.frame.y + g.spacing.y)), 1, most));
+        return out;
+    }
 };
 
 pub const FrameEvent = struct {

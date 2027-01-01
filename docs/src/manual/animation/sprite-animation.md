@@ -32,7 +32,10 @@ The sheet file is a [data file](../data-files.md):
   `.regions` list of rects in texels, or an `.atlas`. A clip lists its frames
   with `.frames`, as indices into that table. It can instead take a grid
   `.row`, with `.count` frames (default every column), or list atlas frames by
-  `.names`. A clip's `.fps` defaults to the sheet's.
+  `.names`. A clip's `.fps` defaults to the sheet's. In code, a
+  `sprite_anim.Grid` gives the rect of a cell with `cellRect(index)` and the
+  cell under a texel with `cellAt(texel)`. `fitCounts` gives the grid with the
+  columns and rows that fit an image.
 - **Modes.** `.loop`, `.once` and `.ping_pong`. Ping-pong over three frames
   plays 0 1 2 1 0 1 2, so each end shows once per pass. A `once` clip stops on
   its last frame, with `playing` false.

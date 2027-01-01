@@ -49,21 +49,26 @@ pub const Error = doc_mod.Error || error{
 pub const max_cells_a_side = 1024;
 pub const max_frames = 1024;
 
-const common_cells = [_]f32{ 256, 192, 128, 96, 64, 48, 32, 24, 16, 8 };
+const common_cells = [_]u32{ 256, 192, 128, 96, 64, 48, 32, 24, 16, 8 };
+const smallest_guessed_cell = 8;
 
-/// A grid for an image of `image` texels: a strip of square frames when one side is a multiple of the
-/// other, else the largest common cell size that divides both sides into more than one frame, else one
-/// frame the size of the image.
+/// A grid of square frames for an image of `image` texels.
+/// - An image that is not square gets the largest frame that divides both sides, so a strip has
+///   frames the size of its short side. When that frame is under 8 texels and is not the short side,
+///   the whole image is one frame.
+/// - A square image gets the largest of 256, 192, 128, 96, 64, 48, 32, 24, 16 and 8 texels that
+///   divides the side into more than one frame. When none does, the whole image is one frame.
 pub fn guessGrid(image: Vec2) Grid {
-    const w = @max(@round(image.x), 1);
-    const h = @max(@round(image.y), 1);
-    if (w > h and @mod(w, h) == 0) return .{ .frame = .{ .x = h, .y = h }, .columns = @intFromFloat(w / h), .rows = 1 };
-    if (h > w and @mod(h, w) == 0) return .{ .frame = .{ .x = w, .y = w }, .columns = 1, .rows = @intFromFloat(h / w) };
-    for (common_cells) |cell| {
-        if (cell >= w or cell >= h or @mod(w, cell) != 0 or @mod(h, cell) != 0) continue;
-        return .{ .frame = .{ .x = cell, .y = cell }, .columns = @intFromFloat(w / cell), .rows = @intFromFloat(h / cell) };
+    const w: u32 = @intFromFloat(std.math.clamp(@round(image.x), 1, 1 << 24));
+    const h: u32 = @intFromFloat(std.math.clamp(@round(image.y), 1, 1 << 24));
+    var cell = std.math.gcd(w, h);
+    if (w == h) {
+        cell = for (common_cells) |size| {
+            if (size < w and w % size == 0) break size;
+        } else w;
     }
-    return .{ .frame = .{ .x = w, .y = h }, .columns = 1, .rows = 1 };
+    if (cell < smallest_guessed_cell and cell != @min(w, h)) return .{ .frame = .{ .x = @floatFromInt(w), .y = @floatFromInt(h) }, .columns = 1, .rows = 1 };
+    return .{ .frame = .{ .x = @floatFromInt(cell), .y = @floatFromInt(cell) }, .columns = w / cell, .rows = h / cell };
 }
 
 /// The sheet file that goes with the image `texture`: the same path with the `.anim2d` extension.
@@ -72,23 +77,6 @@ pub fn pathFor(buf: []u8, texture: []const u8) ?[]const u8 {
     const stem = texture[0 .. texture.len - std.Io.Dir.path.extension(texture).len];
     if (stem.len == 0 or stem[stem.len - 1] == '/') return null;
     return std.mem.print(buf, "{s}{s}", .{ stem, data_files.anim2d }) catch null;
-}
-
-pub fn cellRect(g: Grid, index: usize) Rect {
-    const col: f32 = @floatFromInt(index % @max(g.columns, 1));
-    const row: f32 = @floatFromInt(index / @max(g.columns, 1));
-    return .{ .pos = .{ .x = g.margin.x + col * (g.frame.x + g.spacing.x), .y = g.margin.y + row * (g.frame.y + g.spacing.y) }, .size = g.frame };
-}
-
-/// The cell of `g` that holds the texel `at`, or null between cells and outside the grid.
-pub fn cellAt(g: Grid, at: Vec2) ?u32 {
-    const step = g.frame.add(g.spacing);
-    if (!(step.x > 0 and step.y > 0) or at.x < g.margin.x or at.y < g.margin.y) return null;
-    const col = @floor((at.x - g.margin.x) / step.x);
-    const row = @floor((at.y - g.margin.y) / step.y);
-    if (col >= @as(f32, @floatFromInt(g.columns)) or row >= @as(f32, @floatFromInt(g.rows))) return null;
-    const index = @as(u32, @intFromFloat(row)) * g.columns + @as(u32, @intFromFloat(col));
-    return if (cellRect(g, index).hasPoint(at)) index else null;
 }
 
 /// The frames a clip of a sheet picks from, in the order their indices have.
@@ -117,7 +105,7 @@ pub const Table = struct {
     pub fn rect(t: Table, index: usize) ?Rect {
         if (index >= t.count()) return null;
         if (t.named()) return t.atlas.?.frames[index].rect;
-        return if (t.sheet.regions.len != 0) t.sheet.regions[index] else cellRect(t.sheet.grid, index);
+        return if (t.sheet.regions.len != 0) t.sheet.regions[index] else t.sheet.grid.cellRect(index);
     }
 
     /// The name of an atlas frame, or empty for a frame of a grid or of `.regions`.
@@ -126,7 +114,7 @@ pub const Table = struct {
     }
 
     pub fn at(t: Table, texel: Vec2) ?u32 {
-        if (!t.named() and t.sheet.regions.len == 0) return cellAt(t.sheet.grid, texel);
+        if (!t.named() and t.sheet.regions.len == 0) return t.sheet.grid.cellAt(texel);
         for (0..t.count()) |i| if (t.rect(i).?.hasPoint(texel)) return @intCast(i);
         return null;
     }

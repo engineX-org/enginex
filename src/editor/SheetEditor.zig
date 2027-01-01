@@ -74,6 +74,7 @@ pub const Shown = struct {
 const Picker = struct {
     sid: u32,
     grid: Grid,
+    image: Vec2,
     texture: [160]u8 = undefined,
     texture_len: usize = 0,
 };
@@ -384,7 +385,7 @@ pub fn body(ui: *Ui, doc: *Doc, assets: *RunAssets) void {
 
     ui.fileBar(doc);
     const avail = c.igGetContentRegionAvail();
-    if (c.igBeginChild("##sheet", ig.v2(300, avail.y), c.ImGuiChildFlags_Borders, 0)) ui.settings(doc, e, table);
+    if (c.igBeginChild("##sheet", ig.v2(300, avail.y), c.ImGuiChildFlags_Borders, 0)) ui.settings(.{ .doc = doc, .assets = assets, .e = e, .table = table });
     c.igEndChild();
     if (doc.reloads != reloads) return;
     c.igSameLine();
@@ -492,8 +493,8 @@ fn fileBar(ui: *Ui, doc: *Doc) void {
     }
 }
 
-fn gridFields(ui: *Ui, grid: Grid) ?Grid {
-    var g = grid;
+fn gridFields(ui: *Ui, o: struct { grid: Grid, image: ?Vec2 }) ?Grid {
+    var g = o.grid;
     var changed = false;
     if (ui.floatField("grid_w", "frame width", g.frame.x)) |v| {
         g.frame.x = v;
@@ -503,6 +504,9 @@ fn gridFields(ui: *Ui, grid: Grid) ?Grid {
         g.frame.y = v;
         changed = true;
     }
+    if (changed) if (o.image) |image| {
+        g = g.fitCounts(.{ .image = image, .max = sheet_edit.max_cells_a_side });
+    };
     if (ui.countField("grid_cols", "columns", g.columns)) |v| {
         g.columns = v;
         changed = true;
@@ -532,7 +536,10 @@ fn gridFields(ui: *Ui, grid: Grid) ?Grid {
     return if (changed) g else null;
 }
 
-fn settings(ui: *Ui, doc: *Doc, e: Edit, table: Table) void {
+fn settings(ui: *Ui, o: struct { doc: *Doc, assets: *RunAssets, e: Edit, table: Table }) void {
+    const doc = o.doc;
+    const e = o.e;
+    const table = o.table;
     const sheet = table.sheet;
     c.igSeparatorText("Sheet");
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
@@ -551,7 +558,10 @@ fn settings(ui: *Ui, doc: *Doc, e: Edit, table: Table) void {
         }
         if (sheet.regions.len != 0) {
             ig.textColoredf(dim, "{d} regions listed in the file.", .{sheet.regions.len});
-        } else if (ui.gridFields(sheet.grid)) |g| return ui.act(e.setGrid(g));
+        } else {
+            const image: ?Vec2 = if (imageOf(o.assets, sheet.texture)) |t| t.size() else null;
+            if (ui.gridFields(.{ .grid = sheet.grid, .image = image })) |g| return ui.act(e.setGrid(g));
+        }
     }
     if (ui.floatField("fps", "fps", sheet.fps)) |v| return ui.act(e.setFps(v));
 
@@ -759,8 +769,8 @@ fn canvas(ui: *Ui, o: struct { assets: *RunAssets, texture: []const u8, table: T
 
 /// The rectangle from cell `a` to cell `b` of `g`, both included.
 pub fn spanOf(g: Grid, a: u32, b: u32) Rect {
-    const ra = sheet_edit.cellRect(g, a);
-    const rb = sheet_edit.cellRect(g, b);
+    const ra = g.cellRect(a);
+    const rb = g.cellRect(b);
     const lo = Vec2{ .x = @min(ra.pos.x, rb.pos.x), .y = @min(ra.pos.y, rb.pos.y) };
     const hi = Vec2{ .x = @max(ra.end().x, rb.end().x), .y = @max(ra.end().y, rb.end().y) };
     return .{ .pos = lo, .size = hi.sub(lo) };
@@ -817,7 +827,7 @@ fn preview(ui: *Ui, assets: *RunAssets, table: Table) void {
 /// texture, else `sheet_edit.guessGrid`.
 pub fn pickRegion(ui: *Ui, o: struct { doc: *Doc, sid: u32, texture: []const u8, image: Vec2 }) void {
     const doc = o.doc;
-    var p: Picker = .{ .sid = o.sid, .grid = sheet_edit.guessGrid(o.image) };
+    var p: Picker = .{ .sid = o.sid, .grid = sheet_edit.guessGrid(o.image), .image = o.image };
     var sheet: []const u8 = "";
     if (doc.entity(o.sid)) |ent| {
         if (doc.world().get(sprite_anim.SpriteAnimator2D, ent)) |a| sheet = a.sheet;
@@ -872,7 +882,7 @@ fn pickerBody(ui: *Ui, doc: *Doc, assets: *RunAssets) void {
     const avail = c.igGetContentRegionAvail();
     if (c.igBeginChild("##pick_grid", ig.v2(300, avail.y), c.ImGuiChildFlags_Borders, 0)) {
         c.igSeparatorText("Cells");
-        if (ui.gridFields(p.grid)) |g| {
+        if (ui.gridFields(.{ .grid = p.grid, .image = p.image })) |g| {
             if (g.frame.x > 0 and g.frame.y > 0 and g.columns > 0 and g.rows > 0) p.grid = g;
         }
         const region = sp.?.region;
