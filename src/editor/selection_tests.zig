@@ -6,6 +6,7 @@ const ig = @import("ig.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const profile = @import("../profile.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
@@ -46,6 +47,8 @@ pub const Door = struct {
     next: []const u8 = "",
     chime: []const u8 = "",
 };
+
+pub const Layer = enum { world, player };
 
 pub const Wire = struct {
     to: ecs.Entity = ecs.Entity.null_entity,
@@ -147,7 +150,7 @@ pub const Rig = struct {
         r.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         r.game = try alloc.create(Game);
         r.game.shapes = .{};
-        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, Door, sprite2d.Sprite2D, tilemap2d.TileMap2D, ui.UiNode, ui.Label, ui.Container, ui.Button });
+        r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, Door, sprite2d.Sprite2D, tilemap2d.TileMap2D, ui.UiNode, ui.Label, ui.Container, ui.Button, physics2d.Layers(Layer).Collider2D });
         r.game.link = .{ .gpa = alloc, .gfx = r.gx, .assets = r.run_assets };
         r.game.disk = .{ .root = r.scratch.path() };
         r.game.files = .{ .first = scene.Source.none, .second = r.game.disk.source() };
@@ -406,7 +409,7 @@ test "editor: a box dragged in the 2D Scene view selects what it touches, with S
 
     r.clickWith(c.ImGuiMod_Shift, r.onScreen(.{ .x = 40, .y = 0 }));
     try r.expectSelection(&.{ a_id, d_id });
-    r.clickWith(c.ImGuiMod_Ctrl, r.onScreen(.{ .x = 80, .y = 0 }));
+    r.clickWith(c.ImGuiMod_Shift, r.onScreen(.{ .x = 80, .y = 0 }));
     try r.expectSelection(&.{ a_id, d_id, c_id });
 
     r.click(r.onScreen(.{ .x = 60, .y = 40 }));

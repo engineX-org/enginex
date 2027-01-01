@@ -25,7 +25,6 @@ test "profile: the engine's transforms are tagged and a game's own components ar
     try std.testing.expectEqual(profile.Dims.@"2d", reg.entries[0].dims);
     try std.testing.expectEqual(profile.Dims.@"3d", reg.entries[1].dims);
     try std.testing.expectEqual(profile.Dims.any, reg.entries[2].dims);
-    // What Add component lists in a 2D project: the 2D transform and the plain component.
     var names: [3][]const u8 = undefined;
     var n: usize = 0;
     for (reg.entries) |en| {
@@ -33,9 +32,10 @@ test "profile: the engine's transforms are tagged and a game's own components ar
         names[n] = en.name;
         n += 1;
     }
-    try std.testing.expectEqual(@as(usize, 2), n);
+    try std.testing.expectEqual(@as(usize, 3), n);
     try std.testing.expectEqualStrings("Transform2D", names[0]);
     try std.testing.expectEqualStrings("Plain", names[1]);
+    try std.testing.expectEqualStrings("EditorLock", names[2]);
 }
 
 test "profile: pass kinds and material layouts carry their dims" {

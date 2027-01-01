@@ -19,6 +19,7 @@
 const anim = @import("../anim/anim.zig");
 const asset_refs = @import("asset_refs.zig");
 const audio = @import("../audio.zig");
+const collider2d = @import("collider2d.zig");
 const console = @import("console.zig");
 const context_mod = @import("context.zig");
 const data_files = @import("../data_files.zig");
@@ -30,6 +31,7 @@ const host_mod = @import("host.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const mesh2d = @import("../mesh2d.zig");
+const physics2d = @import("../physics2d/physics2d.zig");
 const profile = @import("../profile.zig");
 const rendergraph = @import("../rendergraph/rendergraph.zig");
 const RunAssets = @import("../Assets.zig");
@@ -3915,10 +3917,63 @@ pub const Doc = struct {
         try d.rebuild();
     }
 
+    /// Whether `e` or an entity above it (`ChildOf`) has a `scene.EditorLock`: the Scene view does not
+    /// pick, box select or move it.
+    pub fn locked(d: *Doc, e: Entity) bool {
+        const entry = d.reg.indexOf(scene.EditorLock).?;
+        const w = d.world();
+        var at: ?Entity = e;
+        var depth: u32 = 0;
+        while (at) |up| : (depth += 1) {
+            if (depth > 4096) return false;
+            if (w.hasId(up, d.reg.ids[entry])) return true;
+            at = d.parentOf(up);
+        }
+        return false;
+    }
+
+    /// Gives each entity of `ids` a `scene.EditorLock`, or takes it away, as one undo step. The
+    /// selection stays. `error.HasComponent` or `error.LacksComponent` when no entity of `ids` changes.
+    pub fn setLocked(d: *Doc, o: struct { ids: []const u32, locked: bool }) Error!void {
+        const entry = d.reg.indexOf(scene.EditorLock).?;
+        var changed: std.ArrayList(u32) = .empty;
+        defer changed.deinit(d.gpa);
+        for (o.ids) |sid| {
+            const e = d.entity(sid) orelse return error.NoSuchEntity;
+            try d.refusePlaceholder(e);
+            if (d.world().hasId(e, d.reg.ids[entry]) != o.locked) try changed.append(d.gpa, sid);
+        }
+        if (changed.items.len == 0) return if (o.locked) error.HasComponent else error.LacksComponent;
+        const Ctx = struct { ids: []const u32, entry: usize, locked: bool };
+        _ = try d.structural(if (o.locked) "Lock" else "Unlock", Ctx{ .ids = changed.items, .entry = entry, .locked = o.locked }, struct {
+            fn run(c: Ctx, dd: *Doc) Error!?u32 {
+                const en = &dd.reg.entries[c.entry];
+                for (c.ids) |sid| if (c.locked) en.add(dd.world(), dd.entity(sid).?) else en.remove(dd.world(), dd.entity(sid).?);
+                return null;
+            }
+        }.run);
+    }
+
+    /// Sets the `shape` of the `Collider2D` of entity `sid` (a handle drag; `merge` joins the edit in
+    /// progress, so a drag is one undo step once `closeEdit` runs).
+    pub fn setCollider2DShape(d: *Doc, o: struct { sid: u32, shape: physics2d.Shape, merge: bool = false }) Error!void {
+        const e = d.entity(o.sid) orelse return error.NoSuchEntity;
+        try d.refusePlaceholder(e);
+        const entry = d.entryIndex("Collider2D") orelse return error.NoSuchComponent;
+        if (d.isDerived(e, entry)) return error.IsDerived;
+        const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
+        const loc = fields.locate(&d.reg.entries[entry].fields, "shape") orelse return error.NoSuchField;
+        if (loc.field.size != @sizeOf(physics2d.Shape)) return error.WrongValueSize;
+        const before = try d.takeBefore(e, entry);
+        defer d.freeBytes(before);
+        @memcpy(live[loc.offset..][0..@sizeOf(physics2d.Shape)], std.mem.asBytes(&o.shape));
+        try d.commit(.{ .sid = o.sid, .entry = entry, .before = before, .merge = o.merge, .label = "Resize collider" });
+    }
+
     // ------------------------------------------------------------------ focus
 
-    /// The outlines of an entity: the rectangle its `Sprite2D`, `Mesh2D` or `Skeleton2D` draws, then
-    /// what the game adds, else a point at its world position. A sprite that a `SpriteAnimator2D` plays
+    /// The outlines of an entity: the rectangle its `Sprite2D`, `Mesh2D`, `Skeleton2D` or `TileMap2D` draws,
+    /// then its `Collider2D`, then what the game adds, else a point at its world position. A sprite that a `SpriteAnimator2D` plays
     /// has the rectangle of the frame the Scene view shows, and one with a `Parallax2D` sits where the
     /// game's view draws it. The answer is kept until the world changes or `forgetShapes`.
     pub fn shapesOf(d: *Doc, e: Entity) host_mod.ShapeList {
@@ -3930,10 +3985,10 @@ pub const Doc = struct {
         var out: host_mod.ShapeList = .{};
         const w = d.world();
         const at = transform.computeWorld2D(w, e);
+        var z: i32 = 0;
         if (at) |g| {
             var pos = g.pos;
             var drawn: ?m.Rect = null;
-            var z: i32 = 0;
             if (w.get(sprite2d.Sprite2D, e)) |held| {
                 const sp = if (d.mode == .edit) sprite_anim.previewShown(w, e, held.*) else held.*;
                 if (d.run_assets) |assets| if (sp.visible and sp.texture.len > 0) {
@@ -3960,6 +4015,7 @@ pub const Doc = struct {
                 if (map.visible and map.columns > 0 and map.rows > 0) if (tilemap2d.TileSets.of(w).get(map.tile_set)) |ts| {
                     drawn = .{ .size = ts.tileSize().mul(m.v2(@floatFromInt(map.columns), @floatFromInt(map.rows))) };
                     z = map.z;
+                    out.cells = true;
                 };
             }
             const xf = gfx.Xform.make(pos, g.rot, g.scale);
@@ -3970,6 +4026,7 @@ pub const Doc = struct {
                 xf.apply(.{ .x = r.pos.x, .y = r.end().y }),
             } } });
         }
+        if (collider2d.Collider.of(.{ .reg = d.reg, .world = w, .e = e })) |held| out.add(held.outline(z));
         if (d.host.shapes) |f| f(d.host.ctx, e, &out);
         if (out.len == 0) if (at) |g| out.add(.{ .kind = .marker, .geom = .{ .point = g.pos } });
         d.shapes.put(d.gpa, e.toBits(), out) catch |err| d.opts.console.err("outlines: {s}", .{@errorName(err)});
@@ -4014,14 +4071,17 @@ pub const Doc = struct {
     };
 
     /// The entities of `items` with an outline under world point `at`, the one a click selects first.
-    /// `slack` is how far outside an outline still counts, in world units.
+    /// `slack` is how far outside an outline still counts, in world units. A `TileMap2D` counts on
+    /// its painted cells only, and a locked entity (`locked`) never does.
     pub fn pick(d: *Doc, o: struct { items: []const Item, at: m.Vec2, slack: f32, out: *std.ArrayList(Hit) }) Error!void {
         o.out.clearRetainingCapacity();
         for (o.items) |it| {
+            if (d.locked(it.e)) continue;
             const shapes = d.shapesOf(it.e);
             var best: ?Hit = null;
-            for (shapes.slice()) |s| {
+            for (shapes.slice(), 0..) |s, i| {
                 if (!s.hit(o.at, o.slack)) continue;
+                if (i == 0 and shapes.cells and !d.paintedAt(it.e, o.at)) continue;
                 const h = Hit.of(it.sid, s);
                 if (best == null or Hit.before({}, h, best.?)) best = h;
             }
@@ -4031,17 +4091,39 @@ pub const Doc = struct {
     }
 
     /// The entities of `items` with an outline that overlaps `rect`, in world units, or with a point
-    /// inside it: what a box select takes. In the order of `items`.
+    /// inside it: what a box select takes. In the order of `items`. A `TileMap2D` is taken by its painted
+    /// cells only, and a locked entity (`locked`) never is.
     pub fn pickRect(d: *Doc, o: struct { items: []const Item, rect: m.Rect, out: *std.ArrayList(u32) }) Error!void {
         o.out.clearRetainingCapacity();
         for (o.items) |it| {
+            if (d.locked(it.e)) continue;
             const shapes = d.shapesOf(it.e);
-            const held = for (shapes.slice()) |s| {
+            const held = for (shapes.slice(), 0..) |s, i| {
                 const touches = if (s.geom == .point) o.rect.hasPoint(s.geom.point) else o.rect.intersects(s.bounds());
-                if (touches) break true;
+                if (touches and (i > 0 or !shapes.cells or d.paintedIn(it.e, o.rect))) break true;
             } else false;
             if (held) try o.out.append(d.gpa, it.sid);
         }
+    }
+
+    fn paintedAt(d: *Doc, e: Entity, at: m.Vec2) bool {
+        const map = tilemap2d.Map.of(d.world(), e) orelse return false;
+        const cell = map.cellAt(at) orelse return false;
+        return map.get(cell.x, cell.y) != tilemap2d.empty;
+    }
+
+    fn paintedIn(d: *Doc, e: Entity, rect: m.Rect) bool {
+        const map = tilemap2d.Map.of(d.world(), e) orelse return false;
+        for (0..map.grid.rows) |y| {
+            for (0..map.grid.columns) |x| {
+                if (map.grid.cells[y * map.grid.columns + x] == tilemap2d.empty) continue;
+                const fx: f32 = @floatFromInt(x);
+                const fy: f32 = @floatFromInt(y);
+                const cell: host_mod.Shape = .{ .kind = .sprite, .geom = .{ .quad = .{ map.toWorld(m.v2(fx, fy)), map.toWorld(m.v2(fx + 1, fy)), map.toWorld(m.v2(fx + 1, fy + 1)), map.toWorld(m.v2(fx, fy + 1)) } } };
+                if (rect.intersects(cell.bounds())) return true;
+            }
+        }
+        return false;
     }
 
     /// What the scene view frames for entity `sid`: the union of its outlines that have an extent

@@ -38,7 +38,9 @@ range: ?Range = null,
 
 const Range = struct { from: u32, to: u32, started: bool = false, inside: bool = false, ends: u8 = 0 };
 
-pub const Row = struct { sid: u32, at: c.ImVec2 };
+pub const Row = struct { sid: u32, at: c.ImVec2, lock_centre: c.ImVec2 = .{ .x = 0, .y = 0 } };
+
+const lock_col = ig.v4(1.0, 0.82, 0.3, 1.0);
 
 /// The point of the row of entity `sid`, or null when it is not drawn.
 pub fn rowOf(h: *const Hierarchy, sid: u32) ?c.ImVec2 {
@@ -92,7 +94,10 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
     c.igSeparator();
 
     if (c.igBeginChild("##tree", ig.v2(0, 0), 0, 0)) {
+        const lock_room = c.igGetTextLineHeight() + 2;
+        c.igIndentEx(lock_room);
         h.drawTree(ed);
+        c.igUnindentEx(lock_room);
         const rest = c.igGetContentRegionAvail();
         if (rest.y > 4) {
             _ = c.igInvisibleButton("##root_drop", ig.v2(@max(rest.x, 1), rest.y), 0);
@@ -228,6 +233,7 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
     const doc = &o.ed.doc;
     const it = o.ed.items.items[o.k];
     const w = doc.world();
+    const reloads = doc.reloads;
     var lb: [160]u8 = undefined;
     const text = doc.labelOf(&lb, it.e);
     var flags: c.ImGuiTreeNodeFlags = c.ImGuiTreeNodeFlags_OpenOnArrow | c.ImGuiTreeNodeFlags_SpanFullWidth | c.ImGuiTreeNodeFlags_DefaultOpen;
@@ -258,9 +264,15 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
         h.scroll_to = null;
     }
     const unread = doc.hasUnread(it.e);
+    const locked_here = w.has(scene.EditorLock, it.e);
+    const lock_side = c.igGetTextLineHeight();
+    const lock_x = c.igGetStyle().*.WindowPadding.x;
+    const over_lock = ig.io().*.MousePos.x < c.igGetWindowPos().x - c.igGetScrollX() + lock_x + lock_side;
+    c.igSetNextItemAllowOverlap();
     if (unread or is_prefab or is_node) c.igPushStyleColorImVec4(c.ImGuiCol_Text, if (unread) unread_col else prefab_col);
     const open = c.igTreeNodeEx(label.ptr, flags);
     if (unread or is_prefab or is_node) c.igPopStyleColor();
+    const drawn: ?usize = if (h.rows_len < h.rows.len) h.rows_len else null;
     if (h.rows_len < h.rows.len) {
         const lo = c.igGetItemRectMin();
         const hi = c.igGetItemRectMax();
@@ -281,9 +293,9 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
         }
         c.igEndDragDropTarget();
     }
-    var clicked = c.igIsItemClicked() and !c.igIsItemToggledOpen();
+    var clicked = c.igIsItemClicked() and !c.igIsItemToggledOpen() and !over_lock;
     const drags_many = selected and doc.selection.items.len > 1;
-    const released_undragged = drags_many and c.igIsItemHovered(0) and c.igIsMouseReleased(c.ImGuiMouseButton_Left) and c.igGetDragDropPayload() == null and !c.igIsItemToggledOpen();
+    const released_undragged = drags_many and !over_lock and c.igIsItemHovered(0) and c.igIsMouseReleased(c.ImGuiMouseButton_Left) and c.igGetDragDropPayload() == null and !c.igIsItemToggledOpen();
     if (doc.rowTag(it.e)) |tag| {
         c.igSameLine();
         ig.textColoredf(dim, "{s}", .{tag});
@@ -298,7 +310,7 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
         if (h.range == null) h.range = .{ .from = doc.primary().?, .to = it.sid };
     } else if ((clicked and !drags_many) or (released_undragged and !toggles and !io.*.KeyShift)) {
         doc.select(it.sid);
-        o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = c.igIsMouseDoubleClicked(0) });
+        if (c.igIsMouseDoubleClicked(0)) o.ed.viewport.focusEntity(.{ .ed = o.ed, .sid = it.sid, .fit = true });
     }
     if (menu_clicked) _ = c.igOpenPopup("row_menu", 0);
     if (h.script_menu == it.sid) {
@@ -342,8 +354,31 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
         if (c.igMenuItemEx("Duplicate", Shortcut.duplicate.label(&sb).ptr, false, node_ok)) h.duplicateSelection(o.ed);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (c.igMenuItemEx("Delete", Shortcut.delete.label(&sb).ptr, false, node_ok)) o.ed.report("delete", doc.deleteEntities(ids));
+        const lock_label: [:0]const u8 = if (locked_here) "Unlock" else "Lock";
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (c.igMenuItemEx(lock_label.ptr, null, false, true)) o.ed.report("lock", doc.setLocked(.{ .ids = ids, .locked = !locked_here }));
         if (!can) c.igEndDisabled();
         c.igEndPopup();
+    }
+    if (doc.reloads == reloads) {
+        const inherited = !locked_here and doc.locked(it.e);
+        c.igSameLineEx(lock_x, 0);
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        if (!doc.editable() or inherited) c.igBeginDisabled(true);
+        const pressed = c.igInvisibleButton("##lock", ig.v2(lock_side, lock_side), 0);
+        if (!doc.editable() or inherited) c.igEndDisabled();
+        if (drawn) |at| h.rows[at].lock_centre = ig.itemCentre();
+        const hot = c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled);
+        if (hot) c.igSetTooltip(if (inherited) "Locked by an entity above it." else "Lock: the Scene view does not pick, box select or move a locked entity or the entities below it. The Hierarchy still selects it.");
+        const mid = ig.itemCentre();
+        const col = c.igColorConvertFloat4ToU32(if (locked_here) lock_col else if (inherited) dim else ig.v4(dim.x, dim.y, dim.z, if (hot) 0.9 else 0.3));
+        const dl = c.igGetWindowDrawList();
+        const body_lo = ig.v2(mid.x - 4, mid.y - 1);
+        const body_hi = ig.v2(mid.x + 4, mid.y + 5);
+        if (locked_here or inherited) c.ImDrawList_AddRectFilled(dl, body_lo, body_hi, col) else c.ImDrawList_AddRectEx(dl, body_lo, body_hi, col, 0, 1, 0);
+        c.ImDrawList_PathArcTo(dl, ig.v2(mid.x, mid.y - 1), 2.5, std.math.pi, 2 * std.math.pi, 8);
+        c.ImDrawList_PathStroke(dl, col, 1.5, 0);
+        if (pressed) o.ed.report("lock", doc.setLocked(.{ .ids = &.{it.sid}, .locked = !locked_here }));
     }
     return open;
 }

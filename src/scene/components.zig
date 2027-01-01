@@ -85,6 +85,16 @@ pub const Unread = struct {
     }
 };
 
+/// Locks an entity in the editor: a click, a box select and a drag in the Scene view pass over it and
+/// over the entities below it (`ChildOf`). The Hierarchy still selects it, and its lock button adds and
+/// removes this component. A scene file holds it as `.EditorLock = .{}`. The game does not read it.
+pub const EditorLock = struct {
+    pub const scene_group = "Editor";
+};
+
+/// The components of this module that a scene file can hold. `Registry.init` registers them for every game.
+pub const all = .{EditorLock};
+
 comptime {
     reflect.validate(SceneId, "SceneId");
 }

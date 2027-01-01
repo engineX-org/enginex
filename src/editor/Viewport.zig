@@ -11,6 +11,7 @@ const std = @import("std");
 const c = ig.c;
 const camera2d = @import("../camera2d/camera2d.zig");
 const camera2d_overlay = @import("camera2d_overlay.zig");
+const collider2d = @import("collider2d.zig");
 const focus = @import("focus.zig");
 const handles2d = @import("handles2d.zig");
 const host_mod = @import("host.zig");
@@ -29,6 +30,11 @@ const WindowRect = struct { x: f32 = 0, y: f32 = 0, w: f32 = 0, h: f32 = 0 };
 const Inspector = @import("Inspector.zig");
 const Stamp = @import("Stamp.zig");
 
+const ColliderGrip = struct { sid: u32, grip: usize, pointer_to_grip: Vec2 };
+
+const collider_grip_half_pt: f32 = 4;
+const collider_grab_pt: f32 = 7;
+
 const col_collider = ig.col32(80, 220, 120, 230);
 const col_trigger = ig.col32(255, 170, 60, 230);
 const col_marker = ig.col32(200, 120, 255, 230);
@@ -45,6 +51,7 @@ game_size: state.GameSize = .window,
 game_size_edit: ?[2]c_int = null,
 game_room_px: m.Size = .{ .w = 960, .h = 540 },
 drag: ?state.Drag = null,
+resize: ?ColliderGrip = null,
 dragged: std.ArrayList(state.DraggedAtPress) = .empty,
 box: ?state.BoxSelect = null,
 /// The scene view's last click, for cycling through what lies under one spot.
@@ -167,7 +174,12 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     const dl = c.igGetWindowDrawList();
     ed.skel2d_editor.hover(if (hovered) world_mouse else null);
     const layout = v.handles(ed);
-    const handle_hot: ?state.Grip = if (v.drag) |d| d.grip else if (layout != null and hovered) layout.?.gripAt(mp) else null;
+    const sized = v.resizable(ed);
+    const resize_hot: ?usize = if (v.resize) |held| held.grip else if (sized == null or !hovered or v.drag != null) null else for (sized.?.collider.grips(), 0..) |at, i| {
+        const sp = v.toScreen(at);
+        if (@abs(sp.x - mp.x) <= collider_grab_pt and @abs(sp.y - mp.y) <= collider_grab_pt) break i;
+    } else null;
+    const handle_hot: ?state.Grip = if (v.drag) |d| d.grip else if (layout != null and hovered and resize_hot == null) layout.?.gripAt(mp) else null;
     const stamp_at: ?m3.Vec3 = if (space) null else .{ .x = world_mouse.x, .y = world_mouse.y, .z = 0 };
     if (transforming) {
         ed.key_transform.pointer(.{ .ed = ed, .lens = .{ .flat = .{ .panel = v.scene, .cam = v.cam } }, .dl = dl });
@@ -179,6 +191,9 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         if (c.igIsMouseDown(c.ImGuiMouseButton_Left)) ed.skel2d_editor.mouseDrag(&ed.doc, world_mouse, v.cam.zoom) else ed.skel2d_editor.mouseUp(&ed.doc);
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and ed.skel2d_editor.mouseDown(.{ .doc = &ed.doc, .world = world_mouse, .zoom = v.cam.zoom, .more = io.*.KeyShift })) {
         v.last_click = mp;
+    } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and resize_hot != null) {
+        ed.report("resize collider", ed.doc.closeEdit());
+        v.resize = .{ .sid = sized.?.sid, .grip = resize_hot.?, .pointer_to_grip = sized.?.collider.grips()[resize_hot.?].sub(world_mouse) };
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space and handle_hot != null) {
         v.beginDrag(.{ .ed = ed, .sid = ed.doc.primary().?, .grip = handle_hot.?, .world_mouse = world_mouse, .mp = mp, .selects_alone = false, .copy_pending = io.*.KeyAlt });
     } else if (hovered and c.igIsMouseClicked(c.ImGuiMouseButton_Left) and !space) {
@@ -191,7 +206,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
             if (close) v.cycle += 1 else v.cycle = 0;
             under = hits.items[v.cycle % hits.items.len].sid;
         }
-        if (io.*.KeyShift or io.*.KeyCtrl or io.*.KeySuper) {
+        if (io.*.KeyShift) {
             v.box = .{ .start = mp, .extend = true, .toggle = under };
         } else if (under) |sid| {
             const selects_alone = ed.doc.editable() and ed.doc.isSelected(sid) and ed.doc.selection.items.len > 1;
@@ -204,6 +219,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         }
     }
     v.updateDrag(ed, world_mouse, mp);
+    v.updateResize(ed, world_mouse);
     if (v.boxReleased(mp)) |b| {
         if (b.started) {
             const a = v.scene.toWorld(v.cam, b.lo(mp).x, b.lo(mp).y);
@@ -222,6 +238,13 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     if (ed.show_outlines) v.drawOutlines(ed, dl);
     v.drawPlaceholders(ed, dl);
     v.drawSelection(ed, dl);
+    if (v.resizable(ed)) |held| {
+        const col = if (held.collider.trigger) col_trigger else col_collider;
+        for (held.collider.grips(), 0..) |at, i| {
+            const sp = v.toScreen(at);
+            c.ImDrawList_AddRectFilled(dl, ig.v2(sp.x - collider_grip_half_pt, sp.y - collider_grip_half_pt), ig.v2(sp.x + collider_grip_half_pt, sp.y + collider_grip_half_pt), if (resize_hot == i) col_hover | 0xFF000000 else col);
+        }
+    }
     if (v.handles(ed)) |l| l.draw(dl, handle_hot);
     v.drawBox(dl, mp);
     if (ed.stamp.path() != null and hovered and stamp_at != null and ed.doc.editable()) {
@@ -383,8 +406,33 @@ fn handles(v: *const Viewport, ed: *Editor) ?handles2d.Layout {
     if (!ed.doc.editable() or ed.key_transform.on() or ed.stamp.path() != null or ed.tile_paint.tool != null or ed.skel2d_editor.wantsMouse(&ed.doc)) return null;
     const sid = ed.doc.primary() orelse return null;
     if (ed.doc.movablePos(sid) == null) return null;
-    const world = tr.computeWorld2D(ed.doc.world(), ed.doc.entity(sid) orelse return null) orelse return null;
+    const e = ed.doc.entity(sid) orelse return null;
+    if (ed.doc.locked(e)) return null;
+    const world = tr.computeWorld2D(ed.doc.world(), e) orelse return null;
     return .{ .op = ed.scene_tool, .origin = v.toScreen(world.pos), .rot = if (ed.scene_tool == .scale) world.rot else 0 };
+}
+
+fn resizable(v: *const Viewport, ed: *Editor) ?struct { sid: u32, collider: collider2d.Collider } {
+    if (!ed.show_outlines or v.handles(ed) == null) return null;
+    const sid = ed.doc.primary().?;
+    const e = ed.doc.entity(sid).?;
+    const entry = ed.doc.entryIndex("Collider2D") orelse return null;
+    if (ed.doc.isDerived(e, entry)) return null;
+    return .{ .sid = sid, .collider = collider2d.Collider.of(.{ .reg = ed.doc.reg, .world = ed.doc.world(), .e = e }) orelse return null };
+}
+
+fn updateResize(v: *Viewport, ed: *Editor, world_mouse: Vec2) void {
+    const held = v.resize orelse return;
+    const live: ?collider2d.Collider = if (ed.doc.entity(held.sid)) |e| collider2d.Collider.of(.{ .reg = ed.doc.reg, .world = ed.doc.world(), .e = e }) else null;
+    if (!c.igIsMouseDown(c.ImGuiMouseButton_Left) or !ed.doc.editable() or live == null) {
+        v.resize = null;
+        return ed.report("resize collider", ed.doc.closeEdit());
+    }
+    const shape = live.?.resized(.{ .grip = held.grip, .to = world_mouse.add(held.pointer_to_grip), .step = if (ed.snapping()) ed.grid * 0.5 else 0 });
+    ed.doc.setCollider2DShape(.{ .sid = held.sid, .shape = shape, .merge = true }) catch |err| {
+        v.resize = null;
+        ed.report("resize collider", err);
+    };
 }
 
 fn beginDrag(v: *Viewport, o: struct { ed: *Editor, sid: u32, grip: state.Grip, world_mouse: Vec2, mp: ig.ImVec2, selects_alone: bool, copy_pending: bool }) void {
@@ -428,6 +476,7 @@ fn gatherDragged(v: *Viewport, ed: *Editor) doc_mod.Error!void {
     for (tops.items) |sid| {
         if (doc.movablePos(sid) == null) continue;
         const e = doc.entity(sid) orelse continue;
+        if (doc.locked(e)) continue;
         if (!moves and sid != d.grabbed and tr.isDescendantOf(w, doc.entity(d.grabbed) orelse continue, e)) continue;
         const parent: tr.GlobalTransform2D = if (doc.parentOf(e)) |p| tr.computeWorld2D(w, p) orelse .{} else .{};
         try v.dragged.append(ed.gpa, .{ .sid = sid, .local = (w.get(tr.Transform2D, e) orelse continue).*, .world = tr.computeWorld2D(w, e) orelse continue, .parent = parent });

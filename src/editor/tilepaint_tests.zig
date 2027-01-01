@@ -356,11 +356,12 @@ test "editor: while the game plays no key, toolbar button or Tile Palette click 
     try expect(ed.tile_paint.tool == null);
 }
 
-test "editor: a click on a TileMap2D in the Scene view selects it, and F frames its whole grid" {
+test "editor: a click on a painted cell of a TileMap2D in the Scene view selects it, and F frames its whole grid" {
     const r = try open();
     defer r.close();
     const doc = &r.ed.doc;
     doc.select(null);
+    room(r).set(4, 2, 1);
     r.settle();
 
     r.click(at(r, 4, 2));

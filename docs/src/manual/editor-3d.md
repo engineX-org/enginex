@@ -20,7 +20,7 @@ Inspector, tabs, undo and Play, works the same in 3D.
 | Pan | Middle drag |
 | Dolly | The wheel, toward the cursor |
 | Turn the view | The view cube, top right |
-| Frame the selection | F, or a double click in the Hierarchy. A single click there centres on it. |
+| Frame the selection | F, or a double click in the Hierarchy. A single click there selects and leaves the camera where it is. |
 
 The camera is editor state and is never saved. The first view frames the whole
 scene, and framing eases the camera to its new place.
@@ -37,11 +37,15 @@ A left click casts a ray into the scene. It hits:
 Clicking the same spot again cycles through the hits. The Hierarchy follows
 the selection.
 
-Shift, Ctrl or Cmd and a click adds an entity to the selection or takes it
-out. A left drag pulls out a box that selects the entities whose centre is
-inside it, and with one of those keys held it adds them. Ctrl+A (Cmd+A)
-selects every entity. See
+Shift and a click adds an entity to the selection or takes it out. A left
+drag pulls out a box that selects the entities whose centre is inside it, and
+with Shift held it adds them. Ctrl (Cmd) is the snap key and does not change
+the selection. Ctrl+A (Cmd+A) selects every entity. See
 [Selecting several entities](editor.md#selecting-several-entities).
+
+A click and a box pass over a locked entity and the entities below it, and a
+locked entity has no gizmo. A dropped prefab still lands on a locked model.
+See [The Hierarchy](editor.md#the-hierarchy).
 
 While the stamp tool is on, a left click or drag places instances of the
 picked prefab on the ground plane and the gizmo is hidden. See
@@ -106,6 +110,25 @@ The view draws:
 - camera frusta, and the boxes of fog volumes and decals;
 - collider wireframes, switched with Outlines;
 - the box of each selected entity and the hovered object.
+
+### Collider handles
+
+With Outlines on, the `Collider3D` of the entity selected last has six square
+handles, one on each side along its own x, y and z. A drag on one changes the
+size and leaves the centre where it is. Each drag is one undo step.
+
+| Shape | Handles |
+| --- | --- |
+| Box | Each handle sets the half extent along its axis. |
+| Sphere | Every handle sets the radius. |
+| Capsule | The handles on y set the half height, and the other four the radius. |
+| Cylinder | The same as a capsule. |
+
+A convex hull or mesh collider has no handles. With snap on, the changed
+length is a multiple of half the grid step. The handles are hidden while the
+game runs, while a paint tool or a keyboard transform is on, for a locked
+entity and for a collider that another component sets. Where a handle and the
+gizmo overlap, the gizmo takes the drag, so use the handle on the other side.
 
 Dragging a scene file from Assets into the view puts it on the surface under
 the cursor, else on y = 0.

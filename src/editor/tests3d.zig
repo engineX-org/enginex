@@ -636,6 +636,95 @@ pub fn dragAxis(h: *Harness, sid: u32, axis: Vec3, px: f32) !void {
     try std.testing.expect(!gizmo.isUsing());
 }
 
+test "editor: a locked 3D entity is passed over by a click, and it has no gizmo when the Hierarchy selected it" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
+    defer h.deinit();
+    h.placeCamera();
+    const a = h.sid("box a");
+    try h.ed.doc.setLocked(.{ .ids = &.{a}, .locked = true });
+    h.settle();
+    h.click(h.cubeSpot());
+    try std.testing.expectEqual(@as(?u32, h.sid("box c")), h.ed.doc.primary());
+
+    h.ed.doc.select(a);
+    h.settle();
+    const before = h.local(a);
+    try std.testing.expectError(error.NoGizmoHandle, dragAxis(h, a, Vec3.right, 70));
+    try expectVec(before.pos, h.local(a).pos, 0);
+    try std.testing.expectEqual(@as(usize, 1), h.ed.doc.undo_stack.items.len);
+}
+
+const collider_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "crate", .components = .{ .Transform3D = .{ .pos = .{ -4, 1, 0 } }, .Collider3D = .{ .shape = .{ .box = .{ 1, 1, 1 } }, .layer = .world } } },
+    \\        .{ .id = 2, .name = "ball", .components = .{ .Transform3D = .{ .pos = .{ 0, 1, 0 } }, .Collider3D = .{ .shape = .{ .sphere = 1 }, .layer = .trigger, .is_trigger = true } } },
+    \\        .{ .id = 3, .name = "pill", .components = .{ .Transform3D = .{ .pos = .{ 4, 1, 0 } }, .Collider3D = .{ .shape = .{ .capsule = .{ .half_height = 1, .radius = 1 } }, .layer = .world } } },
+    \\    },
+    \\}
+    \\
+;
+
+fn dragHandle(h: *Harness, from: Vec3, to: Vec3) void {
+    const a = h.screen(from);
+    h.mouseTo(a);
+    h.button(.{ .b = 0, .down = true });
+    h.dragTo(a, h.screen(to), 8);
+    h.button(.{ .b = 0, .down = false });
+}
+
+fn shape3(h: *Harness, sid: u32) !p3.Shape {
+    return h.ed.doc.getField(p3.Shape, sid, "Collider3D", "shape");
+}
+
+test "editor: with Outlines on, a drag on a handle of the selected Collider3D resizes its box, sphere or capsule as one undo step, snapped with the snap key, and with Outlines off there is no handle" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = collider_scene });
+    defer h.deinit();
+    h.wideCamera();
+    const doc = &h.ed.doc;
+
+    doc.select(1);
+    h.settle();
+    dragHandle(h, Vec3.v(-5, 1, 0), Vec3.v(-6, 1, 0));
+    try expectVec(Vec3.v(2, 1, 1), (try shape3(h, 1)).box, 0.02);
+    try std.testing.expectEqual(@as(usize, 1), doc.undo_stack.items.len);
+    try std.testing.expectEqualStrings("Resize collider", doc.undoLabel().?);
+    try expectVec(Vec3.v(-4, 1, 0), h.local(1).pos, 0);
+
+    const wide = (try shape3(h, 1)).box.x;
+    h.key(.{ .k = c.ImGuiMod_Super, .down = true });
+    dragHandle(h, Vec3.v(-4 - wide, 1, 0), Vec3.v(-4 - wide - 0.6, 1, 0));
+    h.key(.{ .k = c.ImGuiMod_Super, .down = false });
+    try expectNear(2.5, (try shape3(h, 1)).box.x, 1e-4);
+    try std.testing.expectEqual(@as(usize, 2), doc.undo_stack.items.len);
+
+    doc.select(2);
+    h.settle();
+    dragHandle(h, Vec3.v(-1, 1, 0), Vec3.v(-2, 1, 0));
+    try expectNear(2, (try shape3(h, 2)).sphere, 0.02);
+
+    doc.select(3);
+    h.settle();
+    dragHandle(h, Vec3.v(4, -1, 0), Vec3.v(4, -2, 0));
+    try expectNear(2, (try shape3(h, 3)).capsule.half_height, 0.02);
+    try expectNear(1, (try shape3(h, 3)).capsule.radius, 0);
+    dragHandle(h, Vec3.v(3, 1, 0), Vec3.v(2, 1, 0));
+    try expectNear(2, (try shape3(h, 3)).capsule.radius, 0.02);
+    try std.testing.expectEqual(@as(usize, 5), doc.undo_stack.items.len);
+
+    for (0..5) |_| try doc.undo();
+    try expectVec(Vec3.v(1, 1, 1), (try shape3(h, 1)).box, 0);
+    try expectNear(1, (try shape3(h, 2)).sphere, 0);
+    try expectNear(1, (try shape3(h, 3)).capsule.half_height, 0);
+
+    h.ed.show_outlines = false;
+    doc.select(1);
+    h.settle();
+    dragHandle(h, Vec3.v(-5, 1, 0), Vec3.v(-6, 1, 0));
+    try expectVec(Vec3.v(1, 1, 1), (try shape3(h, 1)).box, 0);
+}
+
 test "editor: dragging the translate gizmo moves the local transform and is one undo step" {
     var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();

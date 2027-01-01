@@ -11,7 +11,7 @@
 //!     pub fn editorFinalize(g: *Game, e: ecs.Entity) editor.Rebuild   // after an edit: rebuild derived state
 //!     pub fn editorPlay(g: *Game) void                                // after Play reloaded the scene
 //!     pub fn editorCollisions(g: *Game, rows: []const project.Collision) void // the collision layers of Project Settings, for the physics the next reload installs; copy the rows
-//!     pub fn editorShapes(g: *Game, e: ecs.Entity, out: *editor.ShapeList) void // outlines to pick by, added to those of the engine's sprites, meshes and skeletons
+//!     pub fn editorShapes(g: *Game, e: ecs.Entity, out: *editor.ShapeList) void // outlines to pick by, added to those of the engine's sprites, meshes, skeletons, tile maps and colliders
 //!     pub fn editorData(g: *Game) []const scene.DataSet               // data files (styles) the Inspector can edit
 //!     pub fn editorDataChanged(g: *Game, set: usize, path: []const u8) editor.Rebuild
 //!     pub fn editorShapesIn(g: *Game, world: *ecs.World, e: ecs.Entity, out: *editor.ShapeList) void // outlines in another world
@@ -170,6 +170,9 @@ fn distToSegment(p: m.Vec2, a: m.Vec2, b: m.Vec2) f32 {
 pub const ShapeList = struct {
     items: [8]Shape = undefined,
     len: usize = 0,
+    /// The editor sets it: the first shape is the grid of a `TileMap2D`, which a click and a box select
+    /// take on its painted cells only.
+    cells: bool = false,
 
     pub fn add(l: *ShapeList, s: Shape) void {
         if (l.len == l.items.len) return;

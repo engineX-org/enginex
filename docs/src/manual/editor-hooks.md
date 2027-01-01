@@ -18,7 +18,7 @@ methods other than `editorScript` take the run's `ctx` after the game:
 | --- | --- |
 | `editorFinalize(g, ctx, e) editor.Rebuild` | Runs after an edit of entity `e`. `.scene` asks for a rebuild when the edit changes what other entities derive from, such as Courier's solids, zones and spawn points. The editor rebuilds once the edit ends, not on every frame of a drag. |
 | `editorPlay(g, ctx)` | Runs after Play rebuilt the scene, for instance to skip a title screen. |
-| `editorShapes(g, ctx, e, out)` | Outlines of `e` to draw and to pick by, added to the rectangle the editor gives a `Sprite2D`, `Mesh2D` or `Skeleton2D`: colliders, triggers, markers and what the game draws itself. An entity with no outline shows as a cross at its `Transform2D`. |
+| `editorShapes(g, ctx, e, out)` | Outlines of `e` to draw and to pick by, added to the rectangle the editor gives a `Sprite2D`, `Mesh2D`, `Skeleton2D` or `TileMap2D` and to the shape of a `Collider2D`: areas, markers and what the game draws itself. An entity with no outline shows as a cross at its `Transform2D`. |
 | `editorShapesIn(g, ctx, world, e, out)` | The same for an entity of another world, the context preview's. |
 | `editorData(g, ctx) []const scene.DataSet` | The [data files](data-files.md) the Inspector edits. |
 | `editorDataChanged(g, ctx, set, path) editor.Rebuild` | Runs after an edit of a data file. |
@@ -256,8 +256,8 @@ planks and lights.
 
 A game with none of the hooks gets what the editor knows of any game. Every
 entity with a `GlobalTransform2D` shows the texture of its
-[`Sprite2D`](2d/sprites.md) and the shapes `editorShapesIn` gives, and an
-entity with neither shows a marker. The engine draws no lights or terrain in
+[`Sprite2D`](2d/sprites.md), the outline of its `Collider2D` and the shapes
+`editorShapesIn` gives, and an entity with none of them shows a marker. The engine draws no lights or terrain in
 the preview, so a game that wants those implements `editorContextDraw`.
 
 A `Sprite2D` with a `SpriteAnimator2D` shows the frame its animator starts on.

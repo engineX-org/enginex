@@ -4,11 +4,7 @@
 const e = @import("enginex");
 const std = @import("std");
 const editor = e.editor;
-const m = e.math;
 const ecs = e.ecs;
-const Vec2 = m.Vec2;
-const Rect = m.Rect;
-const v2 = m.v2;
 const comps = @import("components.zig");
 const Enemy = @import("enemy.zig").Enemy;
 const Game = @import("game.zig").Game;
@@ -65,35 +61,19 @@ pub fn play(g: *Game) void {
     if (g.state == .title) g.startGame();
 }
 
-fn rectAround(at: Vec2, half: Vec2) Rect {
-    return .{ .pos = at.sub(half), .size = half.scale(2) };
-}
-
-/// Outlines for the scene view on top of the sprites the engine outlines: solids, hazards, colliders
-/// and the areas of zones, camera regions and backdrops.
+/// Outlines for the scene view on top of the sprites and colliders the engine outlines: solids, hazards
+/// and the areas of zones, backdrops and the hidden hollow.
 pub fn shapes(g: *Game, ent: ecs.Entity, out: *editor.ShapeList) void {
     shapesIn(g, &g.world, ent, out);
 }
 
 /// `shapes` for an entity of `w`, a world other than the game's (the context preview's).
 pub fn shapesIn(_: *Game, w: *ecs.World, ent: ecs.Entity, out: *editor.ShapeList) void {
-    const at: Vec2 = if (e.transform.computeWorld2D(w, ent)) |t| t.pos else .{};
     if (w.get(comps.Solid, ent)) |s| {
         out.add(.{ .kind = .collider, .geom = .{ .rect = s.rect }, .z = -10 });
     }
     if (w.get(comps.Hazard, ent)) |h| {
         out.add(.{ .kind = .trigger, .geom = .{ .rect = h.rect }, .z = -5 });
-    }
-    if (w.get(comps.Collider, ent)) |col| {
-        if (!w.has(comps.Solid, ent) and !w.has(comps.Hazard, ent)) {
-            const c = at.add(col.offset);
-            const kind: editor.ShapeKind = if (col.is_trigger) .trigger else .collider;
-            switch (col.shape) {
-                .box => |half| out.add(.{ .kind = kind, .geom = .{ .rect = rectAround(c, half) } }),
-                .circle => |r| out.add(.{ .kind = kind, .geom = .{ .circle = .{ .c = c, .r = r } } }),
-                .capsule => |cp| out.add(.{ .kind = kind, .geom = .{ .capsule = .{ .a = c.add(cp.a), .b = c.add(cp.b), .r = cp.radius } } }),
-            }
-        }
     }
     inline for (.{ comps.Zone, comps.Backdrop, comps.Hollow }) |T| {
         if (w.get(T, ent)) |a| {

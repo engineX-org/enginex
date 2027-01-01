@@ -1178,3 +1178,9 @@ Makes the element a button. The focused button is the one the mouse last moved o
 | `focused_look` | Look | `.{ .color = .{ 0.235, 0.29, 0.4 }, .border_color = .{ 0.949, 0.824, 0.478 }, .text_color = .{ 1, 1, 1 } }` |  |
 | `pressed_look` | Look | `.{ .color = .{ 0.949, 0.824, 0.478 }, .border_color = .{ 1, 1, 1 }, .text_color = .{ 0.102, 0.114, 0.149 } }` |  |
 | `disabled_look` | Look | `.{ .color = .{ 0.133, 0.145, 0.18 }, .border_color = .{ 0.227, 0.247, 0.298 }, .text_color = .{ 0.424, 0.439, 0.502 } }` |  |
+
+## EditorLock
+
+Locks an entity in the editor: a click, a box select and a drag in the Scene view pass over it and over the entities below it (`ChildOf`). The Hierarchy still selects it, and its lock button adds and removes this component. A scene file holds it as `.EditorLock = .{}`. The game does not read it.
+
+A tag with no fields: write `.{}`.

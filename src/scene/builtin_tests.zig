@@ -31,7 +31,8 @@ fn loadMessage(reg: scene.Registry, comptime component: []const u8) ![]const u8 
 
 test "scene: a scene with one of every built-in component loads with only the built-ins registered" {
     const reg = builtinRegistry();
-    try std.testing.expectEqual(scene.builtin_components.len, reg.entries.len);
+    try std.testing.expectEqual(scene.builtin_components.len + scene.components.all.len, reg.entries.len);
+    try std.testing.expect(reg.find("EditorLock") != null);
 
     var text: std.Io.Writer.Allocating = .init(alloc);
     defer text.deinit();

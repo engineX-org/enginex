@@ -25,6 +25,7 @@
 //! file sits where the instance did (`Placement`), and `attach3D` hands it to the 3D renderer
 //! (`Render3d.setContext`), which draws its models dimmed and lets its lights light the view.
 const anim = @import("../anim/anim.zig");
+const collider2d = @import("collider2d.zig");
 const console = @import("console.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
@@ -164,12 +165,12 @@ pub fn attach3D(cx: ?*Context, gx: *gfx.Gfx) void {
 const ink = m.Color.rgba(0.85, 0.87, 0.95, 1);
 const fill = m.Color.rgba(0.55, 0.6, 0.75, 0.35);
 
-/// What any game gets: the outlines of its entities, or a marker where an entity is.
 fn drawFallback(c: *Context, loaded: *RunAssets, host: host_mod.Host, cv: *gfx.Canvas) void {
     var q = c.world.query(.{transform.GlobalTransform2D}).chunks();
     while (q.next()) |ch| {
         for (ch.entities(), ch.slice(transform.GlobalTransform2D)) |e, t| {
             var list: host_mod.ShapeList = .{};
+            if (collider2d.Collider.of(.{ .reg = c.prefabs.reg, .world = &c.world, .e = e })) |held| list.add(held.outline(0));
             if (host.shapesIn) |f| f(host.ctx, &c.world, e, &list);
             if (c.world.get(sprite2d.Sprite2D, e)) |sp| {
                 var plain = sp.*;
