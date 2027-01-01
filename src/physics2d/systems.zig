@@ -264,7 +264,8 @@ pub fn Pipeline(Layer: type) type {
                 const e = p.entityOfBody(tb.body) orelse continue;
                 if (!w.isAlive(e) or !w.has(tilemap2d.TileMap2D, e)) gone.append(gpa, e) catch @panic("physics2d: out of memory");
             }
-            for (gone.items) |e| p.dropTileBody(e);
+            for (gone.items) |e| p.dropTileBody(.{ .map = e, .gone = true });
+            p.forgetTouches(.{ .world = w });
             var rects: std.ArrayList(m.Rect) = .empty;
             defer rects.deinit(gpa);
             var maps: std.ArrayList(Entity) = .empty;
@@ -275,7 +276,7 @@ pub fn Pipeline(Layer: type) type {
             for (maps.items) |e| {
                 const g = w.get(Global, e).?.*;
                 const mp = tilemap2d.Map.of(w, e) orelse {
-                    p.dropTileBody(e);
+                    p.dropTileBody(.{ .map = e });
                     continue;
                 };
                 const layer = std.meta.stringToEnum(Layer, mp.map.collision_layer);
@@ -285,30 +286,43 @@ pub fn Pipeline(Layer: type) type {
                         tb.at.pos.x == g.pos.x and tb.at.pos.y == g.pos.y and tb.at.rot == g.rot and tb.at.scale.x == g.scale.x and tb.at.scale.y == g.scale.y;
                     if (same) continue;
                 }
-                p.dropTileBody(e);
-                rects.clearRetainingCapacity();
-                if (layer == null) {
-                    log.warn("physics2d: a TileMap2D of {s} has the collision layer \"{s}\", which is not a layer of the game; it has no colliders\n", .{ mp.map.tile_set, mp.map.collision_layer });
-                } else mp.blocks(.bodies, &rects);
+                p.dropTileBody(.{ .map = e });
+                if (layer == null) log.warn("physics2d: a TileMap2D of {s} has the collision layer \"{s}\", which is not a layer of the game; it has no colliders\n", .{ mp.map.tile_set, mp.map.collision_layer });
                 var bd = b2.b2DefaultBodyDef();
                 bd.type = b2.b2_staticBody;
                 bd.position = .{ .x = g.pos.x, .y = g.pos.y };
                 bd.rotation = rotOf(g.rot);
                 var tb: world_mod.TileBody = .{ .body = b2.b2CreateBody(p.id, &bd), .version = mp.grid.version, .generation = generation, .at = g, .layer = layer_bits };
                 p.setBody(tb.body, e);
-                var sd = b2.b2DefaultShapeDef();
-                sd.filter.categoryBits = @as(u64, 1) << @as(u6, @intCast(layer_bits));
-                sd.filter.maskBits = p.masks[layer_bits] | Class.all | Class.solid | Class.no_one_way;
-                sd.enableSensorEvents = false;
-                sd.enableContactEvents = false;
                 const cell = mp.tile_set.tileSize().mul(g.scale);
-                for (rects.items) |r| {
-                    const mid = r.center().mul(cell);
-                    const half = r.size.mul(cell).scale(0.5);
-                    const poly = b2.b2MakeOffsetBox(@abs(half.x), @abs(half.y), .{ .x = mid.x, .y = mid.y }, .{ .c = 1, .s = 0 });
-                    const shape = b2.b2CreatePolygonShape(tb.body, &sd, &poly);
-                    p.setShape(shape, .{ .entity = e });
-                    tb.shapes.append(gpa, shape) catch @panic("physics2d: out of memory");
+                for ([_]tilemap2d.Map.Blocking{ .bodies, .one_way, .triggers }) |what| {
+                    rects.clearRetainingCapacity();
+                    if (layer != null) mp.blocks(what, &rects);
+                    var sd = b2.b2DefaultShapeDef();
+                    sd.filter.categoryBits = @as(u64, 1) << @as(u6, @intCast(layer_bits));
+                    sd.filter.maskBits = p.masks[layer_bits] | switch (what) {
+                        .bodies => Class.all | Class.solid | Class.no_one_way,
+                        .one_way => Class.all | Class.solid,
+                        .triggers => Class.all,
+                        .agents => unreachable,
+                    };
+                    sd.isSensor = what == .triggers;
+                    sd.enableSensorEvents = what == .triggers;
+                    sd.enableContactEvents = false;
+                    const flags: u8 = switch (what) {
+                        .bodies => 0,
+                        .one_way => ShapeInfo.one_way,
+                        .triggers => ShapeInfo.trigger | ShapeInfo.tile_sensor,
+                        .agents => unreachable,
+                    };
+                    for (rects.items) |r| {
+                        const mid = r.center().mul(cell);
+                        const half = r.size.mul(cell).scale(0.5);
+                        const poly = b2.b2MakeOffsetBox(@abs(half.x), @abs(half.y), .{ .x = mid.x, .y = mid.y }, .{ .c = 1, .s = 0 });
+                        const shape = b2.b2CreatePolygonShape(tb.body, &sd, &poly);
+                        p.setShape(shape, .{ .entity = e, .flags = flags, .top = mid.y - @abs(half.y) });
+                        tb.shapes.append(gpa, shape) catch @panic("physics2d: out of memory");
+                    }
                 }
                 p.tile_bodies.put(gpa, e.toBits(), tb) catch @panic("physics2d: out of memory");
             }
@@ -618,6 +632,11 @@ pub fn collectEvents(w: *ecs.World) void {
         const ev = se.beginEvents[i];
         const a = p.entityOf(ev.sensorShapeId) orelse continue;
         const b = p.entityOf(ev.visitorShapeId) orelse continue;
+        if (p.shapeInfo(ev.sensorShapeId).?.flags & ShapeInfo.tile_sensor != 0) {
+            const touch = (p.tile_touches.getOrPutValue(gpa, .{ a.toBits(), b.toBits() }, .{}) catch @panic("physics2d: out of memory")).value_ptr;
+            touch.count += 1;
+            if (touch.count > 1 or touch.carried) continue;
+        }
         push(list, .trigger_enter, a, b);
     }
     i = 0;
@@ -626,7 +645,26 @@ pub fn collectEvents(w: *ecs.World) void {
         if (!b2.b2Shape_IsValid(ev.sensorShapeId) or !b2.b2Shape_IsValid(ev.visitorShapeId)) continue;
         const a = p.entityOf(ev.sensorShapeId) orelse continue;
         const b = p.entityOf(ev.visitorShapeId) orelse continue;
+        if (p.shapeInfo(ev.sensorShapeId).?.flags & ShapeInfo.tile_sensor != 0) {
+            const touch = p.tile_touches.getPtr(.{ a.toBits(), b.toBits() }) orelse continue;
+            if (touch.count == 0) continue;
+            touch.count -= 1;
+            if (touch.count > 0 or touch.carried) continue;
+            _ = p.tile_touches.remove(.{ a.toBits(), b.toBits() });
+        }
         push(list, .trigger_exit, a, b);
+    }
+    var left: std.ArrayList([2]u64) = .empty;
+    defer left.deinit(gpa);
+    var touches = p.tile_touches.iterator();
+    while (touches.next()) |kv| {
+        if (!kv.value_ptr.carried) continue;
+        kv.value_ptr.carried = false;
+        if (kv.value_ptr.count == 0) left.append(gpa, kv.key_ptr.*) catch @panic("physics2d: out of memory");
+    }
+    for (left.items) |k| {
+        _ = p.tile_touches.remove(k);
+        push(list, .trigger_exit, Entity.fromBits(@intCast(k[0])), Entity.fromBits(@intCast(k[1])));
     }
 
     // Box2D reports in the order its internal arrays hold things; sorting makes the order depend on

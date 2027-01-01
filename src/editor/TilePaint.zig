@@ -129,6 +129,37 @@ pub const Mode = enum {
     pick,
     /// Changes the `collision` of the tile and writes the tile set file.
     collision,
+    /// Turns the `one_way` of the tile on or off and writes the tile set file.
+    one_way,
+    /// Turns the `trigger` of the tile on or off and writes the tile set file.
+    trigger,
+
+    fn title(md: Mode) [:0]const u8 {
+        return switch (md) {
+            .pick => "Pick",
+            .collision => "Collision",
+            .one_way => "One-way",
+            .trigger => "Trigger",
+        };
+    }
+
+    fn tip(md: Mode) [:0]const u8 {
+        return switch (md) {
+            .pick => "",
+            .collision => "Click a tile to change what of it blocks bodies: nothing, then the whole tile, then its lower half. A tile with another rect keeps it. Each click changes the line of the tile in the tile set file and is one undo step. The red areas block.",
+            .one_way => "Click a tile to make it a platform, or an ordinary tile again. A character passes a platform from below and lands on its top edge. The platform is the collision of the tile, or the whole tile when it has none. A trigger tile stops being one. Each click changes the line of the tile in the tile set file and is one undo step. The blue areas are platforms.",
+            .trigger => "Click a tile to make it a trigger, or an ordinary tile again. A trigger blocks nothing and sends the trigger events of the map's entity. Its area is the collision of the tile, or the whole tile when it has none. A platform tile stops being one. Each click changes the line of the tile in the tile set file and is one undo step. The green areas are triggers.",
+        };
+    }
+
+    fn label(md: Mode) []const u8 {
+        return switch (md) {
+            .pick => "",
+            .collision => "Tile collision",
+            .one_way => "Tile one-way",
+            .trigger => "Tile trigger",
+        };
+    }
 };
 
 const NewSet = struct {
@@ -152,6 +183,8 @@ const col_bounds = ig.col32(255, 255, 255, 70);
 const col_cell = ig.col32(255, 255, 255, 60);
 const col_picked = ig.col32(255, 220, 60, 255);
 const col_solid = ig.col32(255, 70, 60, 120);
+const col_one_way = ig.col32(70, 150, 255, 140);
+const col_trigger = ig.col32(70, 220, 110, 120);
 const lower_half: m.Rect = .{ .pos = .{ .x = 0, .y = 0.5 }, .size = .{ .x = 1, .y = 0.5 } };
 const tile_gap: f32 = 2;
 
@@ -448,9 +481,10 @@ pub fn newSet(s: *TilePaint, o: struct { ed: *Editor, key: []const u8 }) ?[]cons
 /// The Tile Palette panel: the tools, and the tile set of the primary's `TileMap2D` cut into its
 /// tiles. A click on a tile makes it the picked tile and turns the brush on unless the line, the
 /// rectangle or the fill is. With Collision on, a click changes the `collision` of the tile instead:
-/// none, then the whole tile, then its lower half, and a tile with another rect keeps it. Each change
-/// rewrites the entry of the tile in the tile set file as one undo step. A hovered tile shows its
-/// index, name, value, collision and `walkable`.
+/// none, then the whole tile, then its lower half, and a tile with another rect keeps it. With
+/// One-way or Trigger on, a click turns that flag of the tile on or off and the other flag off. Each
+/// change rewrites the entry of the tile in the tile set file as one undo step. A hovered tile shows
+/// its index, name, value, collision, `walkable`, `one_way` and `trigger`.
 pub fn draw(s: *TilePaint, ed: *Editor) void {
     if (!ed.beginPanel(.{ .panel = .tile_palette, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing })) return;
     defer c.igEnd();
@@ -470,12 +504,14 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
     c.igSetNextItemWidth(70);
     _ = c.igDragFloatEx("##tile_zoom", &s.zoom, 0.05, 0.5, 16, "%.1fx", c.ImGuiSliderFlags_AlwaysClamp);
     if (c.igIsItemHovered(0)) c.igSetTooltip("Points per texel of the tiles below.");
-    c.igSameLine();
-    const collides = s.mode == .collision;
-    if (collides) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
-    if (s.marks.smallButton("mode:collision", .{}, "Collision")) s.mode = if (collides) .pick else .collision;
-    if (collides) c.igPopStyleColor();
-    if (c.igIsItemHovered(0)) c.igSetTooltip("Click a tile to change what of it blocks bodies: nothing, then the whole tile, then its lower half. A tile with another rect keeps it. Each click changes the line of the tile in the tile set file and is one undo step. The red areas block.");
+    for ([_]Mode{ .collision, .one_way, .trigger }) |md| {
+        c.igSameLine();
+        const on = s.mode == md;
+        if (on) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
+        if (s.marks.smallButton("mode:{s}", .{@tagName(md)}, md.title())) s.mode = if (on) .pick else md;
+        if (on) c.igPopStyleColor();
+        if (c.igIsItemHovered(0)) s.marks.showTip(md.tip());
+    }
     const t = target(ed) orelse return ig.textColoredf(dim, "Select an entity with a TileMap2D to see its tile set.", .{});
     const sets = tilemap2d.TileSets.of(ed.doc.world());
     const ts = sets.get(t.map.tile_set) orelse {
@@ -517,14 +553,21 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
             c.ImDrawList_AddImageEx(dl, ig.imageRef(tex.view), lo, hi, ig.v2(r.pos.x / tex.w, r.pos.y / tex.h), ig.v2(r.end().x / tex.w, r.end().y / tex.h), ig.col32(255, 255, 255, 255));
         } else c.ImDrawList_AddRectEx(dl, lo, hi, col_cell, 0, 1, 0);
         if (index == s.tile) c.ImDrawList_AddRectEx(dl, ig.v2(lo.x - 1, lo.y - 1), ig.v2(hi.x + 1, hi.y + 1), col_picked, 0, 2, 0);
-        if (s.mode == .collision) {
-            const solid: ?m.Rect = switch (ts.tiles[i].collision) {
+        const marked: ?m.Rect = switch (s.mode) {
+            .pick => null,
+            .collision => switch (ts.tiles[i].collision) {
                 .none => null,
                 .full => .{ .size = .{ .x = 1, .y = 1 } },
                 .rect => |r| r,
-            };
-            if (solid) |r| c.ImDrawList_AddRectFilledEx(dl, ig.v2(lo.x + r.pos.x * size.x, lo.y + r.pos.y * size.y), ig.v2(lo.x + r.end().x * size.x, lo.y + r.end().y * size.y), col_solid, 0, 0);
-        }
+            },
+            .one_way => if (ts.tiles[i].one_way) ts.tiles[i].area() else null,
+            .trigger => if (ts.tiles[i].trigger) ts.tiles[i].area() else null,
+        };
+        if (marked) |r| c.ImDrawList_AddRectFilledEx(dl, ig.v2(lo.x + r.pos.x * size.x, lo.y + r.pos.y * size.y), ig.v2(lo.x + r.end().x * size.x, lo.y + r.end().y * size.y), switch (s.mode) {
+            .pick, .collision => col_solid,
+            .one_way => col_one_way,
+            .trigger => col_trigger,
+        }, 0, 0);
         if (hit) switch (s.mode) {
             .pick => {
                 s.tile = index;
@@ -537,6 +580,7 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
                     changed = index;
                 },
             },
+            .one_way, .trigger => changed = index,
         };
         if (c.igIsItemHovered(0)) {
             const tile = &ts.tiles[i];
@@ -549,21 +593,33 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
                 else
                     ig.labelf(&cb, "rect {d} {d} {d} {d}", .{ r.pos.x, r.pos.y, r.size.x, r.size.y }),
             };
-            s.marks.showTip(ig.labelf(&tb, "tile {d}\nname {s}\nvalue {d}\ncollision {s}\nwalkable {s}", .{ i, if (tile.name.len > 0) tile.name else "(none)", tile.value, collision, if (tile.walkable) "yes" else "no" }));
+            s.marks.showTip(ig.labelf(&tb, "tile {d}\nname {s}\nvalue {d}\ncollision {s}\nwalkable {s}\none-way {s}\ntrigger {s}", .{ i, if (tile.name.len > 0) tile.name else "(none)", tile.value, collision, if (tile.walkable) "yes" else "no", if (tile.one_way) "yes" else "no", if (tile.trigger) "yes" else "no" }));
         }
     };
     var tile = ts.tiles[changed orelse return];
-    tile.collision = switch (tile.collision) {
-        .none => .full,
-        .full => .{ .rect = lower_half },
-        .rect => .none,
-    };
-    const on_disk = ed.run_assets.files.read(ts.path) orelse return ed.console.err("tile collision: cannot read {s}", .{ts.path});
+    switch (s.mode) {
+        .pick => return,
+        .collision => tile.collision = switch (tile.collision) {
+            .none => .full,
+            .full => .{ .rect = lower_half },
+            .rect => .none,
+        },
+        .one_way => {
+            tile.one_way = !tile.one_way;
+            tile.trigger = false;
+        },
+        .trigger => {
+            tile.trigger = !tile.trigger;
+            tile.one_way = false;
+        },
+    }
+    const what = s.mode.label();
+    const on_disk = ed.run_assets.files.read(ts.path) orelse return ed.console.err("{s}: cannot read {s}", .{ what, ts.path });
     defer fileio.alloc.free(on_disk);
-    const text = ed.gpa.dupeSentinel(u8, on_disk, 0) catch return ed.report("tile collision", error.OutOfMemory);
+    const text = ed.gpa.dupeSentinel(u8, on_disk, 0) catch return ed.report(what, error.OutOfMemory);
     defer ed.gpa.free(text);
     var diag: scene.Diag = .{};
-    const edited = tilemap2d.TileSetFile.withTile(.{ .gpa = ed.gpa, .name = ts.path, .text = text, .tile = tile, .diag = &diag }) catch return ed.console.err("tile collision: {s}", .{diag.message()});
+    const edited = tilemap2d.TileSetFile.withTile(.{ .gpa = ed.gpa, .name = ts.path, .text = text, .tile = tile, .diag = &diag }) catch return ed.console.err("{s}: {s}", .{ what, diag.message() });
     defer ed.gpa.free(edited);
-    ed.report("tile collision", ed.doc.commitFiles(.{ .edits = &.{.{ .set = null, .root = .assets, .path = ts.path, .text = edited }}, .label = "Tile collision" }));
+    ed.report(what, ed.doc.commitFiles(.{ .edits = &.{.{ .set = null, .root = .assets, .path = ts.path, .text = edited }}, .label = what }));
 }

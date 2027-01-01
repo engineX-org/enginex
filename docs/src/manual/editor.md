@@ -332,8 +332,8 @@ panel and the Tiles list of the toolbar appear once the scene holds a
 The Tile Palette shows the tile set of that map, cut into its tiles in the
 order of the atlas. A click on a tile makes it the picked tile, outlined in
 yellow, and turns the brush on unless the line, the rectangle or the fill is
-on. A hovered tile shows its index, `name`, `value`, `collision` and
-`walkable`. The number field beside the tools sets how large the tiles are
+on. A hovered tile shows its index, `name`, `value`, `collision`, `walkable`,
+`one_way` and `trigger`. The number field beside the tools sets how large the tiles are
 drawn. A map whose tile set does not load shows the error of the file there,
 and a map that names no tile set says where
 [New tile set...](#making-and-changing-a-tile-set) is.
@@ -396,6 +396,16 @@ it is, a tile with no entry gets a line before the entry of the next tile, and
 a tile left with no value of its own loses its entry. Comments and blank lines
 stay. The maps that use the tile set build their colliders again. Click
 Collision again to pick tiles.
+
+The One-way and Trigger buttons work the same way for the `one_way` and the
+`trigger` of a tile. While One-way is on, the palette marks the platforms in
+blue, and a click on a tile makes it a platform or an ordinary tile again.
+While Trigger is on, it marks the triggers in green, and a click makes the tile
+a trigger or an ordinary tile again. A tile is one or the other, so turning one
+on turns the other off. The marked area is the `collision` of the tile, or the
+whole tile when it has none. The undo steps are called Tile one-way and Tile
+trigger. [Tile maps](2d/tile-maps.md#platforms-and-triggers) says what the
+physics makes of both.
 
 ## The Hierarchy
 

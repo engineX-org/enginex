@@ -1,6 +1,7 @@
 //! tiles2d: a room drawn from one `TileMap2D` (`enginex.tilemap2d`). The tile set
-//! `assets/tiles/tiles.tileset` says which tiles are walls, and the hero walks into them; spikes send
-//! the hero back to the start.
+//! `assets/tiles/tiles.tileset` says which tiles are walls, and the hero walks into them. The ledge is a
+//! one-way tile: the hero crosses it going up the screen and stops on it coming down. The spikes are
+//! trigger tiles, and the hero that touches one goes back to the start.
 //!
 //!   zig build tiles2d                          play
 //!   zig build tiles2d -- --editor              the scene in the editor (Debug builds)
@@ -22,6 +23,8 @@ pub const Hero = struct {
     /// World units per second.
     speed: f32 = 160,
     spawn: m.Vec2 = .{},
+    /// Half the side of the box that `spikes` looks for trigger tiles in, the radius of the collider.
+    reach: f32 = 11,
 };
 
 pub const Act = enum { left, right, up, down, quit };
@@ -35,6 +38,7 @@ pub const Game = struct {
     pub fn install(ctx: *e.app.Ctx) !void {
         e.installDefaults(ctx.world);
         e.physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer), .gravity = m.v2(0, 0) });
+        ctx.world.addSystem(.update, spikes);
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx }) !*Game {
@@ -57,18 +61,31 @@ pub const Game = struct {
     }
 };
 
-/// Sets the hero's velocity from `dir` (each axis -1 to 1), and sends the hero back to the start when it
-/// stands on a tile named "spikes".
+/// Sets the hero's velocity from `dir` (each axis -1 to 1).
 pub fn walk(w: *e.ecs.World, dir: m.Vec2) void {
-    const grid = levelMap(w);
-    var it = w.query(.{ Transform2D, *e.physics2d.Body2D, Hero }).chunks();
+    var it = w.query(.{ *e.physics2d.Body2D, Hero }).chunks();
     while (it.next()) |ch| {
-        for (ch.entities(), ch.slice(Transform2D), ch.slice(e.physics2d.Body2D), ch.slice(Hero)) |ent, t, *body, hero| {
+        for (ch.slice(e.physics2d.Body2D), ch.slice(Hero)) |*body, hero| {
             const len = dir.length();
             body.velocity = if (len > 0) dir.scale(hero.speed / @max(len, 1)) else .{};
-            const map = grid orelse continue;
-            const under = map.tile(map.cellAt(t.pos) orelse continue) orelse continue;
-            if (std.mem.eql(u8, under.name, "spikes")) e.physics2d.teleport(w, ent, hero.spawn);
+        }
+    }
+}
+
+/// Sends a hero back to its start when it goes into a trigger tile named "spikes". The trigger event names
+/// the map and the hero, and `Map.flagged` gives the trigger tiles the hero touches.
+fn spikes(w: *e.ecs.World, touches: e.ecs.EventReader(e.physics2d.Event)) void {
+    var cells: std.ArrayList(tilemap2d.Cell) = .empty;
+    defer cells.deinit(e.fileio.alloc);
+    for (touches.read()) |ev| {
+        if (ev.kind != .trigger_enter) continue;
+        const hero = w.get(Hero, ev.b) orelse continue;
+        const map = tilemap2d.Map.of(w, ev.a) orelse continue;
+        map.flagged(.{ .gpa = e.fileio.alloc, .flag = .trigger, .center = w.get(Transform2D, ev.b).?.pos, .half = m.v2(hero.reach, hero.reach), .out = &cells });
+        for (cells.items) |cell| {
+            if (!std.mem.eql(u8, map.tile(cell).?.name, "spikes")) continue;
+            e.physics2d.teleport(w, ev.b, hero.spawn);
+            break;
         }
     }
 }

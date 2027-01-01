@@ -127,12 +127,31 @@ test "a wall the game paints blocks the hero from the next tick, and a wall it c
     try std.testing.expect(heroAt(&h).x > 15 * 32);
 }
 
-test "spikes send the hero back to the start" {
+test "the hero that walks into the spikes, which are trigger tiles and block nothing, is back at the start" {
     var h = try start();
     defer h.deinit();
-    place(&h, .{ .x = 22, .y = 15 });
-    walkFor(&h, .{}, 2);
-    try std.testing.expectEqual(m.v2(112, 112), heroAt(&h));
+    place(&h, .{ .x = 22, .y = 13 });
+    walkFor(&h, .{}, 3);
+    try std.testing.expectEqual(tilemap2d.Cell{ .x = 22, .y = 13 }, mapOf(&h).cellAt(heroAt(&h)).?);
+    var ticks: u32 = 0;
+    while (ticks < 60 and heroAt(&h).x != 112) : (ticks += 1) walkFor(&h, m.v2(0, 1), 1);
+    try std.testing.expect(ticks > 5 and ticks < 30);
+    try std.testing.expectEqual(@as(f32, 112), heroAt(&h).x);
+    try std.testing.expectApproxEqAbs(@as(f32, 112), heroAt(&h).y, 4);
+    try std.testing.expect(mapOf(&h).tile(.{ .x = 22, .y = 15 }).?.trigger);
+}
+
+test "the hero crosses the ledge, a one-way tile, going up the screen and stops on it coming down" {
+    var h = try start();
+    defer h.deinit();
+    const ledge_top = 5 * 32 + 16;
+    place(&h, .{ .x = 17, .y = 7 });
+    walkFor(&h, m.v2(0, -1), 90);
+    try std.testing.expect(heroAt(&h).y < ledge_top - 32);
+
+    place(&h, .{ .x = 17, .y = 3 });
+    walkFor(&h, m.v2(0, 1), 90);
+    try std.testing.expectApproxEqAbs(@as(f32, ledge_top - 11), heroAt(&h).y, 1.5);
 }
 
 test "the scene file keeps the cells in one line, and a saved scene loads the cells the game changed" {

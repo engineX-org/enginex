@@ -46,7 +46,9 @@ capsules: a box collider becomes the capsule inscribed in it, and a circle a
 capsule of zero length. Collider sizes are in pixels and do not follow
 `Transform2D.scale`. A trigger (`is_trigger`) detects overlaps and never blocks.
 A `one_way` collider blocks characters and kinematic movers only while they are
-above it and moving down. Dynamic bodies treat it as an ordinary solid.
+above it and moving down. Dynamic bodies treat it as an ordinary solid. A tile
+of a [tile map](2d/tile-maps.md#platforms-and-triggers) can be a platform or a
+trigger in the same way.
 
 ## Collision hooks
 

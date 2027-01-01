@@ -28,6 +28,8 @@ defaults:
 | `name`      | `""`    | A short name for the game, such as `"spikes"`.                                                                 |
 | `collision` | `.none` | `.full` blocks the whole tile. `.{ .rect = .{ x, y, w, h } }` blocks a rectangle in tile units, inside `.{ 0, 0, 1, 1 }`. |
 | `walkable`  | `true`  | `Map.walkable` reports the cell as walkable.                                                                   |
+| `one_way`   | `false` | The tile is a platform that characters pass from below. See [Platforms and triggers](#platforms-and-triggers). |
+| `trigger`   | `false` | The tile blocks nothing and sends trigger events. A tile with both `one_way` and `trigger` is an error.        |
 
 `.normal_atlas` names a normal map laid out like the atlas, for lit maps. A
 tile set that does not load logs its file, line and column once, and the maps
@@ -136,6 +138,40 @@ not among them. Contacts, raycasts and overlaps name the map's entity.
 A tick that finds the cells, the world transform, the layer or the tile set of a
 map changed builds that map's body again, whole. A map that does not change
 costs nothing.
+
+### Platforms and triggers
+
+A `one_way` or `trigger` tile blocks no body the way a solid tile does. Its
+collider covers the `collision` of the tile, or the whole tile when that is
+`.none`, and `Tile.area` gives that rectangle. Whole tiles of one kind merge
+along their row. A 2D navigation bake leaves both kinds out unless the tile is
+not `walkable`.
+
+A `one_way` tile is a platform, as a `Collider2D` with `one_way` is. A
+character or a kinematic mover passes it from below and from the sides, and
+lands on its top edge when it comes down from above. A dynamic body meets a
+solid. The physics ignores the turn of the map for the top edge, as it does for
+a collider.
+
+A `trigger` tile is a sensor, as a `Collider2D` with `is_trigger` is. The
+physics sends the same `trigger_enter` and `trigger_exit` events, to the event
+queue and to the `onTriggerEnter` and `onTriggerExit` hooks of a script on the
+map's entity or on the other entity. In an event, `a` is the map's entity and
+`b` is the entity that went in or out. A pair gets one enter when the entity
+first overlaps a trigger tile of the map and one exit when it overlaps none, so
+walking across a row of spikes is one enter and one exit. At the enter the
+entity only touches the tile, so its position can still be in the cell beside
+it. `Map.flagged` gives the trigger cells, or the `one_way` cells, that a box
+in the world overlaps or touches, with the turn and the scale of the map. Give
+it the box of the entity to read which tile it touched:
+
+```zig
+{{#include ../../../snippets/tile_maps.zig:trigger}}
+```
+
+A change of the cells builds the body of the map again. An entity that stands
+in a trigger tile before and after the change gets no second enter, and one
+whose trigger tile the change took away gets its exit.
 
 ## Changing a tile set
 

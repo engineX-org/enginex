@@ -73,6 +73,24 @@ pub const Tile = struct {
     collision: Collision = .none,
     /// An agent may walk on the tile (`Map.walkable`).
     walkable: bool = true,
+    /// The tile is a platform: a character or a kinematic mover passes it from below and from the sides
+    /// and lands on its top edge, as on a `Collider2D` with `one_way`. A dynamic body meets a solid. The
+    /// platform is the `collision` of the tile, or the whole tile when that is `.none`.
+    one_way: bool = false,
+    /// The tile blocks nothing and detects what overlaps it, as a `Collider2D` with `is_trigger` does: the
+    /// trigger events name the entity of the map. The area is the `collision` of the tile, or the whole
+    /// tile when that is `.none`. A tile is not both `one_way` and `trigger`.
+    trigger: bool = false,
+
+    /// What of the tile has a collider, in tile units: its `collision`, or the whole tile for a `one_way`
+    /// or `trigger` tile whose `collision` is `.none`. Null for a tile with no collider.
+    pub fn area(t: *const Tile) ?Rect {
+        return switch (t.collision) {
+            .none => if (t.one_way or t.trigger) Rect.r(0, 0, 1, 1) else null,
+            .full => Rect.r(0, 0, 1, 1),
+            .rect => |r| r,
+        };
+    }
 };
 
 /// The fields of a `.tileset` file.
@@ -380,6 +398,7 @@ pub const TileSet = struct {
                 },
                 .none, .full => {},
             }
+            if (t.one_way and t.trigger) return fail(&ctx, ctx.doc.loc(at), "tile {d} is both .one_way and .trigger; a trigger blocks nothing, so it is not a platform", .{t.index});
             seen[t.index] = true;
             table[t.index] = t;
         }
@@ -882,11 +901,16 @@ pub const Map = struct {
         /// What an agent may not cross: the tiles that are full or not walkable, merged, and each collision rect
         /// of a walkable tile. Empty cells are left out.
         agents,
+        /// The platforms of the `one_way` tiles: the `Tile.area` of each, whole tiles merged along their row.
+        one_way,
+        /// The sensors of the `trigger` tiles: the `Tile.area` of each, whole tiles merged along their row.
+        triggers,
     };
 
     /// The rectangles, in cells, that block `what`: whole tiles merged into as few rectangles as a greedy pass
     /// over the rows finds (a run along a row, grown down while the rows below have it), and each collision
-    /// rect of a tile that is not merged alone.
+    /// rect of a tile that is not merged alone. A `one_way` or `trigger` tile blocks no body, and an agent
+    /// only when it is not walkable; `.one_way` and `.triggers` give the areas of those tiles.
     pub fn blocks(mp: Map, what: Blocking, out: *std.ArrayList(Rect)) void {
         out.clearRetainingCapacity();
         const g = mp.grid;
@@ -897,16 +921,27 @@ pub const Map = struct {
         const rule = struct {
             fn whole(tiles: *const TileSet, cell: u16, w: Blocking) bool {
                 const t = tiles.tile(cell) orelse return false;
-                return t.collision == .full or (w == .agents and !t.walkable);
+                return switch (w) {
+                    .bodies => t.collision == .full and !t.one_way and !t.trigger,
+                    .agents => (t.collision == .full and !t.one_way and !t.trigger) or !t.walkable,
+                    .one_way => t.one_way and t.collision != .rect,
+                    .triggers => t.trigger and t.collision != .rect,
+                };
             }
         };
+        const by_row = what == .one_way or what == .triggers;
         for (0..g.rows) |y| {
             for (0..cols) |x| {
                 const cell = g.cells[y * cols + x];
                 const t = mp.tile_set.tile(cell) orelse continue;
                 if (!rule.whole(mp.tile_set, cell, what)) {
+                    const has = switch (what) {
+                        .bodies, .agents => !t.one_way and !t.trigger,
+                        .one_way => t.one_way,
+                        .triggers => t.trigger,
+                    };
                     switch (t.collision) {
-                        .rect => |r| out.append(gpa, .{ .pos = r.pos.add(v2(@floatFromInt(x), @floatFromInt(y))), .size = r.size }) catch @panic("oom"),
+                        .rect => |r| if (has) out.append(gpa, .{ .pos = r.pos.add(v2(@floatFromInt(x), @floatFromInt(y))), .size = r.size }) catch @panic("oom"),
                         .none, .full => {},
                     }
                     continue;
@@ -915,7 +950,7 @@ pub const Map = struct {
                 var w: usize = 1;
                 while (x + w < cols and !used[y * cols + x + w] and rule.whole(mp.tile_set, g.cells[y * cols + x + w], what)) w += 1;
                 var h: usize = 1;
-                grow: while (y + h < g.rows) : (h += 1) {
+                grow: while (!by_row and y + h < g.rows) : (h += 1) {
                     for (x..x + w) |xx| {
                         const i = (y + h) * cols + xx;
                         if (used[i] or !rule.whole(mp.tile_set, g.cells[i], what)) break :grow;
@@ -925,6 +960,50 @@ pub const Map = struct {
                 out.append(gpa, .{ .pos = v2(@floatFromInt(x), @floatFromInt(y)), .size = v2(@floatFromInt(w), @floatFromInt(h)) }) catch @panic("oom");
             }
         }
+    }
+
+    pub const Flag = enum { one_way, trigger };
+
+    /// Puts in `out` the cells whose tile has `flag` and whose `Tile.area` overlaps or touches a box in the
+    /// world: `half` wide and high on each side of `center`, with its sides along the axes of the world.
+    /// The turn and the scale of the map count. `out` grows with `gpa`. For a `trigger_enter` of the map,
+    /// the box of the entity that went in gives the trigger tiles it touched.
+    pub fn flagged(mp: Map, o: struct { gpa: std.mem.Allocator, flag: Flag, center: Vec2, half: Vec2, out: *std.ArrayList(Cell) }) void {
+        o.out.clearRetainingCapacity();
+        const size = mp.tile_set.tileSize().mul(mp.at.scale);
+        if (size.x == 0 or size.y == 0) return;
+        const ux = v2(m.det.cos(mp.at.rot), m.det.sin(mp.at.rot));
+        const uy = v2(-ux.y, ux.x);
+        var lo = v2(std.math.inf(f32), std.math.inf(f32));
+        var hi = v2(-std.math.inf(f32), -std.math.inf(f32));
+        for ([_]Vec2{ v2(-1, -1), v2(1, -1), v2(1, 1), v2(-1, 1) }) |corner| {
+            const d = o.center.add(corner.mul(o.half)).sub(mp.at.pos);
+            const local = v2(d.dot(ux) / size.x, d.dot(uy) / size.y);
+            lo = v2(@min(lo.x, local.x), @min(lo.y, local.y));
+            hi = v2(@max(hi.x, local.x), @max(hi.y, local.y));
+        }
+        const g = mp.grid;
+        const x0: usize = @intFromFloat(std.math.clamp(@floor(lo.x) - 1, 0, @as(f32, @floatFromInt(g.columns))));
+        const y0: usize = @intFromFloat(std.math.clamp(@floor(lo.y) - 1, 0, @as(f32, @floatFromInt(g.rows))));
+        const x1: usize = @intFromFloat(std.math.clamp(@ceil(hi.x) + 1, 0, @as(f32, @floatFromInt(g.columns))));
+        const y1: usize = @intFromFloat(std.math.clamp(@ceil(hi.y) + 1, 0, @as(f32, @floatFromInt(g.rows))));
+        for (y0..y1) |y| for (x0..x1) |x| {
+            const t = mp.tile_set.tile(g.cells[y * g.columns + x]) orelse continue;
+            const has = switch (o.flag) {
+                .one_way => t.one_way,
+                .trigger => t.trigger,
+            };
+            if (!has) continue;
+            const area = t.area().?;
+            const d = mp.toWorld(area.center().add(v2(@floatFromInt(x), @floatFromInt(y)))).sub(o.center);
+            const hx = @abs(area.size.x * size.x) * 0.5;
+            const hy = @abs(area.size.y * size.y) * 0.5;
+            const apart = @abs(d.x) > o.half.x + hx * @abs(ux.x) + hy * @abs(uy.x) or
+                @abs(d.y) > o.half.y + hx * @abs(ux.y) + hy * @abs(uy.y) or
+                @abs(d.dot(ux)) > hx + o.half.x * @abs(ux.x) + o.half.y * @abs(ux.y) or
+                @abs(d.dot(uy)) > hy + o.half.x * @abs(uy.x) + o.half.y * @abs(uy.y);
+            if (!apart) o.out.append(o.gpa, .{ .x = @intCast(x), .y = @intCast(y) }) catch @panic("oom");
+        };
     }
 
     /// Records the cells of the map that the views of `gx` can see into the canvas of its layer, one quad
@@ -1177,6 +1256,7 @@ test "tilemap2d: (a file format, too many inputs to reach through a game) a tile
         .{ .text = ".{ .version = 1, .atlas = \"a.png\",\n .tiels = .{} }", .message = "t.tileset:2:3: error: unknown field .tiels" },
         .{ .text = ".{ .version = 1, .atlas = \"gone.png\" }", .message = "t.tileset:1:1: error: the atlas gone.png is not in the asset folder" },
         .{ .text = ".{ .version = 1, .atlas = \"a.png\", .tiles = .{\n .{ .index = 0, .collision = .half } } }", .message = "t.tileset:2:30: error: unknown variant .half of Collision" },
+        .{ .text = ".{ .version = 1, .atlas = \"a.png\", .tile_size = .{ 8, 8 }, .tiles = .{\n .{ .index = 0, .one_way = true, .trigger = true } } }", .message = "t.tileset:2:2: error: tile 0 is both .one_way and .trigger" },
     };
     for (bad) |b| {
         diag = .{};
@@ -1221,6 +1301,8 @@ test "tilemap2d: (a text edit, too many layouts of a file to click through in th
         .{ .text = by_hand, .tile = .{ .index = 1, .name = "wall", .collision = half }, .old = ".collision = .full }, // keep", .new = ".collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } } }, // keep" },
         .{ .text = by_hand, .tile = .{ .index = 3, .collision = .full }, .old = "\n        .{ .index = 5", .new = "\n        .{ .index = 3, .collision = .full },\n        .{ .index = 5" },
         .{ .text = by_hand, .tile = .{ .index = 7, .walkable = false }, .old = ".value = -3 },\n", .new = ".value = -3 },\n        .{ .index = 7, .walkable = false },\n" },
+        .{ .text = by_hand, .tile = .{ .index = 5, .value = -3, .trigger = true }, .old = ".value = -3 }", .new = ".value = -3, .trigger = true }" },
+        .{ .text = by_hand, .tile = .{ .index = 0, .one_way = true }, .old = "        // solid\n", .new = "        // solid\n        .{ .index = 0, .one_way = true },\n" },
         .{ .text = by_hand, .tile = .{ .index = 5 }, .old = "        .{ .index = 5, .value = -3 },\n", .new = "" },
         .{ .text = by_hand, .tile = .{ .index = 1 }, .old = ".{ .index = 1, .name = \"wall\", .collision = .full }, // keep", .new = "// keep" },
         .{ .text = by_hand, .tile = .{ .index = 2 }, .old = "", .new = "" },
