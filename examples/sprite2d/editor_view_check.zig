@@ -106,11 +106,11 @@ pub const Check = struct {
                 self.compare();
                 s.report("play", s.doc().play());
             },
-            80 => s.mouse(.{ .at = self.click_at, .left = false }),
-            86 => s.mouse(.{ .at = self.click_at, .left = true }),
+            80 => s.mouse(.{ .at = self.click_at, .down = false }),
+            86 => s.mouse(.{ .at = self.click_at, .down = true }),
             else => if (frame > 86) {
                 if (self.released == null and (self.last_held_point != null or frame >= 86 + press_frames_max)) {
-                    s.mouse(.{ .at = self.click_at, .left = false });
+                    s.mouse(.{ .at = self.click_at, .down = false });
                     self.released = frame;
                 }
                 if (self.released) |at| if (frame == at + 6) {

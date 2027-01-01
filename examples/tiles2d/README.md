@@ -9,6 +9,7 @@ the start.
 zig build tiles2d                  # play: arrow keys or WASD walk, Esc quits
 zig build tiles2d -- --editor      # the scene in the editor (Debug builds)
 zig build test-tiles2d             # window and GPU: the rendered check
+zig build test-tiles2d-editor      # window and GPU: the keyboard during Play in the editor
 ```
 
 `zig build test` runs the tests in `main_test.zig` through `e.app.Harness`. They
@@ -17,6 +18,10 @@ wall at run time, and save and load the scene. The rendered check in
 `check_main.zig` compares each cell's pixels with the atlas, and it lists what
 it measures at the top of the file. `scenes/check_order.scene` and
 `scenes/check_lit.scene` are its cases for draw order and light.
+
+`editor_check.zig` is the editor check. It presses Play and sends keys as
+window events. The game must see them, and the tools and the keyboard focus of
+the editor must stay as they were until Stop.
 
 `tools/make_tiles2d_art.py` writes the atlas: 4 x 2 tiles of 8 x 8 texels with a
 1 texel margin and 2 texels between tiles. The margin and the gaps are magenta.

@@ -20,6 +20,7 @@ const Editor = @import("Editor.zig");
 const focus = @import("focus.zig");
 const GraphPanel = @import("GraphPanel.zig");
 const ig = @import("ig.zig");
+const input = @import("../input.zig");
 const m = @import("../math.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
 const sapp = @import("sokol").app;
@@ -36,6 +37,23 @@ pub const Session = struct {
     ed: *Editor,
 
     pub const View = enum(u1) { game = 0, scene = 1 };
+
+    /// The modifier keys held during an event of `mouse` or `key`.
+    pub const Mods = struct {
+        shift: bool = false,
+        ctrl: bool = false,
+        alt: bool = false,
+        super: bool = false,
+
+        fn bits(mods: Mods) u32 {
+            var out: u32 = 0;
+            if (mods.shift) out |= sapp.modifier_shift;
+            if (mods.ctrl) out |= sapp.modifier_ctrl;
+            if (mods.alt) out |= sapp.modifier_alt;
+            if (mods.super) out |= sapp.modifier_super;
+            return out;
+        }
+    };
 
     pub fn doc(s: Session) *doc_mod.Doc {
         return &s.ed.doc;
@@ -164,22 +182,73 @@ pub const Session = struct {
         s.ed.viewport.game_size = size;
     }
 
-    /// Moves the mouse to the window pixel `at` and holds or lets go of its left button, as the window's
-    /// events do. The Game view is under the mouse from the frame after the move. A session with no
-    /// window drops the events of the devices and takes these.
-    pub fn mouse(s: Session, o: struct { at: [2]f32, left: bool }) void {
+    /// Hands the editor one window event, as the app loop does: the editor takes it, passes it to the
+    /// running game, or both. A session with no window drops the events of the devices and takes these.
+    fn send(s: Session, ev: *const sapp.Event) void {
         const in = s.ed.game_input.?;
         const live = in.live;
         in.live = true;
         defer in.live = live;
+        if (!Editor.hookEvent(s.ed, ev)) in.onEvent(ev);
+    }
+
+    /// Moves the mouse to the window pixel `at`, then presses `button` or lets it go. The Game view is
+    /// under the mouse from the frame after the move.
+    pub fn mouse(s: Session, o: struct { at: [2]f32, button: input.Mouse = .left, down: bool, mods: Mods = .{} }) void {
         var ev = std.mem.zeroes(sapp.Event);
         ev.mouse_x = o.at[0];
         ev.mouse_y = o.at[1];
-        ev.mouse_button = .LEFT;
-        for ([_]sapp.EventType{ .MOUSE_MOVE, if (o.left) .MOUSE_DOWN else .MOUSE_UP }) |t| {
+        ev.modifiers = o.mods.bits();
+        ev.mouse_button = switch (o.button) {
+            .left => .LEFT,
+            .right => .RIGHT,
+            .middle => .MIDDLE,
+        };
+        for ([_]sapp.EventType{ .MOUSE_MOVE, if (o.down) .MOUSE_DOWN else .MOUSE_UP }) |t| {
             ev.type = t;
-            if (!Editor.hookEvent(s.ed, &ev)) in.onEvent(&ev);
+            s.send(&ev);
         }
+    }
+
+    /// Moves the mouse to the window pixel `at` and turns the wheel by `steps`; a positive step scrolls up.
+    pub fn wheel(s: Session, o: struct { at: [2]f32, steps: f32 }) void {
+        var ev = std.mem.zeroes(sapp.Event);
+        ev.mouse_x = o.at[0];
+        ev.mouse_y = o.at[1];
+        ev.type = .MOUSE_MOVE;
+        s.send(&ev);
+        ev.type = .MOUSE_SCROLL;
+        ev.scroll_y = o.steps;
+        s.send(&ev);
+    }
+
+    /// Presses `key` or lets it go. The running game gets it while the game has the keyboard
+    /// (`Editor.syncKeyboard`), and the editor otherwise.
+    pub fn key(s: Session, o: struct { key: input.Key, down: bool, mods: Mods = .{} }) void {
+        var ev = std.mem.zeroes(sapp.Event);
+        ev.type = if (o.down) .KEY_DOWN else .KEY_UP;
+        ev.key_code = o.key;
+        ev.modifiers = o.mods.bits();
+        s.send(&ev);
+    }
+
+    /// Types `chars` (UTF-8) into the text field of the editor that has the focus. Nothing takes them
+    /// while the game has the keyboard.
+    pub fn text(s: Session, chars: []const u8) void {
+        var ev = std.mem.zeroes(sapp.Event);
+        ev.type = .CHAR;
+        const view = std.unicode.Utf8View.init(chars) catch return s.ed.console.err("text: the characters are not UTF-8", .{});
+        var it = view.iterator();
+        while (it.nextCodepoint()) |cp| {
+            ev.char_code = cp;
+            s.send(&ev);
+        }
+    }
+
+    /// The widget of the editor that the keyboard focus is on, as a number that changes when the focus
+    /// moves to another widget; 0 when none has it.
+    pub fn focusedWidget(_: Session) u32 {
+        return ig.igGetFocusID();
     }
 
     /// Where the Game view shows the game's window, in window pixels (x, y, w, h), or null when it is not shown.

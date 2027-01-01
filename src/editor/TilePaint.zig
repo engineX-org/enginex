@@ -341,6 +341,8 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
     if (!ed.beginPanel(.{ .panel = .tile_palette, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing, .bottom = .dock_in })) return;
     defer c.igEnd();
     s.marks.begin();
+    c.igBeginDisabled(!ed.doc.editable());
+    defer c.igEndDisabled();
     var tb: [320]u8 = undefined;
     for (std.enums.values(Tool)) |t| {
         const on = s.tool == t;
