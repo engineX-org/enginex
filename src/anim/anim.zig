@@ -559,7 +559,7 @@ pub const Anim = struct {
 
     fn spawnTween(an: *Anim, o: struct { cmd: *ecs.Commands, target: Entity, path: []const u8, to: Value, seconds: f32, ease: Ease = .linear, delay: f32 = 0, tag: u32 = 0, unscaled: bool = false, group: u32 }) Error!void {
         const t = try an.buildTween(.{ .target = o.target, .path = o.path, .to = o.to, .seconds = o.seconds, .ease = o.ease, .delay = o.delay, .tag = o.tag, .unscaled = o.unscaled, .group = o.group });
-        o.cmd.spawn(.{t});
+        _ = o.cmd.spawn(.{t});
     }
 
     /// Animates the field `path` (`Component.field`) of `target` to `to` over `seconds`. `to` is a

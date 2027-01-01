@@ -56,7 +56,8 @@
 //! resource too, so a system takes `ecs.Res(input.ActionMap(A))`; two fields of one map type do not compile.
 //! The world also has `input.Actions`, a view of every
 //! `input.ActionMap` field of the game by action name, which the `OnAction` rules of `behaviour` read, and the
-//! game's `input.State`, from which the buttons of `ui` read the mouse.
+//! game's `input.State`, from which the buttons of `ui` read the mouse, and the run's `scene.Prefabs`, from
+//! which `ecs.Commands.instantiate` makes prefabs.
 //! `install` runs before `create` on the first world, so a system added there first runs in the first tick,
 //! with the game there.
 //!
@@ -66,7 +67,8 @@
 //! it does not compile: the slot its `Prefabs` read ahead of its own files (`editor/host.zig`). A game
 //! that reads through `ctx.source` returns `ctx.editor_files`. A tier 2 game whose systems reach it calls
 //! `world.borrowResource(G, g)` on each world it makes, and `world.borrowResource(input.ActionMap(A), &g.map)`
-//! for each map its systems read.
+//! for each map its systems read, and `world.borrowResource(scene.Prefabs, &prefabs)` when its systems
+//! instantiate prefabs.
 const app = @import("app.zig");
 const Assets = @import("Assets.zig");
 const audio = @import("audio.zig");
@@ -685,6 +687,7 @@ fn Runner(G: type) type {
             r.installReports();
             r.prefabs = scene.Prefabs.init(.{ .gpa = r.gpa, .reg = &r.registry, .source = r.ctx.source });
             r.prefabs.quiet = r.editor != null or r.checking;
+            r.world.borrowResource(scene.Prefabs, &r.prefabs);
             errdefer r.prefabs.deinit();
             r.diag.reset();
             r.audio.install(&r.world);
@@ -733,6 +736,7 @@ fn Runner(G: type) type {
             r.installReports();
             r.prefabs = scene.Prefabs.init(.{ .gpa = r.gpa, .reg = &r.registry, .source = r.ctx.source });
             r.prefabs.quiet = r.checking;
+            r.world.borrowResource(scene.Prefabs, &r.prefabs);
             errdefer r.prefabs.deinit();
             r.diag.reset();
             if (file) |f| _ = try r.scenes.loadBytes(f.path, f.bytes, .{ .diag = &r.diag });

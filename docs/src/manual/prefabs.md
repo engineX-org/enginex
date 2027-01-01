@@ -110,6 +110,20 @@ the entity has a scene id and `save` writes it. A tree then also needs
 {{#include ../../snippets/prefabs.zig:instantiate}}
 ```
 
+A system records the same with `cmd.instantiate(path)`, as it records a spawn,
+and the tree is made at the sync after the phase. It reads the
+`scene.Prefabs` resource of the world, which the runner borrows into every
+world it makes. The call gives an `ecs.Pending` for the root, and `add`
+overrides a component of the root after the prefab's own:
+
+```zig
+{{#include ../../snippets/prefabs.zig:commands}}
+```
+
+A file that does not load makes nothing, and the sync adds a line naming it
+to the world's reports. A system that takes `*ecs.World` may call
+`scene.instantiate` itself.
+
 ## Where a value comes from
 
 The editor asks, for each field of an entity made from a prefab, whether it is
