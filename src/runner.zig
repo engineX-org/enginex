@@ -38,7 +38,8 @@
 //! The window, the canvas, the start scene and the bindings of the input actions are in `project.zon` in the
 //! project folder (`project.zig`). The runner reads it when the game starts, so a change needs no rebuild.
 //! After the game is made, each action of the file is bound in every `input.ActionMap` field of the game
-//! whose enum has it.
+//! whose enum has it. The runner updates every such field from `ctx.input` once per tick, before `tick` and
+//! the systems run. A map the game holds elsewhere, in a struct it points to, is updated by its owner.
 //!
 //! Tier 1 (`project.zon` has a `.start_scene`): the runner owns the world and its `scene.Scenes`, `ctx.scenes`,
 //! and loads the start scene into it first. The game changes, loads and unloads scene files with it between ticks.
@@ -51,7 +52,9 @@
 //! file stays loaded: when `sceneLoaded` changed away from it, the runner loads it again in place of the
 //! first file held, except in the rebuild that starts Play, which keeps what `sceneLoaded` did.
 //! From `create` on, the game is the resource `G` of every world the runner makes (`World.borrowResource`), so a
-//! system reaches it with `ecs.Res(G)` or `ecs.ResMut(G)`. The world also has `input.Actions`, a view of every
+//! system reaches it with `ecs.Res(G)` or `ecs.ResMut(G)`. Each `input.ActionMap(A)` field of the game is a
+//! resource too, so a system takes `ecs.Res(input.ActionMap(A))`; two fields of one map type do not compile.
+//! The world also has `input.Actions`, a view of every
 //! `input.ActionMap` field of the game by action name, which the `OnAction` rules of `behaviour` read, and the
 //! game's `input.State`, from which the buttons of `ui` read the mouse.
 //! `install` runs before `create` on the first world, so a system added there first runs in the first tick,
@@ -62,7 +65,8 @@
 //! `editor*` methods when it has `editorWorld`). A tier 2 host has `editorFiles(g: *G) *scene.Source`, or
 //! it does not compile: the slot its `Prefabs` read ahead of its own files (`editor/host.zig`). A game
 //! that reads through `ctx.source` returns `ctx.editor_files`. A tier 2 game whose systems reach it calls
-//! `world.borrowResource(G, g)` on each world it makes.
+//! `world.borrowResource(G, g)` on each world it makes, and `world.borrowResource(input.ActionMap(A), &g.map)`
+//! for each map its systems read.
 const app = @import("app.zig");
 const Assets = @import("Assets.zig");
 const audio = @import("audio.zig");
@@ -430,6 +434,9 @@ fn Runner(G: type) type {
             for (info.field_names, info.field_types) |name, T| {
                 const is_map = @typeInfo(T) == .@"struct" and @hasDecl(T, "Action") and T == input.ActionMap(T.Action);
                 if (!is_map) continue;
+                for (names[0..n], types[0..n]) |other, A| {
+                    if (A == T.Action) @compileError("runner: the fields ." ++ other ++ " and ." ++ name ++ " of " ++ @typeName(G) ++ " are both input.ActionMap(" ++ @typeName(A) ++ "), and a system names a map by its type, ecs.Res(input.ActionMap(A)): give each map its own action enum");
+                }
                 names[n] = name;
                 types[n] = T.Action;
                 n += 1;
@@ -665,6 +672,7 @@ fn Runner(G: type) type {
 
         fn lendGame(r: *R) void {
             r.world.borrowResource(G, r.game);
+            inline for (maps.names, maps.types) |field, A| r.world.borrowResource(input.ActionMap(A), &@field(r.game, field));
             r.world.insertResource(input.Actions{ .maps = &r.action_views });
             r.world.borrowResource(input.State, &r.input);
         }
@@ -962,6 +970,7 @@ fn Runner(G: type) type {
 
         fn step(r: *R, dt: f32, real_dt: f32) void {
             r.ticks += 1;
+            if (r.game_ready) inline for (maps.names) |field| @field(r.game, field).update(&r.input);
             if (@hasDecl(G, "tick")) G.tick(r.game, &r.ctx, dt);
             if (r.hasScene() and r.scenes.generation != r.seen_generation) r.sceneLoaded(.{});
             if (r.hasScene() and r.opts.world_update == .after_tick) r.world.updateScaled(dt, real_dt);

@@ -9,10 +9,13 @@ each action, in code or in [`project.zon`](project-settings.md):
 ```
 
 The runner owns the keyboard, mouse and pad state of the run as an
-`input.State`, and a game gets it as `ctx.input`. Call `map.update(ctx.input)`
-at the start of each physics tick. Then `pressed`, `justPressed`,
-`justReleased`, `strength` and `axis(neg, pos)` read the state. Actions listen
-to every connected pad. Courier's bindings are in
+`input.State`, and a game gets it as `ctx.input`. Once per tick, before the
+game's `tick` and the systems, the runner calls `map.update(ctx.input)` on
+each `input.ActionMap` field of the game. Then `pressed`, `justPressed`,
+`justReleased`, `strength` and `axis(neg, pos)` read the state. A map the
+runner does not see, in a struct the game points to or in a tool with its own
+loop, is updated by its owner once per tick. Actions listen to every connected
+pad. Courier's bindings are in
 `examples/courier/controls.zig` in the engine repository.
 
 `ctx.input` also answers direct questions: `keyDown`, `keyJustPressed`,
@@ -27,15 +30,36 @@ makes its own `input.State` and feeds it events with `onEvent`:
 {{#include ../../snippets/input.zig:event}}
 ```
 
+## Systems and scripts
+
+Each `input.ActionMap` field of the game is a resource of every world the
+runner makes. A system takes `ecs.Res(input.ActionMap(Act))`, and a script
+reads it with `go.world().resource(input.ActionMap(Act))`. The runner updates
+the map before the world updates, so the systems and scripts of a tick read
+the input of that tick:
+
+```zig
+{{#include ../../snippets/input.zig:systems}}
+```
+
+A system names a map by its type, so a game whose two fields have one map type
+does not compile. The error names both fields. Give each map its own action
+enum, as two players with the same actions would do with `P1` and `P2`. A game
+that owns its world borrows each map its systems read with
+`world.borrowResource(input.ActionMap(Act), &g.controls)`.
+
 ## Actions by name
 
 Code that knows an action only by its name finds it through
 `input.Actions`, a resource of the world. It holds a view of each action map:
-the names of its actions and whether each was just pressed. The runner gives
-every world it makes a view of each `input.ActionMap` field of the game. The
-`OnAction` rules of [Rules](behaviour.md#an-input-action) read it, so a scene
-file names an action as `project.zon` does. A game that owns its world inserts
-the resource, as [Rules](behaviour.md#install) shows.
+the names of its actions and whether each was just pressed, is held, and how
+strongly. `justPressed(name)`, `pressed(name)`, `strength(name)` and
+`axis(.{ .neg = name, .pos = name })` read the first action of that name, and
+give false or 0 when no map has one. The runner gives every world it makes a
+view of each `input.ActionMap` field of the game. The `OnAction` rules of
+[Rules](behaviour.md#an-input-action) read it, so a scene file names an
+action as `project.zon` does. A game that owns its world inserts the
+resource, as [Rules](behaviour.md#install) shows.
 
 ## Gamepads
 

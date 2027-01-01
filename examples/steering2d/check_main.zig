@@ -79,7 +79,8 @@ const Check = struct {
     }
 
     pub fn tick(g: *Check, ctx: *e.app.Ctx, dt: f32) void {
-        g.inner.step(ctx, dt);
+        g.inner.map.update(ctx.input);
+        g.inner.step(dt);
         if (g.checking) g.state.tick(g.inner);
     }
 

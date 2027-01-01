@@ -48,7 +48,6 @@ pub const Game = struct {
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) ctx.quit(0);
         run(ctx.world, dt, .{ .x = g.map.axis(.left, .right), .jump = g.map.justPressed(.jump) });
     }

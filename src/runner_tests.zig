@@ -254,7 +254,6 @@ const KeyGame = struct {
     clicks: u32 = 0,
 
     pub fn tick(g: *KeyGame, ctx: *app.Ctx, _: f32) void {
-        g.map.update(ctx.input);
         if (ctx.input.keyJustPressed(.SPACE)) g.presses += 1;
         if (ctx.input.keyDown(.SPACE)) g.held_ticks += 1;
         if (ctx.input.key_released[@intCast(@backingInt(sapp.Keycode.SPACE))]) g.releases += 1;
@@ -348,18 +347,23 @@ fn menuControls() input.ActionMap(Menu) {
     return menu;
 }
 
+const Second = enum { jump, fire, aim, steer };
+
+fn secondControls() input.ActionMap(Second) {
+    var map: input.ActionMap(Second) = .{};
+    map.bind(.fire, &.{.{ .button = .x }});
+    return map;
+}
+
 const TwoMapGame = struct {
     map: input.ActionMap(Act) = controls(),
     menu: input.ActionMap(Menu) = menuControls(),
-    second: input.ActionMap(Act) = controls(),
+    second: input.ActionMap(Second) = secondControls(),
     jumps: u32 = 0,
     second_jumps: u32 = 0,
     accepts: u32 = 0,
 
-    pub fn tick(g: *TwoMapGame, ctx: *app.Ctx, _: f32) void {
-        g.map.update(ctx.input);
-        g.menu.update(ctx.input);
-        g.second.update(ctx.input);
+    pub fn tick(g: *TwoMapGame, _: *app.Ctx, _: f32) void {
         if (g.second.justPressed(.fire)) g.second_jumps += 1;
         if (g.map.justPressed(.jump)) g.jumps += 1;
         if (g.menu.justPressed(.accept)) g.accepts += 1;
@@ -378,7 +382,7 @@ test "input: actions of two action maps are pressed by the map that names them" 
     try std.testing.expectError(error.NoInjectableBinding, h.press(.{ .action = .{ .menu = .back } }));
 }
 
-test "input: two action maps of one enum are told apart by their field" {
+test "input: two action maps with the same action names are told apart by their field" {
     var h = try app.Harness(TwoMapGame).init(std.testing.allocator, .{ .name = "same-enum", .assets = false, .audio = false });
     defer h.deinit();
 
@@ -386,6 +390,90 @@ test "input: two action maps of one enum are told apart by their field" {
     h.tick(2);
     try std.testing.expectEqual(@as(u32, 1), h.game.second_jumps);
     try std.testing.expectEqual(@as(u32, 0), h.game.jumps);
+}
+
+test "input: every action map of the game is a resource of the world, updated by the runner before the game's tick" {
+    var h = try app.Harness(TwoMapGame).init(std.testing.allocator, options);
+    defer h.deinit();
+
+    try std.testing.expect(h.ctx.world.resource(input.ActionMap(Act)).? == &h.game.map);
+    try std.testing.expect(h.ctx.world.resource(input.ActionMap(Menu)).? == &h.game.menu);
+    try std.testing.expect(h.ctx.world.resource(input.ActionMap(Second)).? == &h.game.second);
+    try h.tap(.{ .target = .{ .action = .{ .menu = .accept } } });
+    try std.testing.expectEqual(@as(u32, 1), h.game.accepts);
+    try std.testing.expectEqual(@as(u64, 1), h.game.menu.updates);
+}
+
+const Walk = enum { left, right, jump };
+
+fn walkControls() input.ActionMap(Walk) {
+    var map: input.ActionMap(Walk) = .{};
+    map.bind(.left, &.{.{ .key = .A }});
+    map.bind(.right, &.{.{ .key = .D }});
+    map.bind(.jump, &.{.{ .key = .SPACE }});
+    return map;
+}
+
+const Walker = struct {
+    speed: f32 = 10,
+
+    pub fn update(w: *Walker, go: ecs.GameObject) void {
+        const map = go.world().resource(input.ActionMap(Walk)).?;
+        go.get(transform.Transform2D).?.pos.x += map.axis(.left, .right) * w.speed;
+    }
+};
+
+const WalkGame = struct {
+    map: input.ActionMap(Walk) = walkControls(),
+    walker: ecs.Entity = ecs.Entity.null_entity,
+    jump_ticks: u32 = 0,
+    jumps_by_name: u32 = 0,
+    axis_by_name: f32 = 0,
+
+    pub fn install(ctx: *app.Ctx) void {
+        ctx.world.addSystem(.update, climb);
+    }
+
+    pub fn sceneLoaded(g: *WalkGame, ctx: *app.Ctx) void {
+        g.walker = ctx.world.spawn(.{ transform.Transform2D{}, Walker{} });
+    }
+
+    fn climb(q: ecs.Query(.{ *transform.Transform2D, ecs.With(Walker) }), map: ecs.Res(input.ActionMap(Walk)), actions: ecs.Res(input.Actions), game: ecs.ResMut(WalkGame)) void {
+        const g = game.get();
+        if (map.get().pressed(.jump)) g.jump_ticks += 1;
+        if (actions.get().justPressed("jump")) g.jumps_by_name += 1;
+        if (actions.get().pressed("jump")) q.each(struct {
+            fn f(t: *transform.Transform2D) void {
+                t.pos.y -= 1;
+            }
+        }.f);
+        g.axis_by_name = actions.get().axis(.{ .neg = "left", .pos = "right" });
+    }
+};
+
+test "input: a script moves its entity from the game's ActionMap, and a system reads the map and its actions by name" {
+    var h = try app.Harness(WalkGame).init(std.testing.allocator, options);
+    defer h.deinit();
+    const world = h.ctx.world;
+
+    try h.press(.{ .action = .{ .map = .right } });
+    h.tick(3);
+    try std.testing.expectEqual(@as(f32, 30), world.get(transform.Transform2D, h.game.walker).?.pos.x);
+    try std.testing.expectEqual(@as(f32, 1), h.game.axis_by_name);
+    try h.release(.{ .action = .{ .map = .right } });
+
+    try h.press(.{ .action = .{ .map = .left } });
+    h.tick(1);
+    try std.testing.expectEqual(@as(f32, 20), world.get(transform.Transform2D, h.game.walker).?.pos.x);
+    try std.testing.expectEqual(@as(f32, -1), h.game.axis_by_name);
+    try h.release(.{ .action = .{ .map = .left } });
+
+    try h.tap(.{ .target = .{ .action = .{ .map = .jump } }, .ticks = 4 });
+    h.tick(2);
+    try std.testing.expectEqual(@as(u32, 4), h.game.jump_ticks);
+    try std.testing.expectEqual(@as(u32, 1), h.game.jumps_by_name);
+    try std.testing.expectEqual(@as(f32, -4), world.get(transform.Transform2D, h.game.walker).?.pos.y);
+    try std.testing.expectEqual(@as(f32, 0), h.game.axis_by_name);
 }
 
 test "input: an action with no key or pad button binding cannot be pressed" {
@@ -547,8 +635,7 @@ const ProjectGame = struct {
     jumps: u32 = 0,
     fires: u32 = 0,
 
-    pub fn tick(g: *ProjectGame, ctx: *app.Ctx, _: f32) void {
-        g.map.update(ctx.input);
+    pub fn tick(g: *ProjectGame, _: *app.Ctx, _: f32) void {
         if (g.map.justPressed(.jump)) g.jumps += 1;
         if (g.map.justPressed(.fire)) g.fires += 1;
     }

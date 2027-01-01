@@ -59,7 +59,6 @@ pub const Game = struct {
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {
-        g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) ctx.quit(0);
         if (g.map.justPressed(.pause)) togglePause(ctx.world);
         for (ctx.world.resource(e.ecs.Events(ui.Pressed)).?.read(&g.pressed)) |ev| {

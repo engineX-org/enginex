@@ -91,8 +91,9 @@ Each rule of `.rules` has these fields:
 
 A rule runs once per press, in the tick in which the press starts. It does
 not run again while the action is held. A press is what `justPressed` of the
-action map gives after the game's `update` of the map, so a tick in which the
-game does not update the map runs no rule.
+action map gives after the runner's update of the map at the start of the
+tick. A map that the game updates itself, one that is not a field of the game,
+runs no rule in a tick in which the game does not update it.
 
 With `.touching` the entity needs a body and a collider, as for `OnTouch`, and
 the rule runs only while an entity that fits `.other_has` touches it. That

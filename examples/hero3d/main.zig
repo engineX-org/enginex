@@ -257,7 +257,6 @@ const Game = struct {
         const sim = g.sim;
         g.tick_count += 1;
         if (g.in_editor and !sim.playable()) return;
-        g.map.update(ctx.input);
         if (g.map.justPressed(.quit)) ctx.quit(0);
         if (g.map.justPressed(.cam)) sim.setFirstPerson(.{ .on = !sim.firstPerson() });
         if (g.map.justPressed(.mouse) and !gx.headless) g.setMouse(.{ .run = ctx.run, .on = !g.mouse_captured });

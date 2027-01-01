@@ -8,11 +8,13 @@
 //!     map.bind(.jump, &.{ .{ .key = .SPACE }, .{ .button = .a } });
 //!     map.bind(.left, &.{ .{ .key = .A }, .{ .button = .dpad_left }, .{ .axis = .{ .axis = .left_x, .dir = -1 } } });
 //!
-//! Call `map.update(ctx.input)` at the start of every physics tick. Edges then mean "since the last
-//! tick". Actions listen to every connected pad.
+//! The game runner calls `map.update(ctx.input)` on every `ActionMap` field of the game once per tick, before
+//! `tick` and the systems; code that holds a map anywhere else calls it itself, once per tick. Edges then mean
+//! "since the last tick". Actions listen to every connected pad.
 //!
-//! Code that knows an action only by its name, as a rule of `behaviour` does, finds it through the `Actions`
-//! of the world.
+//! The game runner makes each `ActionMap` field of the game a resource of the world, so a system takes
+//! `ecs.Res(input.ActionMap(Act))` and a script reads it with `go.world().resource`. Code that knows an action
+//! only by its name, as a rule of `behaviour` does, finds it through the `Actions` of the world.
 const sokol = @import("sokol");
 const std = @import("std");
 const sapp = sokol.app;
@@ -218,6 +220,10 @@ pub const Actions = struct {
         names: []const []const u8,
         /// By action: `ActionMap.justPressed` as the last `update` left it.
         just_pressed: []const bool,
+        /// By action: `ActionMap.pressed`.
+        held: []const bool,
+        /// By action: `ActionMap.strength`.
+        strength: []const f32,
         /// How many times the map was updated. A reader that keeps the count tells an edge it has read from
         /// a new one.
         updates: *const u64,
@@ -233,6 +239,29 @@ pub const Actions = struct {
             for (map.names, 0..) |n, k| if (std.mem.eql(u8, n, name)) return .{ .map = i, .index = k };
         }
         return null;
+    }
+
+    /// `ActionMap.justPressed` of the first action called `name`. False when no map has one.
+    pub fn justPressed(a: *const Actions, name: []const u8) bool {
+        const r = a.find(name) orelse return false;
+        return a.maps[r.map].just_pressed[r.index];
+    }
+
+    /// `ActionMap.pressed` of the first action called `name`. False when no map has one.
+    pub fn pressed(a: *const Actions, name: []const u8) bool {
+        const r = a.find(name) orelse return false;
+        return a.maps[r.map].held[r.index];
+    }
+
+    /// `ActionMap.strength` of the first action called `name`. 0 when no map has one.
+    pub fn strength(a: *const Actions, name: []const u8) f32 {
+        const r = a.find(name) orelse return 0;
+        return a.maps[r.map].strength[r.index];
+    }
+
+    /// `ActionMap.axis` by name: the strength of `pos` minus that of `neg`.
+    pub fn axis(a: *const Actions, o: struct { neg: []const u8, pos: []const u8 }) f32 {
+        return a.strength(o.pos) - a.strength(o.neg);
     }
 };
 
@@ -297,7 +326,7 @@ pub fn ActionMap(A: type) type {
 
         /// The map as `Actions` holds it. The map must stay where it is while the view is used.
         pub fn view(self: *const Self) Actions.View {
-            return .{ .names = &names, .just_pressed = &self.pressed_edge, .updates = &self.updates };
+            return .{ .names = &names, .just_pressed = &self.pressed_edge, .held = &self.held, .strength = &self.strength_now, .updates = &self.updates };
         }
 
         pub fn update(self: *Self, in: *const State) void {

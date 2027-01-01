@@ -116,7 +116,6 @@ pub const MenuGame = struct {
     }
 
     pub fn tick(g: *MenuGame, ctx: *e.app.Ctx, _: f32) void {
-        g.map.update(ctx.input);
         for (ctx.world.resource(ecs.Events(ui.Pressed)).?.read(&g.pressed)) |ev| {
             if (std.mem.eql(u8, ev.name, "play")) g.started = true;
             if (std.mem.eql(u8, ev.name, "quit")) ctx.quit(0);

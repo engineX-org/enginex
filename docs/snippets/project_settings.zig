@@ -15,8 +15,7 @@ pub const Game = struct {
     map: e.input.ActionMap(Act) = .{},
     jumps: u32 = 0,
 
-    pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {
-        g.map.update(ctx.input);
+    pub fn tick(g: *Game, _: *e.app.Ctx, _: f32) void {
         if (g.map.justPressed(.jump)) g.jumps += 1;
     }
 };
