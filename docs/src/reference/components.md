@@ -326,7 +326,7 @@ Only in 3D games.
 | `visible` | bool | `true` | False hides the terrain from the camera. It still casts a shadow while `cast_shadows` is true. |
 | `cast_shadows` | bool | `true` |  |
 | `render_layers` | u32 | `1` | The layers the terrain is on, a bit each, as `Mesh3D.layers`: a `Decal` marks it only when the two share a bit with its `mask`, a reflection probe captures it when they share one with the probe's `cull_mask`. |
-| `collision_layer` | string | `""` | The collision layer of the height field collider: a tag of the enum the game gives `physics3d.install`. Empty is no collider; a name the enum lacks logs a warning and makes none. |
+| `collision_layer` | string | `""` | The collision layer of the height field collider: a tag of the enum the game gives `physics3d.install`. Empty is no collider; a name the enum lacks logs a warning and makes none. The Inspector lists the layers of the game's `Collider3D` with None first, and notes a name that is not among them. |
 | `friction` | f32 | `0.6` | The friction of the collider, as `Collider3D.friction`. |
 
 ## GpuParticles3D

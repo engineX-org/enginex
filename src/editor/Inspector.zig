@@ -34,7 +34,8 @@ apply_button: c.ImVec2 = .{ .x = 0, .y = 0 },
 revert_button: c.ImVec2 = .{ .x = 0, .y = 0 },
 add_option: [128]c.ImVec2 = @splat(.{ .x = 0, .y = 0 }),
 /// Where the last frame drew the pickers, for tests that click them: `pick:<Component>.<field>` is
-/// the list of a field with the `pick` hint (`[i]` for an element), `entity:` and `variant:` the
+/// the list of a field with the `pick` hint (`[i]` for an element) and
+/// `pick_text:<Component>.<field>:<text>` the text it shows while closed, `entity:` and `variant:` the
 /// lists of an entity and a union field, `bits:` the one of a bit set, `list:` the row that opens an
 /// array or slice; while a list is open,
 /// `opt:<name>` is each choice, `bit:<n>` each checkbox and `filter` the text box.

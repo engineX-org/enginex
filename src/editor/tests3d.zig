@@ -3240,6 +3240,73 @@ test "editor: the layers of a Terrain3D are a list in the Inspector that grows, 
     try std.testing.expectEqual(@as(usize, 1), doc.world().get(render3d_comps.Terrain3D, doc.entity(1).?).?.layers.len);
 }
 
+test "editor: the collision_layer of a Terrain3D is picked from None and the layers of the game's Collider3D, Save writes the pick, undo takes it back, and a layer the game lacks is noted" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var h = try Harness.create(.{ .gpa = alloc, .text = terrain_scene });
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Terrain3D");
+    const layer = struct {
+        fn of(d: *doc_mod.Doc) []const u8 {
+            return d.world().get(render3d_comps.Terrain3D, d.entity(1).?).?.collision_layer;
+        }
+    };
+    const note = struct {
+        fn of(d: *doc_mod.Doc, buf: []u8) []const u8 {
+            const entry = d.reg.indexOf(render3d_comps.Terrain3D).?;
+            const e = d.entity(1).?;
+            var notes: scene.Notes = .{};
+            fields_mod.pickNotes(.{ .reg = d.reg, .w = d.world(), .e = e, .en = &d.reg.entries[entry], .bytes = d.world().componentBytes(e, d.reg.ids[entry]).?, .out = &notes });
+            return if (notes.len == 0) "" else std.mem.print(buf, "{s}", .{notes.all()[0].message()}) catch "";
+        }
+    };
+    var nb: [200]u8 = undefined;
+
+    h.click(try markCentre(h, "pick:Terrain3D.collision_layer"));
+    h.settle();
+    const marks = &h.ed.inspector.marks;
+    try std.testing.expect(marks.rect("opt:") != null and marks.rect("opt:world") != null and marks.rect("opt:trigger") != null);
+    try std.testing.expect(marks.rect("opt:").?[1] < marks.rect("opt:world").?[1]);
+    h.click(try markCentre(h, "opt:world"));
+    h.settle();
+    try std.testing.expectEqualStrings("world", layer.of(doc));
+    try std.testing.expectEqualStrings("", note.of(doc, &nb));
+    {
+        const saved = try doc.sceneBytes();
+        defer alloc.free(saved);
+        try std.testing.expect(std.mem.find(u8, saved, ".collision_layer = \"world\"") != null);
+    }
+    try doc.undo();
+    try std.testing.expectEqualStrings("", layer.of(doc));
+    try doc.redo();
+    try std.testing.expectEqualStrings("world", layer.of(doc));
+
+    try std.testing.expect(marks.rect("pick_text:Terrain3D.collision_layer:world") != null);
+    h.click(try markCentre(h, "pick:Terrain3D.collision_layer"));
+    h.settle();
+    h.typeText("wor");
+    h.settle();
+    try std.testing.expect(marks.rect("opt:world") != null and marks.rect("opt:trigger") == null);
+    try std.testing.expect(marks.rect("opt:").?[1] < marks.rect("opt:world").?[1]);
+    h.click(try markCentre(h, "opt:"));
+    h.settle();
+    try std.testing.expectEqualStrings("", layer.of(doc));
+    try std.testing.expect(marks.rect("pick_text:Terrain3D.collision_layer:None") != null);
+    try std.testing.expect(marks.rect("pick_text:Terrain3D.layers.0.albedo:None") == null);
+    {
+        const saved = try doc.sceneBytes();
+        defer alloc.free(saved);
+        try std.testing.expect(std.mem.find(u8, saved, "collision_layer") == null);
+    }
+
+    try doc.setField(1, "Terrain3D", "collision_layer", @as([]const u8, "wrold"));
+    h.settle();
+    try std.testing.expectEqualStrings("collision_layer: the Collider3D of the game has no layer 'wrold'", note.of(doc, &nb));
+}
+
 const turned_terrain_scene =
     \\.{
     \\    .version = 1,
