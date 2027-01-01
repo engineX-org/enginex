@@ -95,7 +95,6 @@ const Game = struct {
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {
         if (!g.in_editor) return;
-        g.map.update(ctx.input);
         game.walk(ctx.world, m.v2(g.map.axis(.left, .right), g.map.axis(.up, .down)));
         g.editor_keys.tick(ctx.input);
     }

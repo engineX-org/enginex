@@ -99,8 +99,7 @@ pub const Driven = struct {
         return map;
     }
 
-    pub fn tick(g: *Driven, ctx: *e.app.Ctx, _: f32) void {
-        g.map.update(ctx.input);
+    pub fn tick(g: *Driven, _: *e.app.Ctx, _: f32) void {
         if (g.map.pressed(.boost)) g.x += 1;
     }
 };

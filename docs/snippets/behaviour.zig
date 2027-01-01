@@ -26,10 +26,6 @@ pub const Game = struct {
         anim.install(ctx.world, .{ .registry = ctx.registry, .source = ctx.source });
         behaviour.install(ctx.world, .{ .prefabs = ctx.prefabs });
     }
-
-    pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {
-        g.controls.update(ctx.input);
-    }
 };
 // ANCHOR_END: install
 

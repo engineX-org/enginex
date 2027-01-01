@@ -139,7 +139,9 @@ A game that grows past a few entities splits its code this way:
   or `e.ecs.ResMut(Game)`: from `create` on, the game is a resource of the
   world, and the runner adds it again to every world it makes. A system
   reads the time of the tick from `e.ecs.Time`, as
-  [Time, timers and pause](time.md) describes.
+  [Time, timers and pause](time.md) describes, and the game's input from
+  `e.ecs.Res(e.input.ActionMap(Act))`, as
+  [Input](input.md#systems-and-scripts) describes.
 - Events carry what happened from the system that saw it to the systems
   that act on it, as [ECS](ecs.md#events) describes.
 - A [rule](behaviour.md) of a scene tells the game what happened with a

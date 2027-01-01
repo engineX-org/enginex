@@ -80,7 +80,6 @@ const Game = struct {
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        g.map.update(ctx.input);
         const s = g.sim();
         if (g.map.justPressed(.quit)) ctx.quit(0);
         if (g.map.justPressed(.more)) s.target = @min(sim_mod.max_boids, s.target * 2);

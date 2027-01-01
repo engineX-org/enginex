@@ -53,7 +53,6 @@ const Game = struct {
     }
 
     pub fn tick(g: *Game, ctx: *e.app.Ctx, dt: f32) void {
-        g.map.update(ctx.input);
         g.scenes.tick(dt);
         if (g.map.justPressed(.quit)) ctx.quit(0);
         inline for (.{ .s1, .s2, .s3, .s4, .s5, .s6, .s7, .s8, .s9 }, 0..) |a, i| {

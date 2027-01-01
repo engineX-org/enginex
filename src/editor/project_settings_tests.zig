@@ -34,8 +34,7 @@ const Game = struct {
         physics2d.install(ctx.world, .{ .layers = try ctx.project.collisionMatrix(Layer) });
     }
 
-    pub fn tick(g: *Game, ctx: *app.Ctx, _: f32) void {
-        g.map.update(ctx.input);
+    pub fn tick(g: *Game, _: *app.Ctx, _: f32) void {
         if (g.map.justPressed(.jump)) g.jumps += 1;
     }
 };

@@ -952,10 +952,6 @@ const Triggers = struct {
         ctx.world.addSystemIn(.update, .game, "hear", Heard.hear);
     }
 
-    pub fn tick(g: *Triggers, ctx: *app.Ctx, _: f32) void {
-        g.controls.update(ctx.input);
-    }
-
     const puff = ".{ .spawn = .{ .prefab = \"puff.scene\" } }";
 
     fn start(comptime entities: []const u8) !app.Harness(Triggers) {
