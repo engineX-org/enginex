@@ -123,7 +123,8 @@ pub const Request = struct {
         return @ptrCast(@alignCast(req.bytes.ptr));
     }
 
-    /// `unknown` when no module registered the kind. An `entity_with` pick has no list: see `entityAccepted`.
+    /// `unknown` when no module registered the kind, and for a `collision_layer` pick when the game has no
+    /// such collider. An `entity_with` pick has no list: see `entityAccepted`.
     pub fn choices(req: *const Request, out: ChoiceSink) Answer {
         const kind: Pick.Kind = req.pick;
         if (kind == .entity_with) return .unknown;
@@ -142,6 +143,12 @@ pub const Request = struct {
                 }
             }
             return .listed;
+        }
+        if (kind == .collision_layer) {
+            const i = req.reg.find(req.pick.collision_layer.collider) orelse return .unknown;
+            const layers = req.reg.entries[i].collision_layers;
+            for (layers) |layer| out.name(layer);
+            return if (layers.len > 0) .listed else .unknown;
         }
         const set: []const u8 = switch (req.pick) {
             .clip => |c| c.set,

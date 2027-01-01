@@ -2,11 +2,14 @@
 //! the Scene view changes the cells of the primary's `TileMap2D`: the brush and the eraser while the
 //! pointer moves, the line and the rectangle when the button is let go, the fill at the press. A
 //! stroke is one undo step. Cells outside the map are left alone, and no tool makes the map larger.
+const data_files = @import("../data_files.zig");
 const doc_mod = @import("doc.zig");
 const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
 const keys = @import("shortcuts.zig");
 const m = @import("../math.zig");
+const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const tilemap2d = @import("../tilemap2d.zig");
 const widgets = @import("widgets.zig");
@@ -120,6 +123,27 @@ const Line = struct {
     }
 };
 
+/// What a click on a tile of the Tile Palette does.
+pub const Mode = enum {
+    /// Makes the tile the picked tile.
+    pick,
+    /// Changes the `collision` of the tile and writes the tile set file.
+    collision,
+};
+
+const NewSet = struct {
+    image: [200]u8 = undefined,
+    image_len: usize = 0,
+    path: [200:0]u8 = @splat(0),
+    size: [2]c_int = .{ 16, 16 },
+    margin: c_int = 0,
+    spacing: c_int = 0,
+
+    fn file(ns: *const NewSet, atlas: []const u8) tilemap2d.TileSetFile {
+        return .{ .atlas = atlas, .tile_size = .{ @intCast(ns.size[0]), @intCast(ns.size[1]) }, .margin = @intCast(ns.margin), .spacing = @intCast(ns.spacing) };
+    }
+};
+
 const Target = struct { sid: u32, e: ecs.Entity, map: *const tilemap2d.TileMap2D };
 
 const dim = ig.v4(0.7, 0.7, 0.75, 1);
@@ -127,6 +151,8 @@ const red = ig.v4(1, 0.45, 0.4, 1);
 const col_bounds = ig.col32(255, 255, 255, 70);
 const col_cell = ig.col32(255, 255, 255, 60);
 const col_picked = ig.col32(255, 220, 60, 255);
+const col_solid = ig.col32(255, 70, 60, 120);
+const lower_half: m.Rect = .{ .pos = .{ .x = 0, .y = 0.5 }, .size = .{ .x = 1, .y = 0.5 } };
 const tile_gap: f32 = 2;
 
 /// The tool that is on, or null while the Scene view selects.
@@ -134,6 +160,8 @@ tool: ?Tool = null,
 /// The tile the brush, line, rectangle and fill put down: an index of the tile set, or
 /// `tilemap2d.empty`.
 tile: u16 = 0,
+mode: Mode = .pick,
+new_set: NewSet = .{},
 stroke: ?Stroke = null,
 /// Points per texel of the tiles in the Tile Palette.
 zoom: f32 = 3,
@@ -334,9 +362,95 @@ pub fn toolbar(s: *TilePaint, ed: *Editor) void {
     }
 }
 
+/// The New tile set... button of a `tile_set` field of the Inspector, and its popup: an image, the
+/// size of a tile and the name of the file. Create writes the `.tileset` file and returns its path
+/// below the asset root, which is valid until the next call. `key` names the field in the marks of
+/// the Inspector.
+pub fn newSet(s: *TilePaint, o: struct { ed: *Editor, key: []const u8 }) ?[]const u8 {
+    const ed = o.ed;
+    const marks = &ed.inspector.marks;
+    const ns = &s.new_set;
+    if (marks.smallButton("new_tile_set:{s}", .{o.key}, "New tile set...")) {
+        ns.* = .{};
+        _ = c.igOpenPopup("new_tile_set", 0);
+    }
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Make a .tileset file from an image and the size of a tile, and name it here.");
+    if (!c.igBeginPopup("new_tile_set", 0)) return null;
+    defer c.igEndPopup();
+    const image = ns.image[0..ns.image_len];
+    var lb: [240]u8 = undefined;
+    const shown = if (image.len == 0) "Choose an image..." else image;
+    if (marks.button("tile_set_image", .{}, ig.labelf(&lb, "{s}###image", .{shown}))) _ = c.igOpenPopup("new_tile_set_image", 0);
+    if (c.igBeginPopup("new_tile_set_image", 0)) {
+        if (ed.assets.pick(ed, .texture, &.{}, image)) |chosen| {
+            ns.image_len = @min(chosen.len, ns.image.len);
+            @memcpy(ns.image[0..ns.image_len], chosen[0..ns.image_len]);
+            const stem = chosen[0 .. chosen.len - std.Io.Dir.path.extension(chosen).len];
+            _ = std.mem.printSentinel(&ns.path, "{s}{s}", .{ stem, data_files.tileset }, 0) catch {
+                ns.path[0] = 0;
+            };
+            c.igCloseCurrentPopup();
+        }
+        c.igEndPopup();
+    }
+    inline for (
+        .{ "Tile width", "Tile height", "Margin", "Spacing" },
+        .{ "tile_set_w", "tile_set_h", "tile_set_margin", "tile_set_spacing" },
+        .{ &ns.size[0], &ns.size[1], &ns.margin, &ns.spacing },
+        .{ "Texels of a tile.", "Texels of a tile.", "Texels around the tiles at the edge of the image.", "Texels between two tiles of the image." },
+    ) |label, key, value, tip| {
+        c.igSetNextItemWidth(90);
+        _ = c.igInputIntEx(label, value, 0, 0, 0);
+        marks.mark(key, .{});
+        if (c.igIsItemHovered(0)) c.igSetTooltip(tip);
+    }
+    c.igSetNextItemWidth(260);
+    _ = c.igInputText("File", &ns.path, ns.path.len, 0);
+    marks.mark("tile_set_path", .{});
+    const path = std.mem.sliceTo(&ns.path, 0);
+    const picked = ns.image[0..ns.image_len];
+    var mb: [400]u8 = undefined;
+    const problem: ?[:0]const u8 = why: {
+        if (picked.len == 0) break :why "Choose the image of the tiles.";
+        if (!ed.run_assets.files.has(picked)) break :why ig.labelf(&mb, "The asset folder has no {s}.", .{picked});
+        if (ns.size[0] < 1 or ns.size[1] < 1) break :why "A tile is at least 1 x 1 texels.";
+        if (ns.margin < 0 or ns.spacing < 0) break :why "The margin and the spacing are 0 or more texels.";
+        const tex = ed.run_assets.texture(picked).size();
+        const columns, const rows = ns.file(picked).grid(tex);
+        if (columns == 0 or rows == 0) break :why ig.labelf(&mb, "{s} is {d} x {d} texels and holds no tile of {d} x {d}.", .{ picked, tex.x, tex.y, ns.size[0], ns.size[1] });
+        const named = path.len > data_files.tileset.len and std.mem.endsWith(u8, path, data_files.tileset) and path[0] != '/' and std.mem.find(u8, path, "..") == null;
+        if (!named) break :why "The file needs a name below the asset folder that ends in " ++ data_files.tileset ++ ".";
+        if (ed.run_assets.files.has(path)) break :why ig.labelf(&mb, "{s} is there already. Choose it with the ... button.", .{path});
+        ig.textColoredf(dim, "{d} x {d} tiles", .{ columns, rows });
+        break :why null;
+    };
+    if (problem) |text| ig.textColoredf(red, "{s}", .{text});
+    c.igBeginDisabled(problem != null);
+    defer c.igEndDisabled();
+    if (!marks.button("tile_set_create", .{}, "Create")) return null;
+    const file = ns.file(picked);
+    var out: std.Io.Writer.Allocating = .init(ed.gpa);
+    defer out.deinit();
+    file.write(&out.writer) catch {
+        ed.report("new tile set", error.OutOfMemory);
+        return null;
+    };
+    var full: [1024]u8 = undefined;
+    ed.doc.writeFile(.{ .path = fileio.pathIn(&full, ed.doc.assetRoot(), path) orelse return null, .bytes = out.written() }) catch |err| {
+        ed.report("new tile set", err);
+        return null;
+    };
+    ed.doc.retryFailedLoads();
+    c.igCloseCurrentPopup();
+    return path;
+}
+
 /// The Tile Palette panel: the tools, and the tile set of the primary's `TileMap2D` cut into its
 /// tiles. A click on a tile makes it the picked tile and turns the brush on unless the line, the
-/// rectangle or the fill is. A hovered tile shows its index, name, value, collision and `walkable`.
+/// rectangle or the fill is. With Collision on, a click changes the `collision` of the tile instead:
+/// none, then the whole tile, then its lower half, and a tile with another rect keeps it. Each change
+/// rewrites the entry of the tile in the tile set file as one undo step. A hovered tile shows its
+/// index, name, value, collision and `walkable`.
 pub fn draw(s: *TilePaint, ed: *Editor) void {
     if (!ed.beginPanel(.{ .panel = .tile_palette, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing })) return;
     defer c.igEnd();
@@ -356,10 +470,16 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
     c.igSetNextItemWidth(70);
     _ = c.igDragFloatEx("##tile_zoom", &s.zoom, 0.05, 0.5, 16, "%.1fx", c.ImGuiSliderFlags_AlwaysClamp);
     if (c.igIsItemHovered(0)) c.igSetTooltip("Points per texel of the tiles below.");
+    c.igSameLine();
+    const collides = s.mode == .collision;
+    if (collides) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
+    if (s.marks.smallButton("mode:collision", .{}, "Collision")) s.mode = if (collides) .pick else .collision;
+    if (collides) c.igPopStyleColor();
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Click a tile to change what of it blocks bodies: nothing, then the whole tile, then its lower half. A tile with another rect keeps it. Each click changes the line of the tile in the tile set file and is one undo step. The red areas block.");
     const t = target(ed) orelse return ig.textColoredf(dim, "Select an entity with a TileMap2D to see its tile set.", .{});
     const sets = tilemap2d.TileSets.of(ed.doc.world());
     const ts = sets.get(t.map.tile_set) orelse {
-        if (t.map.tile_set.len == 0) return ig.textColoredf(red, "The TileMap2D names no tile set.", .{});
+        if (t.map.tile_set.len == 0) return ig.textColoredf(red, "The TileMap2D names no tile set. Its tile_set field in the Inspector has New tile set...", .{});
         return ig.textColoredf(red, "{s}", .{sets.failure(t.map.tile_set) orelse "The tile set does not load."});
     };
     c.igSameLine();
@@ -378,6 +498,7 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
     const first_row: usize = @intFromFloat(@floor(c.igGetScrollY() / step.y));
     const end_col = @min(ts.columns, first_col + @as(usize, @intFromFloat(@ceil(shown.x / step.x))) + 1);
     const end_row = @min(set_rows, first_row + @as(usize, @intFromFloat(@ceil(shown.y / step.y))) + 1);
+    var changed: ?u16 = null;
     for (first_row..@max(first_row, end_row)) |at_row| for (first_col..@max(first_col, end_col)) |at_col| {
         const i = at_row * ts.columns + at_col;
         if (i >= ts.count) break;
@@ -396,20 +517,53 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
             c.ImDrawList_AddImageEx(dl, ig.imageRef(tex.view), lo, hi, ig.v2(r.pos.x / tex.w, r.pos.y / tex.h), ig.v2(r.end().x / tex.w, r.end().y / tex.h), ig.col32(255, 255, 255, 255));
         } else c.ImDrawList_AddRectEx(dl, lo, hi, col_cell, 0, 1, 0);
         if (index == s.tile) c.ImDrawList_AddRectEx(dl, ig.v2(lo.x - 1, lo.y - 1), ig.v2(hi.x + 1, hi.y + 1), col_picked, 0, 2, 0);
-        if (hit) {
-            s.tile = index;
-            const keeps = if (s.tool) |held| held == .brush or held == .line or held == .rect or held == .fill else false;
-            if (!keeps) s.use(.{ .ed = ed, .tool = .brush });
+        if (s.mode == .collision) {
+            const solid: ?m.Rect = switch (ts.tiles[i].collision) {
+                .none => null,
+                .full => .{ .size = .{ .x = 1, .y = 1 } },
+                .rect => |r| r,
+            };
+            if (solid) |r| c.ImDrawList_AddRectFilledEx(dl, ig.v2(lo.x + r.pos.x * size.x, lo.y + r.pos.y * size.y), ig.v2(lo.x + r.end().x * size.x, lo.y + r.end().y * size.y), col_solid, 0, 0);
         }
+        if (hit) switch (s.mode) {
+            .pick => {
+                s.tile = index;
+                const keeps = if (s.tool) |held| held == .brush or held == .line or held == .rect or held == .fill else false;
+                if (!keeps) s.use(.{ .ed = ed, .tool = .brush });
+            },
+            .collision => switch (ts.tiles[i].collision) {
+                .none, .full => changed = index,
+                .rect => |r| if (r.eql(lower_half)) {
+                    changed = index;
+                },
+            },
+        };
         if (c.igIsItemHovered(0)) {
             const tile = &ts.tiles[i];
-            var cb: [64]u8 = undefined;
+            var cb: [128]u8 = undefined;
             const collision: []const u8 = switch (tile.collision) {
                 .none => "none",
                 .full => "full",
-                .rect => |r| ig.labelf(&cb, "rect {d} {d} {d} {d}", .{ r.pos.x, r.pos.y, r.size.x, r.size.y }),
+                .rect => |r| if (s.mode == .collision and !r.eql(lower_half))
+                    ig.labelf(&cb, "rect {d} {d} {d} {d}, a rect of its own that a click leaves as it is", .{ r.pos.x, r.pos.y, r.size.x, r.size.y })
+                else
+                    ig.labelf(&cb, "rect {d} {d} {d} {d}", .{ r.pos.x, r.pos.y, r.size.x, r.size.y }),
             };
             s.marks.showTip(ig.labelf(&tb, "tile {d}\nname {s}\nvalue {d}\ncollision {s}\nwalkable {s}", .{ i, if (tile.name.len > 0) tile.name else "(none)", tile.value, collision, if (tile.walkable) "yes" else "no" }));
         }
     };
+    var tile = ts.tiles[changed orelse return];
+    tile.collision = switch (tile.collision) {
+        .none => .full,
+        .full => .{ .rect = lower_half },
+        .rect => .none,
+    };
+    const on_disk = ed.run_assets.files.read(ts.path) orelse return ed.console.err("tile collision: cannot read {s}", .{ts.path});
+    defer fileio.alloc.free(on_disk);
+    const text = ed.gpa.dupeSentinel(u8, on_disk, 0) catch return ed.report("tile collision", error.OutOfMemory);
+    defer ed.gpa.free(text);
+    var diag: scene.Diag = .{};
+    const edited = tilemap2d.TileSetFile.withTile(.{ .gpa = ed.gpa, .name = ts.path, .text = text, .tile = tile, .diag = &diag }) catch return ed.console.err("tile collision: {s}", .{diag.message()});
+    defer ed.gpa.free(edited);
+    ed.report("tile collision", ed.doc.commitFiles(.{ .edits = &.{.{ .set = null, .root = .assets, .path = ts.path, .text = edited }}, .label = "Tile collision" }));
 }

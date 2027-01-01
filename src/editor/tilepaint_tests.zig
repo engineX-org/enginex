@@ -1,8 +1,11 @@
+const fields = @import("fields.zig");
 const ig = @import("ig.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
+const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const tilemap2d = @import("../tilemap2d.zig");
+const widgets = @import("widgets.zig");
 const c = ig.c;
 const sel = @import("selection_tests.zig");
 const TilePaint = @import("TilePaint.zig");
@@ -398,4 +401,204 @@ test "editor: the Tile Palette of a tile set of 40000 tiles draws only the tiles
     try expect(marks.rect("tile:0") != null and marks.rect("tile:201") != null);
     try expect(marks.rect("tile:199") == null and marks.rect("tile:39999") == null);
     try pickTile(r, 201);
+}
+
+fn clickMark(r: *Rig, marks: *const widgets.State, key: []const u8) !void {
+    r.settle();
+    const q = marks.rect(key) orelse {
+        log.err("no widget called '{s}' was drawn\n", .{key});
+        return error.TestUnexpectedResult;
+    };
+    r.click(.{ .x = q[0] + @min(q[2] * 0.5, 12), .y = q[1] + q[3] * 0.5 });
+    r.settle();
+}
+
+fn typeIn(r: *Rig, key: []const u8, chars: [:0]const u8) !void {
+    try clickMark(r, &r.ed.inspector.marks, key);
+    r.chord(c.ImGuiKey_A);
+    r.typeText(chars);
+    r.press(c.ImGuiKey_Enter);
+}
+
+test "editor: New tile set... on the tile_set field writes a .tileset from a picked image and a typed tile size, names it in the field as one undo step, and the map loads it" {
+    const r = try Rig.openWith(.{
+        .text =
+        \\.{
+        \\    .version = 1,
+        \\    .entities = .{
+        \\        .{ .id = 1, .name = "room", .components = .{ .Transform2D = .{}, .TileMap2D = .{ .columns = 6, .rows = 4 } } },
+        \\    },
+        \\}
+        \\
+        ,
+        .files = &.{ .{ "assets/art/tiles.png", "an image the rig gives a size" }, .{ "assets/art/spaced.png", "an image the rig gives a size" } },
+        .textures_without_file = &.{ .{ .path = "art/tiles.png", .image = .{ .w = 4 * tile_px, .h = 2 * tile_px } }, .{ .path = "art/spaced.png", .image = .{ .w = 36, .h = 20 } } },
+    });
+    defer r.close();
+    const doc = &r.ed.doc;
+    doc.select(room_id);
+    r.settle();
+    const inspector = &r.ed.inspector.marks;
+    const map = doc.world().get(tilemap2d.TileMap2D, doc.entity(room_id).?).?;
+    try expectEqualStrings("", map.tile_set);
+
+    try clickMark(r, inspector, "new_tile_set:TileMap2D.tile_set");
+    try clickMark(r, inspector, "tile_set_create");
+    try expectEqualStrings("", doc.world().get(tilemap2d.TileMap2D, doc.entity(room_id).?).?.tile_set);
+    try clickMark(r, inspector, "tile_set_image");
+    try clickMark(r, inspector, "file:art/tiles.png");
+    try typeIn(r, "tile_set_w", "8");
+    try typeIn(r, "tile_set_h", "8");
+    try clickMark(r, inspector, "tile_set_create");
+
+    try r.scratch.expectFile("assets/art/tiles.tileset",
+        \\.{
+        \\    .version = 1,
+        \\    .atlas = "art/tiles.png",
+        \\    .tile_size = .{ 8, 8 },
+        \\}
+        \\
+    );
+    try expectEqualStrings("art/tiles.tileset", room(r).map.tile_set);
+    try expectEqual(@as(u32, 8), room(r).tile_set.count);
+    try expectEqual(@as(u32, 4), room(r).tile_set.columns);
+    try expect(inspector.rect("tile_set_create") == null);
+
+    try pickTile(r, 5);
+    stroke(r, at(r, 1, 1), at(r, 1, 1));
+    try expectEqual(@as(u16, 5), room(r).get(1, 1));
+
+    try doc.undo();
+    try doc.undo();
+    try expectEqualStrings("", doc.world().get(tilemap2d.TileMap2D, doc.entity(room_id).?).?.tile_set);
+    try clickMark(r, inspector, "new_tile_set:TileMap2D.tile_set");
+    try clickMark(r, inspector, "tile_set_image");
+    try clickMark(r, inspector, "file:art/tiles.png");
+    try clickMark(r, inspector, "tile_set_create");
+    try expectEqualStrings("", doc.world().get(tilemap2d.TileMap2D, doc.entity(room_id).?).?.tile_set);
+    try expect(inspector.rect("tile_set_create") != null);
+
+    try clickMark(r, inspector, "tile_set_image");
+    try clickMark(r, inspector, "file:art/spaced.png");
+    try typeIn(r, "tile_set_w", "8");
+    try typeIn(r, "tile_set_h", "8");
+    try typeIn(r, "tile_set_margin", "1");
+    try typeIn(r, "tile_set_spacing", "2");
+    try clickMark(r, inspector, "tile_set_create");
+    try r.scratch.expectFile("assets/art/spaced.tileset",
+        \\.{
+        \\    .version = 1,
+        \\    .atlas = "art/spaced.png",
+        \\    .tile_size = .{ 8, 8 },
+        \\    .margin = 1,
+        \\    .spacing = 2,
+        \\}
+        \\
+    );
+    try expectEqualStrings("art/spaced.tileset", room(r).map.tile_set);
+    try expectEqual(@as(u32, 3), room(r).tile_set.columns);
+    try expectEqual(@as(u32, 6), room(r).tile_set.count);
+    try expect(room(r).tile_set.rect(4).eql(m.Rect.r(11, 11, 8, 8)));
+}
+
+test "editor: with Collision on, a click on a tile of the Tile Palette goes from no collision to the whole tile to its lower half and back and changes only the line of that tile in a file written by hand, a tile with a rect of its own keeps it, each click is one undo step, and the painted cells stay" {
+    const by_hand =
+        \\// the tiles of the room
+        \\.{
+        \\    .version = 1,
+        \\    .atlas = "tiles.png", // 4 tiles
+        \\
+        \\    .tile_size = .{ 8, 8 },
+        \\    .tiles = .{
+        \\        .{ .index = 1, .name = "wall", .value = 5, .collision = .full, .walkable = false }, // solid
+        \\
+        \\        // the ledge blocks its lower half
+        \\        .{ .index = 2, .name = "ledge", .collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } } },
+        \\        .{ .index = 3, .name = "step", .collision = .{ .rect = .{ 0, 0.75, 0.5, 0.25 } } },
+        \\    },
+        \\}
+        \\
+    ;
+    const r = try Rig.openWith(.{ .text = tile_scene, .files = &.{.{ "assets/t.tileset", by_hand }}, .textures_without_file = &.{.{ .path = "tiles.png", .image = .{ .w = 4 * tile_px, .h = tile_px } }} });
+    defer r.close();
+    const doc = &r.ed.doc;
+    doc.select(room_id);
+    r.settle();
+    const palette = &r.ed.tile_paint.marks;
+
+    try pickTile(r, 1);
+    stroke(r, at(r, 0, 0), at(r, 2, 0));
+    try expectCells(r, "111.../....../....../......");
+
+    try clickMark(r, palette, "mode:collision");
+    try expectEqual(TilePaint.Mode.collision, r.ed.tile_paint.mode);
+    try clickMark(r, palette, "tile:0");
+    try expectEqual(@as(u16, 1), r.ed.tile_paint.tile);
+    try expect(room(r).tile_set.tile(0).?.collision == .full);
+    try expectEqualStrings("Tile collision", doc.undoLabel().?);
+    try r.scratch.expectReplaced(.{ .rel = "assets/t.tileset", .original = by_hand, .old = "        .{ .index = 1,", .new = "        .{ .index = 0, .collision = .full },\n        .{ .index = 1,", .expected_count = 1 });
+    try expectCells(r, "111.../....../....../......");
+
+    try clickMark(r, palette, "tile:0");
+    try expect(room(r).tile_set.tile(0).?.collision.rect.eql(m.Rect.r(0, 0.5, 1, 0.5)));
+    try clickMark(r, palette, "tile:0");
+    try expect(room(r).tile_set.tile(0).?.collision == .none);
+    try r.scratch.expectFile("assets/t.tileset", by_hand);
+
+    try clickMark(r, palette, "tile:2");
+    try expect(room(r).tile_set.tile(2).?.collision == .none);
+    try r.scratch.expectReplaced(.{ .rel = "assets/t.tileset", .original = by_hand, .old = ".{ .index = 2, .name = \"ledge\", .collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } } }", .new = ".{ .index = 2, .name = \"ledge\" }", .expected_count = 1 });
+
+    const undo_steps = doc.undo_stack.items.len;
+    try clickMark(r, palette, "tile:3");
+    try expect(room(r).tile_set.tile(3).?.collision.rect.eql(m.Rect.r(0, 0.75, 0.5, 0.25)));
+    try expectEqual(undo_steps, doc.undo_stack.items.len);
+    try expect(std.mem.find(u8, palette.tooltip(), "a rect of its own that a click leaves as it is") != null);
+
+    try doc.undo();
+    r.settle();
+    try expect(room(r).tile_set.tile(2).?.collision == .rect);
+    try doc.undo();
+    try doc.undo();
+    try doc.undo();
+    r.settle();
+    try r.scratch.expectFile("assets/t.tileset", by_hand);
+    try expect(room(r).tile_set.tile(0).?.collision == .none);
+    try expectCells(r, "111.../....../....../......");
+    try expectEqualStrings("Paint tiles", doc.undoLabel().?);
+
+    try clickMark(r, palette, "mode:collision");
+    try clickMark(r, palette, "tile:2");
+    try expectEqual(@as(u16, 2), r.ed.tile_paint.tile);
+    try r.scratch.expectFile("assets/t.tileset", by_hand);
+}
+
+test "editor: the collision_layer of a TileMap2D is picked from the layers of the game's Collider2D, and a layer the game lacks is noted" {
+    const r = try open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    const inspector = &r.ed.inspector.marks;
+
+    try clickMark(r, inspector, "pick:TileMap2D.collision_layer");
+    try expect(inspector.rect("opt:world") != null and inspector.rect("opt:player") != null);
+    try clickMark(r, inspector, "opt:player");
+    try expectEqualStrings("player", room(r).map.collision_layer);
+
+    const problems = struct {
+        fn of(rig: *Rig) usize {
+            const d = &rig.ed.doc;
+            const i = d.reg.find("TileMap2D").?;
+            const e = d.entity(room_id).?;
+            var out: scene.Notes = .{};
+            fields.pickNotes(.{ .reg = d.reg, .w = d.world(), .e = e, .en = &d.reg.entries[i], .bytes = d.world().componentBytes(e, d.reg.ids[i]).?, .out = &out });
+            var n: usize = 0;
+            for (out.all()) |*row| {
+                if (!row.ok and std.mem.find(u8, row.message(), "collision_layer: the Collider2D of the game has no layer 'walls'") != null) n += 1;
+            }
+            return n;
+        }
+    };
+    try expectEqual(@as(usize, 0), problems.of(r));
+    try doc.setField(room_id, "TileMap2D", "collision_layer", "walls");
+    try expectEqual(@as(usize, 1), problems.of(r));
 }

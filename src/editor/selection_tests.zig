@@ -125,7 +125,7 @@ const scene_window = [4]f32{ 0, 24, 600, 500 };
 const hierarchy_window = [4]f32{ 600, 24, 300, 500 };
 const inspector_window = [4]f32{ 900, 24, 600, 800 };
 const assets_window = [4]f32{ 0, 524, 900, 376 };
-const palette_window = [4]f32{ 900, 524, 600, 376 };
+const palette_window = [4]f32{ 1500, 24, 600, 376 };
 
 pub const Rig = struct {
     scratch: test_scratch.Scratch,
@@ -170,10 +170,11 @@ pub const Rig = struct {
         const io = ig.io();
         io.*.IniFilename = null;
         io.*.LogFilename = null;
-        io.*.DisplaySize = ig.v2(1500, 900);
+        io.*.DisplaySize = ig.v2(2100, 900);
         io.*.DeltaTime = 1.0 / 60.0;
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
         io.*.ConfigMacOSXBehaviors = false;
+        r.ed.assets.scan(r.ed);
         r.settle();
         return r;
     }

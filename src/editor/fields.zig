@@ -166,6 +166,7 @@ const NoteWalk = struct {
             .component => s.out.problem("{s}: the game has no component '{s}'", .{ at, o.value }),
             .action => s.out.problem("{s}: the game has no input action '{s}'", .{ at, o.value }),
             .anim_event => s.out.problem("{s}: the animations of this entity send no event '{s}'", .{ at, o.value }),
+            .collision_layer => |l| s.out.problem("{s}: the {s} of the game has no layer '{s}'", .{ at, l.collider, o.value }),
             .entity_with, .signal => {},
         }
     }

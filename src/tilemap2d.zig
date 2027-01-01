@@ -88,6 +88,204 @@ pub const TileSetFile = struct {
     /// Texels between two tiles of the atlas.
     spacing: u32 = 0,
     tiles: []const Tile = &.{},
+
+    /// Writes the text of a `.tileset` file: `.atlas` and `.tile_size`, the other fields that differ from
+    /// their defaults, and a line for each tile of `tiles` that differs from a tile with no entry.
+    pub fn write(f: *const TileSetFile, w: *std.Io.Writer) reflect.WriteError!void {
+        try w.print(".{{\n    .version = 1,\n    .atlas = \"{f}\",\n", .{std.zig.fmtString(f.atlas)});
+        if (f.normal_atlas.len > 0) try w.print("    .normal_atlas = \"{f}\",\n", .{std.zig.fmtString(f.normal_atlas)});
+        try w.print("    .tile_size = .{{ {d}, {d} }},\n", .{ f.tile_size[0], f.tile_size[1] });
+        if (f.margin != 0) try w.print("    .margin = {d},\n", .{f.margin});
+        if (f.spacing != 0) try w.print("    .spacing = {d},\n", .{f.spacing});
+        var unused: u8 = 0;
+        const names: reflect.EntityNames = .{ .ctx = &unused, .idOf = noEntity };
+        var listed = false;
+        for (f.tiles) |*t| {
+            const plain: Tile = .{ .index = t.index };
+            if (reflect.eql(Tile, t, &plain)) continue;
+            if (!listed) try w.writeAll("    .tiles = .{\n");
+            listed = true;
+            try w.writeAll("        ");
+            try reflect.writeStruct(Tile, .{ .w = w, .names = names, .v = t, .base = &plain, .meaningful = false });
+            try w.writeAll(",\n");
+        }
+        if (listed) try w.writeAll("    },\n");
+        try w.writeAll("}\n");
+    }
+
+    fn noEntity(_: *anyopaque, _: ecs.Entity) error{UnsavedReference}!?u32 {
+        return null;
+    }
+
+    /// Tiles in a row and in a column of an atlas of `atlas` texels; 0 on an axis that holds no tile.
+    pub fn grid(f: *const TileSetFile, atlas: Vec2) [2]u32 {
+        var out: [2]u32 = undefined;
+        for (&out, [2]f32{ atlas.x, atlas.y }, f.tile_size) |*n, extent, tile_px| {
+            const usable = @as(i64, @intFromFloat(extent)) - 2 * @as(i64, f.margin) + f.spacing;
+            n.* = if (usable <= 0 or tile_px == 0) 0 else @intCast(@divFloor(usable, @as(i64, tile_px) + f.spacing));
+        }
+        return out;
+    }
+
+    const Span = struct {
+        start: usize,
+        end: usize,
+
+        fn of(parsed: *const scene_parse.Parsed, node: std.zig.Zoir.Node.Index) Span {
+            const an = node.getAstNode(&parsed.zoir);
+            const last = parsed.ast.lastToken(an);
+            return .{ .start = parsed.ast.tokenStart(parsed.ast.firstToken(an)), .end = parsed.ast.tokenStart(last) + parsed.ast.tokenSlice(last).len };
+        }
+
+        fn lineStart(sp: Span, text: []const u8) usize {
+            return if (std.mem.findScalarLast(u8, text[0..sp.start], '\n')) |i| i + 1 else 0;
+        }
+
+        fn lineEnd(sp: Span, text: []const u8) usize {
+            return std.mem.findScalarPos(u8, text, sp.end, '\n') orelse text.len;
+        }
+
+        fn indent(sp: Span, text: []const u8) ?[]const u8 {
+            const before = text[sp.lineStart(text)..sp.start];
+            return if (std.mem.findNone(u8, before, " \t") == null) before else null;
+        }
+    };
+
+    /// The text of a `.tileset` file, `text`, with the entry of tile `tile.index` holding what `tile` does.
+    /// The entry is replaced where it is. A tile with no entry gets one, before the first entry of a later
+    /// tile or after the last entry. A `tile` that has the values of a tile with no entry loses its entry.
+    /// Every other byte of `text` stays as it is, comments and blank lines too. The caller frees the
+    /// result with `gpa`. A `text` that is not a tile set is `error.InvalidTileSet`, with the place in `diag`.
+    pub fn withTile(o: struct { gpa: std.mem.Allocator, name: []const u8, text: [:0]const u8, tile: Tile, diag: *scene.Diag }) Error![]u8 {
+        const a = o.gpa;
+        const text = o.text;
+        var parsed = scene_parse.parse(a, o.name, text, o.diag) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.InvalidTileSet,
+        };
+        defer parsed.deinit(a);
+        const zoir = &parsed.zoir;
+        const Node = std.zig.Zoir.Node.Index;
+        const root = switch (Node.root.get(zoir)) {
+            .struct_literal => |st| st,
+            else => return error.InvalidTileSet,
+        };
+        var tiles: ?Node = null;
+        for (root.names, 0..) |n, i| {
+            if (std.mem.eql(u8, n.get(zoir), "tiles")) tiles = root.vals.at(@intCast(i));
+        }
+        const items: Node.Range = if (tiles) |t| switch (t.get(zoir)) {
+            .array_literal => |r| r,
+            .empty_literal => .{ .start = t, .len = 0 },
+            else => return error.InvalidTileSet,
+        } else .{ .start = .root, .len = 0 };
+        var found: ?Span = null;
+        var later: ?Span = null;
+        var last: ?Span = null;
+        for (0..items.len) |i| {
+            const item = items.at(@intCast(i));
+            const st = switch (item.get(zoir)) {
+                .struct_literal => |st| st,
+                else => return error.InvalidTileSet,
+            };
+            const sp: Span = .of(&parsed, item);
+            last = sp;
+            for (st.names, 0..) |n, k| {
+                if (!std.mem.eql(u8, n.get(zoir), "index")) continue;
+                const index: i64 = switch (st.vals.at(@intCast(k)).get(zoir)) {
+                    .int_literal => |v| switch (v) {
+                        .small => |small| small,
+                        .big => return error.InvalidTileSet,
+                    },
+                    else => return error.InvalidTileSet,
+                };
+                if (index == o.tile.index) found = sp;
+                if (index > o.tile.index and later == null) later = sp;
+            }
+        }
+        var entry: std.Io.Writer.Allocating = .init(a);
+        defer entry.deinit();
+        const plain: Tile = .{ .index = o.tile.index };
+        var unused: u8 = 0;
+        reflect.writeStruct(Tile, .{ .w = &entry.writer, .names = .{ .ctx = &unused, .idOf = noEntity }, .v = &o.tile, .base = &plain, .meaningful = false }) catch return error.OutOfMemory;
+        const listed = !reflect.eql(Tile, &o.tile, &plain);
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(a);
+        try out.appendSlice(a, text);
+        var line: std.Io.Writer.Allocating = .init(a);
+        defer line.deinit();
+        const w = &line.writer;
+        if (found) |sp| {
+            if (listed) {
+                try out.replaceRange(a, sp.start, sp.end - sp.start, entry.written());
+                return out.toOwnedSlice(a);
+            }
+            const comma = std.mem.findNonePos(u8, text, sp.end, " \t") orelse text.len;
+            const has_comma = comma < text.len and text[comma] == ',';
+            const rest = if (has_comma) std.mem.findNonePos(u8, text, comma + 1, " \t") orelse text.len else sp.end;
+            if (sp.indent(text) != null and has_comma and rest < text.len and text[rest] == '\n') {
+                try out.replaceRange(a, sp.lineStart(text), rest + 1 - sp.lineStart(text), "");
+                return out.toOwnedSlice(a);
+            }
+            var start = sp.start;
+            if (!has_comma) {
+                const kept = std.mem.trimEnd(u8, text[0..sp.start], " \t\r\n");
+                if (std.mem.endsWith(u8, kept, ",")) start = kept.len - 1;
+            }
+            try out.replaceRange(a, start, rest - start, "");
+            return out.toOwnedSlice(a);
+        }
+        if (!listed) return out.toOwnedSlice(a);
+        if (later) |sp| {
+            if (sp.indent(text)) |indent| {
+                w.print("{s}{s},\n", .{ indent, entry.written() }) catch return error.OutOfMemory;
+                try out.insertSlice(a, sp.lineStart(text), line.written());
+            } else {
+                w.print("{s}, ", .{entry.written()}) catch return error.OutOfMemory;
+                try out.insertSlice(a, sp.start, line.written());
+            }
+            return out.toOwnedSlice(a);
+        }
+        if (last) |sp| {
+            const comma = std.mem.findNonePos(u8, text, sp.end, " \t") orelse text.len;
+            const has_comma = comma < text.len and text[comma] == ',';
+            const own_line = sp.indent(text) != null and std.mem.findScalar(u8, text[sp.end..sp.lineEnd(text)], '}') == null;
+            if (own_line) {
+                w.print("\n{s}{s},", .{ sp.indent(text).?, entry.written() }) catch return error.OutOfMemory;
+                try out.insertSlice(a, sp.lineEnd(text), line.written());
+                if (!has_comma) try out.insertSlice(a, sp.end, ",");
+            } else if (has_comma) {
+                w.print(" {s},", .{entry.written()}) catch return error.OutOfMemory;
+                try out.insertSlice(a, comma + 1, line.written());
+            } else {
+                w.print(", {s}", .{entry.written()}) catch return error.OutOfMemory;
+                try out.insertSlice(a, sp.end, line.written());
+            }
+            return out.toOwnedSlice(a);
+        }
+        if (tiles) |t| {
+            const sp: Span = .of(&parsed, t);
+            const from = sp.lineStart(text);
+            const lead = text[from .. std.mem.findNonePos(u8, text, from, " \t") orelse sp.start];
+            w.print(".{{\n{s}    {s},\n{s}}}", .{ lead, entry.written(), lead }) catch return error.OutOfMemory;
+            try out.replaceRange(a, sp.start, sp.end - sp.start, line.written());
+            return out.toOwnedSlice(a);
+        }
+        const ast = &parsed.ast;
+        const close = ast.lastToken(Node.root.getAstNode(zoir));
+        const brace: Span = .{ .start = ast.tokenStart(close), .end = ast.tokenStart(close) + 1 };
+        const prev_end = ast.tokenStart(close - 1) + ast.tokenSlice(close - 1).len;
+        const needs_comma = ast.tokenTag(close - 1) != .comma;
+        if (brace.indent(text)) |indent| {
+            w.print("{s}    .tiles = .{{\n{s}        {s},\n{s}    }},\n", .{ indent, indent, entry.written(), indent }) catch return error.OutOfMemory;
+            try out.insertSlice(a, brace.lineStart(text), line.written());
+            if (needs_comma) try out.insertSlice(a, prev_end, ",");
+        } else {
+            w.print("{s} .tiles = .{{ {s} }}", .{ if (needs_comma) "," else "", entry.written() }) catch return error.OutOfMemory;
+            try out.insertSlice(a, prev_end, line.written());
+        }
+        return out.toOwnedSlice(a);
+    }
 };
 
 pub const Error = error{ InvalidTileSet, FileNotFound, OutOfMemory };
@@ -159,14 +357,7 @@ pub const TileSet = struct {
         if (file.tile_size[0] == 0 or file.tile_size[1] == 0) return fail(&ctx, ctx.doc.loc(size_node), "a tile is at least 1 x 1 texels", .{});
         if (o.assets.textures.get(file.atlas) == null and !o.assets.files.has(file.atlas)) return fail(&ctx, ctx.doc.loc(.root), "the atlas {s} is not in the asset folder", .{file.atlas});
         const atlas = o.assets.texture(file.atlas).size();
-        const fit = struct {
-            fn count(extent: f32, margin: u32, tile_px: u32, spacing: u32) u32 {
-                const usable = @as(i64, @intFromFloat(extent)) - 2 * @as(i64, margin) + spacing;
-                return if (usable <= 0) 0 else @intCast(@divFloor(usable, @as(i64, tile_px) + spacing));
-            }
-        };
-        const columns = fit.count(atlas.x, file.margin, file.tile_size[0], file.spacing);
-        const rows = fit.count(atlas.y, file.margin, file.tile_size[1], file.spacing);
+        const columns, const rows = file.grid(atlas);
         if (columns == 0 or rows == 0) return fail(&ctx, ctx.doc.loc(size_node), "the atlas {s} is {d} x {d} texels and holds no tile of {d} x {d}", .{ file.atlas, atlas.x, atlas.y, file.tile_size[0], file.tile_size[1] });
         const count = @min(columns * rows, empty);
         const table = try o.arena.alloc(Tile, count);
@@ -322,6 +513,7 @@ pub const TileMap2D = struct {
         .specular_layer = .{ .group = "Lighting" },
         .light_layers = .{ .bits = lights2d.light_bits, .group = "Lighting" },
         .lit = .{ .group = "Lighting" },
+        .collision_layer = .{ .pick = .{ .collision_layer = .{ .collider = "Collider2D" } } },
     };
 
     /// The `.tileset` file below the asset root.
@@ -922,7 +1114,7 @@ test "tilemap2d: (a codec, too many texts to reach through a scene) cells read b
     }
 }
 
-test "tilemap2d: (a file format, too many inputs to reach through a game) a tile set reads its tiles and names the line of a mistake" {
+test "tilemap2d: (a file format, too many inputs to reach through a game) a tile set reads its tiles, is written as text that reads back the same, and names the line of a mistake" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const as = try Assets.create(.{ .gpa = std.testing.allocator });
@@ -952,6 +1144,29 @@ test "tilemap2d: (a file format, too many inputs to reach through a game) a tile
     try std.testing.expect(ts.tile(6) == null and ts.tile(empty) == null);
     try std.testing.expect(ts.rect(4).eql(Rect.r(11, 11, 8, 8)));
 
+    var written: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer written.deinit();
+    var all = ts.file;
+    all.tiles = ts.tiles;
+    try all.write(&written.writer);
+    try std.testing.expectEqualStrings(
+        \\.{
+        \\    .version = 1,
+        \\    .atlas = "tiles.png",
+        \\    .tile_size = .{ 8, 8 },
+        \\    .margin = 1,
+        \\    .spacing = 2,
+        \\    .tiles = .{
+        \\        .{ .index = 1, .name = "wall", .collision = .full, .walkable = false },
+        \\        .{ .index = 5, .value = -3, .collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } } },
+        \\    },
+        \\}
+        \\
+    , written.written());
+    const again = try TileSet.parse(.{ .arena = arena.allocator(), .name = "t.tileset", .assets = as, .diag = &diag, .bytes = try arena.allocator().dupeSentinel(u8, written.written(), 0) });
+    try std.testing.expectEqual(ts.count, again.count);
+    try std.testing.expect(again.tile(5).?.collision.rect.eql(Rect.r(0, 0.5, 1, 0.5)) and again.tile(5).?.value == -3);
+
     const bad = [_]struct { text: [:0]const u8, message: []const u8 }{
         .{ .text = ".{ .version = 1 }", .message = "t.tileset:1:1: error: missing .atlas" },
         .{ .text = ".{ .version = 1, .atlas = \"a.png\",\n .tile_size = .{ 0, 8 } }", .message = "t.tileset:2:15: error: a tile is at least 1 x 1 texels" },
@@ -970,5 +1185,59 @@ test "tilemap2d: (a file format, too many inputs to reach through a game) a tile
             log.err("want {s}\n got {s}\n", .{ b.message, diag.message() });
             return err;
         };
+    }
+}
+
+test "tilemap2d: (a text edit, too many layouts of a file to click through in the editor) a tile's entry is replaced, added or taken out of a tile set's text and every other byte stays" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const as = try Assets.create(.{ .gpa = std.testing.allocator });
+    defer as.destroy();
+    as.registerTexture("a.png", .{ .w = 32, .h = 16 });
+    const by_hand =
+        \\// ground tiles
+        \\.{
+        \\    .version = 1,
+        \\    .atlas = "a.png", // 32 x 16
+        \\    .tile_size = .{ 8, 8 },
+        \\
+        \\    .tiles = .{
+        \\        // solid
+        \\        .{ .index = 1, .name = "wall", .collision = .full }, // keep
+        \\
+        \\        .{ .index = 5, .value = -3 },
+        \\    },
+        \\}
+        \\
+    ;
+    const in_a_row = ".{ .version = 1, .atlas = \"a.png\", .tile_size = .{ 8, 8 }, .tiles = .{ .{ .index = 1, .collision = .full }, .{ .index = 4, .value = 2 } } }";
+    const no_tiles = ".{ .version = 1, .atlas = \"a.png\", .tile_size = .{ 8, 8 } }";
+    const no_tiles_lines = ".{\n    .version = 1,\n    .tile_size = .{ 8, 8 },\n    .atlas = \"a.png\" // last\n}\n";
+    const empty_tiles = ".{\n    .version = 1,\n    .atlas = \"a.png\",\n    .tile_size = .{ 8, 8 },\n    .tiles = .{},\n}\n";
+    const half: Collision = .{ .rect = Rect.r(0, 0.5, 1, 0.5) };
+    const Case = struct { text: [:0]const u8, tile: Tile, old: []const u8, new: []const u8 };
+    for ([_]Case{
+        .{ .text = by_hand, .tile = .{ .index = 1, .name = "wall", .collision = half }, .old = ".collision = .full }, // keep", .new = ".collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } } }, // keep" },
+        .{ .text = by_hand, .tile = .{ .index = 3, .collision = .full }, .old = "\n        .{ .index = 5", .new = "\n        .{ .index = 3, .collision = .full },\n        .{ .index = 5" },
+        .{ .text = by_hand, .tile = .{ .index = 7, .walkable = false }, .old = ".value = -3 },\n", .new = ".value = -3 },\n        .{ .index = 7, .walkable = false },\n" },
+        .{ .text = by_hand, .tile = .{ .index = 5 }, .old = "        .{ .index = 5, .value = -3 },\n", .new = "" },
+        .{ .text = by_hand, .tile = .{ .index = 1 }, .old = ".{ .index = 1, .name = \"wall\", .collision = .full }, // keep", .new = "// keep" },
+        .{ .text = by_hand, .tile = .{ .index = 2 }, .old = "", .new = "" },
+        .{ .text = in_a_row, .tile = .{ .index = 2, .collision = .full }, .old = ".{ .index = 4", .new = ".{ .index = 2, .collision = .full }, .{ .index = 4" },
+        .{ .text = in_a_row, .tile = .{ .index = 6, .collision = .full }, .old = ".value = 2 }", .new = ".value = 2 }, .{ .index = 6, .collision = .full }" },
+        .{ .text = in_a_row, .tile = .{ .index = 4 }, .old = ", .{ .index = 4, .value = 2 }", .new = "" },
+        .{ .text = in_a_row, .tile = .{ .index = 1 }, .old = ".{ .index = 1, .collision = .full }, ", .new = "" },
+        .{ .text = no_tiles, .tile = .{ .index = 0, .collision = .full }, .old = ".{ 8, 8 } }", .new = ".{ 8, 8 }, .tiles = .{ .{ .index = 0, .collision = .full } } }" },
+        .{ .text = no_tiles_lines, .tile = .{ .index = 0, .collision = .full }, .old = "\"a.png\" // last\n", .new = "\"a.png\", // last\n    .tiles = .{\n        .{ .index = 0, .collision = .full },\n    },\n" },
+        .{ .text = empty_tiles, .tile = .{ .index = 0, .collision = .full }, .old = ".tiles = .{},", .new = ".tiles = .{\n        .{ .index = 0, .collision = .full },\n    }," },
+    }) |case| {
+        var diag: scene.Diag = .{};
+        const got = try TileSetFile.withTile(.{ .gpa = a, .name = "t.tileset", .text = case.text, .tile = case.tile, .diag = &diag });
+        const want = if (case.old.len == 0) case.text else try std.mem.replaceOwned(u8, a, case.text, case.old, case.new);
+        try std.testing.expect(case.old.len == 0 or std.mem.count(u8, case.text, case.old) == 1);
+        try std.testing.expectEqualStrings(want, got);
+        const ts = try TileSet.parse(.{ .arena = a, .name = "t.tileset", .bytes = try a.dupeSentinel(u8, got, 0), .assets = as, .diag = &diag });
+        try std.testing.expect(reflect.eql(Tile, ts.tile(@intCast(case.tile.index)).?, &case.tile));
     }
 }
