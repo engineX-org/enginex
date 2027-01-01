@@ -90,6 +90,13 @@ The view draws:
 Dragging a scene file from Assets into the view puts it on the surface under
 the cursor, else on y = 0.
 
+Unlit in the toolbar draws the Scene view without lighting: every mesh shows
+its base colour, and the tonemap pass shows that colour without exposure or
+a curve. The Game view keeps the lighting. The switch is off in a scene tab
+and on in a prefab tab. Particles, trails and the sky are drawn as before,
+and so are the stages after the meshes, such as reflections and glow. A
+game's mesh shader takes part when it ends with `enginex_finish`.
+
 ## Snapping to a surface
 
 Surface in the toolbar puts an entity on the model below it. It applies to:

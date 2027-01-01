@@ -2130,7 +2130,7 @@ pub const Gfx = struct {
                 }
             }
             for (b.fields) |fl| switch (fl.kind) {
-                .user => {},
+                .user => if (f.full_ambient and std.mem.eql(u8, fl.name, "modulate")) putFloats(out, fl.offset, &.{ 1, 1, 1, 1 }),
                 .flip => putFloats(out, fl.offset, &.{if (self.origin_top_left) 0 else 1}),
                 .enabled => putFloats(out, fl.offset, &.{if (f.enabled) 1 else 0}),
                 .history_valid => putFloats(out, fl.offset, &.{if (f.history_valid) 1 else 0}),
@@ -2296,10 +2296,10 @@ pub const Gfx = struct {
         sg.beginPass(.{ .action = pa, .attachments = at });
     }
 
-    fn drawEffectFullscreen(self: *Gfx, o: struct { effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool, assets: *Assets }) void {
+    fn drawEffectFullscreen(self: *Gfx, o: struct { effect: u16, pass: *const pl.PassInfo, inputs: []const pl.InputUse, pipe: sg.Pipeline, g: *const OutGeo, enabled: bool, unlit: bool, assets: *Assets }) void {
         const ed = self.registry.get(o.effect);
         sg.applyPipeline(o.pipe);
-        self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.inputs, .enabled = o.enabled, .assets = o.assets });
+        self.applyBlocks(ed, o.pass, .{ .eye = o.g.eye, .xform = o.g.xf_screen, .inputs = o.inputs, .enabled = o.enabled, .full_ambient = o.unlit and o.effect == @backingInt(fxm.Builtin.composite), .assets = o.assets });
         var bind = sg.Bindings{};
         for (o.inputs) |inp| bind.views[inp.view] = self.slot_imgs[inp.slot].tex;
         for (ed.textures) |ts| if (ts.owned) {
@@ -2565,7 +2565,7 @@ pub const Gfx = struct {
             att.colors[0] = t.att;
             sg.beginPass(.{ .action = pa, .attachments = att });
             (o.g).setViewport();
-            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled, .assets = o.assets });
+            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled, .unlit = o.r.unlit, .assets = o.assets });
             self.drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
             if (o.r.overlays) for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false, .assets = o.assets });
             sg.endPass();
@@ -2578,7 +2578,7 @@ pub const Gfx = struct {
                 const d = o.r.dest;
                 // zlinter-disable-next-line no_literal_args - sokol sg.applyViewport takes the origin flag positionally
                 sg.applyViewport(@divTrunc(o.r.fit.x * sw, d.w), @divTrunc(o.r.fit.y * sh, d.h), @divTrunc(o.r.fit.w * sw, d.w), @divTrunc(o.r.fit.h * sh, d.h), true);
-                self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled, .assets = o.assets });
+                self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled, .unlit = o.r.unlit, .assets = o.assets });
                 self.drawDebug(.{ .g = o.g, .window = true, .w = sapp.width(), .h = sapp.height() });
                 for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false, .assets = o.assets });
                 sg.endPass();
@@ -2592,7 +2592,7 @@ pub const Gfx = struct {
             att.colors[0] = self.rt_shot.att;
             sg.beginPass(.{ .action = pa, .attachments = att });
             (o.g).setViewport();
-            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled, .assets = o.assets });
+            self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe_off, .g = o.g, .enabled = o.enabled, .unlit = o.r.unlit, .assets = o.assets });
             self.drawDebug(.{ .g = o.g, .window = false, .w = o.g.px[2], .h = o.g.px[3] });
             for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false, .assets = o.assets });
             sg.endPass();
@@ -2601,7 +2601,7 @@ pub const Gfx = struct {
         pa.colors[0] = .{ .load_action = if (o.ps.first) .CLEAR else .LOAD, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 1 } };
         sg.beginPass(.{ .action = pa, .swapchain = self.frameSwapchain() });
         (o.g).setViewport();
-        self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled, .assets = o.assets });
+        self.drawEffectFullscreen(.{ .effect = o.ps.effect, .pass = o.pass, .inputs = inputs, .pipe = o.rt.pipe, .g = o.g, .enabled = o.enabled, .unlit = o.r.unlit, .assets = o.assets });
         self.drawDebug(.{ .g = o.g, .window = true, .w = o.g.px[2], .h = o.g.px[3] });
         for (o.ps.overlay[0..o.ps.n_overlay]) |cid| self.drawBatches(.{ .list = batches_cur[cid][o.g.slot].items, .pipes_for = o.rt.sprite_swap, .xf = o.g.xf_screen, .rt = null, .g = o.g, .canvas = &self.canvases[cid], .world = false, .assets = o.assets });
         _ = o.plan;
@@ -2715,6 +2715,7 @@ pub const Gfx = struct {
                 const fit = policy.fit(size);
                 runs[n_runs] = .{ .dest = size, .fit = fit, .target = &vs.target, .set = i };
                 runs[n_runs].view3d = vs.req.view3d;
+                runs[n_runs].unlit = vs.req.unlit;
                 if (own_camera) {
                     runs[n_runs].look = .{ .center = vs.req.center, .zoom = vs.req.zoom_px / fit.scale };
                     runs[n_runs].mask = worldOnlyMask(plan);
@@ -2822,6 +2823,7 @@ pub const Gfx = struct {
             var n_views: u8 = 0;
             const per_run: usize = if (self.editor_mode) 1 else plan.outputs;
             for (runs[0..n_runs], 0..) |r, ri| {
+                if (r.unlit) continue;
                 for (self.geos[ri][0..per_run]) |*gv| {
                     views[n_views] = .{ .eye = gv.eye, .zoom = gv.zoom, .w = gv.vw, .h = gv.vh, .ctx = self.showsContext(r) };
                     gv.shadow_view = n_views;
@@ -2841,7 +2843,7 @@ pub const Gfx = struct {
             self.frame = r.fit;
             self.slot_imgs = self.slot_sets[r.set];
             self.realizeSlots();
-            if (self.editor_mode) self.r3d.prepareView(self, r.set, r.view3d) else if (ri == 0) self.r3d.uploadFrame(self);
+            if (self.editor_mode) self.r3d.prepareView(.{ .gfx = self, .set = r.set, .view = r.view3d, .unlit = r.unlit }) else if (ri == 0) self.r3d.uploadFrame(self);
             for (plan.steps, self.rt_steps, 0..) |*st, *rt, step_i| {
                 if (self.editor_mode and st.output != 0) continue;
                 const zone = prof.zoneNamed(st.zone);
@@ -2863,7 +2865,7 @@ pub const Gfx = struct {
                     },
                     .lights => |ls| {
                         if (st.begin) self.beginOffscreen(&.{ls.target});
-                        if (plan.passes[st.pass].on) {
+                        if (plan.passes[st.pass].on and !r.unlit) {
                             if (ls.soft) self.runSoftLights(ls, rt, g, light_first) else self.runLights(rt, g, light_first);
                         }
                         if (st.end) sg.endPass();
@@ -2877,7 +2879,7 @@ pub const Gfx = struct {
                             self.runHistory(.{ .plan = plan, .fs = fs, .hs = &self.hist_sets[r.set][step_i], .rt = rt, .g = g, .pass = &plan.passes[st.pass], .on = on, .reset = history_reset, .assets = o.assets });
                         } else {
                             if (st.begin) self.beginOffscreen(&.{fs.target});
-                            if (on or self.registry.get(fs.effect).bypass) self.drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on, .assets = o.assets });
+                            if (on or self.registry.get(fs.effect).bypass) self.drawEffectFullscreen(.{ .effect = fs.effect, .pass = &plan.passes[st.pass], .inputs = fs.inputs[0..fs.n_inputs], .pipe = rt.pipe, .g = g, .enabled = on, .unlit = r.unlit, .assets = o.assets });
                             if (st.end) sg.endPass();
                         }
                     },
@@ -3492,6 +3494,10 @@ pub const ViewRequest = struct {
     shown: m.Rect = .{},
     /// false keeps the size and draws nothing: the panel is not visible.
     draw: bool = true,
+    /// Draws the view without lighting. The 2D light passes do not run for it and a `builtin:composite` pass
+    /// takes a `modulate` of 1, so a sprite shows its texture colours. A 3D mesh shows its base colour, and the
+    /// tonemap pass shows that colour as it is. The graph and the other view stay as they are.
+    unlit: bool = false,
 };
 
 const ViewSlot = struct {
@@ -3770,6 +3776,7 @@ const Run = struct {
     /// null: the swapchain.
     target: ?*Target = null,
     set: usize = 0,
+    unlit: bool = false,
 };
 
 /// Values the engine fills into uniform fields.
@@ -3782,6 +3789,8 @@ const Fill = struct {
     enabled: bool = true,
     /// The history image of the pass holds the last frame.
     history_valid: bool = false,
+    /// The `modulate` of the composite pass is 1 whatever the graph holds: an unlit view.
+    full_ambient: bool = false,
     stage: ?fxm.Stage = null,
     assets: ?*Assets = null,
 };

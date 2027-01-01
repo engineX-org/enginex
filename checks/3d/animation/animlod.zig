@@ -500,9 +500,9 @@ fn twoViews(gpa: std.mem.Allocator, f: *Failure) !void {
     var caught: u32 = 0;
     for (0..30) |_| {
         render3d.Render3d.beginFrame(sim.world, view, 1);
-        sim.h.ctx.gfx.r3d.prepareView(sim.h.ctx.gfx, 1, view2);
+        sim.h.ctx.gfx.r3d.prepareView(.{ .gfx = sim.h.ctx.gfx, .set = 1, .view = view2 });
         caught += lodm.State.of(sim.world).stats.caught_up;
-        sim.h.ctx.gfx.r3d.prepareView(sim.h.ctx.gfx, 0, null);
+        sim.h.ctx.gfx.r3d.prepareView(.{ .gfx = sim.h.ctx.gfx, .set = 0, .view = null });
         caught += lodm.State.of(sim.world).stats.caught_up;
         sim.tick(dt);
         if (sim.world.get(render3d.Animator3D, ent).?.lod.stale) stale_ticks += 1;

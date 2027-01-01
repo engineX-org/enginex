@@ -737,6 +737,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         .h = @intFromFloat(@round(avail.y * k)),
         .zoom_px = 1,
         .view3d = v.cam.view3d(),
+        .unlit = ed.sceneUnlit(),
     });
     if (ed.gx.viewImage(1)) |img| {
         const flip = ed.gx.viewFlipped();

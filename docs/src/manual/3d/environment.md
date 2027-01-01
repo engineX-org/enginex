@@ -173,8 +173,9 @@ depth and once for the colour. Without MSAA the resolve is a copy of the
 depth.
 
 `ctx.gfx.r3d.settings.debug = .ao` shows the occlusion map in place of the
-picture, white where nothing is occluded. hero3d steps through the debug views
-with the G key.
+picture, white where nothing is occluded. `.unlit` shows the base colour of
+every mesh, as the editor's Unlit switch does. hero3d steps through the debug
+views with the G key.
 
 ```zig
 {{#include ../../../snippets/environment.zig:ao_view}}

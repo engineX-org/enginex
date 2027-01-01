@@ -1,13 +1,15 @@
 //! The checks of sprite2d: the rendered check (`--check`, `zig build test-sprite2d`), the rendered check of the
 //! view policy (`--check --view=<case>`, the same step, see `view_check.zig`), the editor check of the context
-//! preview (`--editor`, `zig build test-sprite2d-editor`, see `editor_check.zig`) and the editor check of the Game
-//! view's framing (`--editor --editor-view=<case>`, the same step, see `editor_view_check.zig`). The game is
+//! preview (`--editor`, `zig build test-sprite2d-editor`, see `editor_check.zig`), the editor check of the Game
+//! view's framing (`--editor --editor-view=<case>`, the same step, see `editor_view_check.zig`) and the editor
+//! check of the Unlit switch (`--editor --editor-unlit`, the same step, see `editor_unlit_check.zig`). The game is
 //! `main.zig`.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
 const check = @import("check.zig");
 const editor_check = @import("editor_check.zig");
+const editor_unlit_check = @import("editor_unlit_check.zig");
 const editor_view_check = @import("editor_view_check.zig");
 const Scenes = @import("Scenes.zig");
 const view_check = @import("view_check.zig");
@@ -19,6 +21,7 @@ const Game = struct {
     in_editor: bool,
     editor_context: editor_check.Check,
     editor_view: ?editor_view_check.Check,
+    editor_unlit: ?editor_unlit_check.Check,
     gpa: std.mem.Allocator,
     view: ?view_check.Case,
 
@@ -26,6 +29,7 @@ const Game = struct {
         check: bool = false,
         view: ?view_check.Case = null,
         editor_view: ?view_check.Case = null,
+        editor_unlit: bool = false,
     };
 
     pub fn configure(cfg: *e.app.Config, flags: Flags) void {
@@ -43,7 +47,7 @@ const Game = struct {
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
         const g = try o.gpa.create(Game);
-        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{}, .in_editor = o.ctx.mode == .editor, .editor_context = .{}, .editor_view = if (o.flags.editor_view) |c| .{ .case = c } else null, .gpa = o.gpa, .view = o.flags.view };
+        g.* = .{ .frame = 0, .scenes = Scenes.init(.{ .link = &o.ctx.run.link }), .check = .{}, .in_editor = o.ctx.mode == .editor, .editor_context = .{}, .editor_view = if (o.flags.editor_view) |c| .{ .case = c } else null, .editor_unlit = if (o.flags.editor_unlit) .{} else null, .gpa = o.gpa, .view = o.flags.view };
         if (o.flags.view orelse o.flags.editor_view) |c| o.ctx.gfx.view_policy = view_check.want(c).policy;
         if (g.in_editor) {
             const bytes = o.ctx.source.read(o.gpa, Scenes.editor_scene) orelse {
@@ -97,6 +101,7 @@ const Game = struct {
 
     pub fn editorScript(g: *Game) ?e.editor.ScriptHook {
         if (g.editor_view) |*c| return c.hook();
+        if (g.editor_unlit) |*c| return c.hook();
         return g.editor_context.hook();
     }
 

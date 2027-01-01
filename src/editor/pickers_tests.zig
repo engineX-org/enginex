@@ -202,6 +202,8 @@ const Rig = struct {
     ed: *Editor,
     ctx: *c.ImGuiContext,
     toolbar: bool,
+    toolbar_left: f32,
+    views: bool,
 
     fn open() !*Rig {
         audio.registerEffect(Echo);
@@ -216,6 +218,8 @@ const Rig = struct {
 
     fn start(r: *Rig) !void {
         r.toolbar = false;
+        r.toolbar_left = 720;
+        r.views = false;
         r.game = try alloc.create(Game);
         errdefer alloc.destroy(r.game);
         r.game.reg = registry();
@@ -293,10 +297,18 @@ const Rig = struct {
         c.igSetNextWindowSize(ig.v2(700, 1576), 0);
         ed.inspector.draw(ed);
         if (r.toolbar) {
-            c.igSetNextWindowPos(ig.v2(720, 0), 0);
-            c.igSetNextWindowSize(ig.v2(680, 400), 0);
+            c.igSetNextWindowPos(ig.v2(r.toolbar_left, 0), 0);
+            c.igSetNextWindowSize(ig.v2(1400 - r.toolbar_left, 400), 0);
             if (c.igBegin("##toolbar", null, c.ImGuiWindowFlags_NoTitleBar)) ed.toolbar();
             c.igEnd();
+        }
+        if (r.views) {
+            c.igSetNextWindowPos(ig.v2(720, 700), 0);
+            c.igSetNextWindowSize(ig.v2(320, 300), 0);
+            ed.viewport.sceneView(ed);
+            c.igSetNextWindowPos(ig.v2(1060, 700), 0);
+            c.igSetNextWindowSize(ig.v2(320, 300), 0);
+            ed.viewport.gameView(ed);
         }
         c.igEndFrame();
     }
@@ -1176,7 +1188,7 @@ test "editor: the toolbar's Ambient swatch edits the modulate of the composite p
         defer r.close();
         r.toolbar = true;
         r.settle();
-        try expect(!r.has("ambient"));
+        try expect(!r.has("ambient") and !r.has("unlit"));
         try expect(r.game.gx.setupHeadless(.{ .name = "render.zon", .path = graph_path }));
         r.settle();
         try expect(r.has("ambient"));
@@ -1200,8 +1212,95 @@ test "editor: the toolbar's Ambient swatch edits the modulate of the composite p
         r.toolbar = true;
         try expect(r.game.gx.setupHeadless(.{ .name = "render.zon", .path = unlit_graph_path }));
         r.settle();
-        try expect(!r.has("ambient"));
+        try expect(!r.has("ambient") and !r.has("unlit"));
     }
+}
+
+test "editor: an Ambient edit is one undo step and leaves the graph file unsaved, the quit prompt counts it, and the save shortcut writes it" {
+    const r = try Rig.open();
+    defer r.close();
+    const q = try Quit.open(r);
+    defer q.close();
+    const original = fileio.readFile(graph_path).?;
+    defer fileio.alloc.free(original);
+    try r.scratch.write("render.zon", original);
+    var pb: [1024]u8 = undefined;
+    const path = try r.scratch.pathOf(&pb, "render.zon");
+    try expect(r.game.gx.setupHeadless(.{ .name = "render.zon", .path = path }));
+    r.toolbar = true;
+    r.settle();
+    const ed = r.ed;
+    const doc = &ed.doc;
+    try expect(!doc.graphUnsaved());
+    try expect(ed.unsaved.proceed(ed, .quit));
+
+    r.frame();
+    const swatch = ed.inspector.marks.rect("ambient").?;
+    r.clickAt(swatch[0] + 8, swatch[1] + swatch[3] * 0.5);
+    r.clickAt(swatch[0] - 100, swatch[1] + swatch[3] + 60);
+    r.press(c.ImGuiKey_Escape);
+    const edited = compositeModulate(r.game.gx).?;
+    try expect(edited[0] < 0.95 or edited[1] < 0.95 or edited[2] < 0.95);
+    try expect(doc.graphUnsaved() and doc.anyDataDirty());
+    try expect(!doc.dirty);
+    try expectEqual(@as(usize, 1), doc.undo_stack.items.len);
+    try expectEqualStrings("Edit ambient", doc.undoLabel().?);
+    try r.scratch.expectFile("render.zon", original);
+
+    try expect(!ed.unsaved.proceed(ed, .quit));
+    r.frame();
+    try expect(r.dialogOpen());
+    try r.answer("cancel");
+    try expect(!q.run.quit_requested);
+
+    r.chord(c.ImGuiKey_S);
+    try expect(!doc.graphUnsaved() and !doc.anyDataDirty());
+    try expect(ed.unsaved.proceed(ed, .quit));
+    {
+        const fresh = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+        defer fresh.destroy();
+        try expect(fresh.setupHeadless(.{ .name = "render.zon", .path = path }));
+        try std.testing.expectEqualSlices(f32, &edited, &compositeModulate(fresh).?);
+    }
+
+    try doc.undo();
+    try std.testing.expectEqualSlices(f32, &.{ 1, 1, 1, 1 }, &compositeModulate(r.game.gx).?);
+    try expect(doc.graphUnsaved());
+    try expect(!doc.dirty);
+    try doc.redo();
+    try std.testing.expectEqualSlices(f32, &edited, &compositeModulate(r.game.gx).?);
+}
+
+test "editor: the Unlit switch draws only the Scene view unlit, changes no graph value, and starts on in a prefab tab" {
+    const r = try Rig.open();
+    defer r.close();
+    const gx = r.game.gx;
+    try expect(gx.setupHeadless(.{ .name = "render.zon", .path = graph_path }));
+    r.toolbar = true;
+    r.toolbar_left = 400;
+    r.views = true;
+    r.settle();
+    try expect(!gx.viewRequest(1).unlit and !gx.viewRequest(0).unlit);
+
+    try r.click("unlit");
+    try expect(gx.viewRequest(1).unlit);
+    try expect(!gx.viewRequest(0).unlit);
+    try std.testing.expectEqualSlices(f32, &.{ 1, 1, 1, 1 }, &compositeModulate(gx).?);
+    try expect(!gx.graphHost().?.dirty);
+    try expect(!r.ed.doc.dirty and !r.ed.doc.anyDataDirty() and !r.ed.doc.canUndo());
+
+    try r.click("unlit");
+    try expect(!gx.viewRequest(1).unlit);
+
+    r.ed.tabs.open(r.ed, "prefabs/box.scene");
+    r.settle();
+    try expect(r.ed.doc.isPrefabTab());
+    try expect(gx.viewRequest(1).unlit);
+    try expect(!gx.viewRequest(0).unlit);
+
+    r.ed.tabs.switchTo(r.ed, 0);
+    r.settle();
+    try expect(!gx.viewRequest(1).unlit);
 }
 
 const Quit = struct {

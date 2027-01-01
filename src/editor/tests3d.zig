@@ -1130,9 +1130,9 @@ test "editor: Open scene in a row menu opens the tab after the tree is drawn, wi
 /// Builds the frames the Game view (slot 0) and the Scene view (slot 1) would draw, as `gfx` does.
 fn buildViews(h: *Harness) struct { game_camera: usize, game_context: usize, scene_camera: usize, scene_context: usize } {
     render3d_render.Render3d.beginFrame(h.game.world, .{}, 1);
-    h.gx.r3d.prepareView(h.gx, 0, null);
+    h.gx.r3d.prepareView(.{ .gfx = h.gx, .set = 0, .view = null });
     const g = .{ h.gx.r3d.cameraDraws(), h.gx.r3d.contextDraws() };
-    h.gx.r3d.prepareView(h.gx, 1, h.ed.view3d.cam.view3d());
+    h.gx.r3d.prepareView(.{ .gfx = h.gx, .set = 1, .view = h.ed.view3d.cam.view3d() });
     return .{ .game_camera = g[0], .game_context = g[1], .scene_camera = h.gx.r3d.cameraDraws(), .scene_context = h.gx.r3d.contextDraws() };
 }
 

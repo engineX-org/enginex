@@ -218,6 +218,12 @@ pub const checks = [_]Check{
         .about = "Editor check of temporal antialiasing in the Scene view (window and GPU)",
     },
     .{
+        .name = "editorunlit",
+        .scene = "scenes/unlit.scene",
+        .kind = .editor,
+        .about = "Editor check that the Unlit switch shows the base colours of a dark scene in the Scene view only (window and GPU)",
+    },
+    .{
         .name = "glow",
         .scene = "scenes/glow.scene",
         .features = &.{"glow"},

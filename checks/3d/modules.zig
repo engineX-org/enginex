@@ -8,6 +8,7 @@ pub const distance = @import("geometry/distance.zig");
 pub const dof = @import("post/dof.zig");
 pub const editoraa = @import("aa/editoraa.zig");
 pub const editortaa = @import("aa/editortaa.zig");
+pub const editorunlit = @import("lighting/editorunlit.zig");
 pub const env = @import("lighting/env.zig");
 pub const exposure = @import("post/exposure.zig");
 pub const fogstart = @import("lighting/fogstart.zig");

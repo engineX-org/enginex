@@ -10,7 +10,7 @@ pub const Render3d = struct {
     pub fn invalidatePipelines(_: *Render3d) void {}
     pub fn beginPrepare(_: *Render3d) void {}
     pub fn prepareStep(_: *Render3d, _: *Gfx, _: anytype, _: anytype, _: bool) void {}
-    pub fn prepareView(_: *Render3d, _: *Gfx, _: usize, _: anytype) void {}
+    pub fn prepareView(_: *Render3d, _: anytype) void {}
     pub fn uploadFrame(_: *Render3d, _: *Gfx) void {}
     pub fn endView(_: *Render3d, _: *Gfx) void {}
     pub fn runStep(_: *Render3d, _: anytype) void {}
