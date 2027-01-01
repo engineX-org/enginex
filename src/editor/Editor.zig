@@ -823,6 +823,10 @@ pub fn shortcuts(e: *Editor) void {
                 if (tool == .fill and e.tile_paint.tool == null) continue;
                 if (tool.shortcut().pressed()) e.tile_paint.use(.{ .ed = e, .tool = tool });
             }
+            if (e.tile_paint.tool != null) {
+                if (keys.Shortcut.tile_flip.pressed()) e.tile_paint.orient = e.tile_paint.orient.flipped();
+                if (keys.Shortcut.tile_turn.pressed()) e.tile_paint.orient = e.tile_paint.orient.turned();
+            }
         }
     }
     if (keys.Shortcut.select_all.pressed()) e.report("select all", d.selectAll());

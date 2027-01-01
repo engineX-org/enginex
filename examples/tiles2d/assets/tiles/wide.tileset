@@ -1,0 +1,7 @@
+.{
+    .version = 1,
+    .atlas = "tiles/tiles.png",
+    .tile_size = .{ 18, 8 },
+    .margin = 1,
+    .spacing = 2,
+}

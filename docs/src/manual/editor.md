@@ -332,7 +332,10 @@ panel and the Tiles list of the toolbar appear once the scene holds a
 The Tile Palette shows the tile set of that map, cut into its tiles in the
 order of the atlas. A click on a tile makes it the picked tile, outlined in
 yellow, and turns the brush on unless the line, the rectangle or the fill is
-on. A hovered tile shows its index, `name`, `value`, `collision`, `walkable`,
+on. A drag over tiles picks the block of tiles between the press and the
+pointer, and the tools then put the block down as the tile set shows it. The
+line beside the tools names the picked tile, or the size of the block and its
+first tile, and how it is flipped and turned. A hovered tile shows its index, `name`, `value`, `collision`, `walkable`,
 `one_way` and `trigger`. The number field beside the tools sets how large the tiles are
 drawn. A map whose tile set does not load shows the error of the file there,
 and a map that names no tile set says where
@@ -340,19 +343,26 @@ and a map that names no tile set says where
 
 | Tool | Key | What a left press in the Scene view does |
 | --- | --- | --- |
-| Brush | B | Puts the picked tile in every cell the pointer crosses until the button is let go. A fast drag leaves no gaps. |
-| Line | L | Puts the picked tile in the straight line of cells between the press and where the button is let go. |
-| Rectangle | U | Fills the rectangle of cells between the press and where the button is let go. With Alt (Option) held at the press, only its outline. |
-| Fill | G, while a tile tool is on | Puts the picked tile in the clicked cell and in every cell joined to it by an edge through cells that held the same tile. |
+| Brush | B | Puts the picked tile in every cell the pointer crosses until the button is let go. A fast drag leaves no gaps. A block goes down whole with its top left at the cell of the press, and a drag repeats it side by side, so copies never overlap. |
+| Line | L | Puts the picked tile in the straight line of cells between the press and where the button is let go. A block is repeated along the line, a block apart. |
+| Rectangle | U | Fills the rectangle of cells between the press and where the button is let go. With Alt (Option) held at the press, only its outline. A block repeats across the rectangle from the cell of the press. |
+| Fill | G, while a tile tool is on | Puts the picked tile in the clicked cell and in every cell joined to it by an edge through cells that held the same tile the same way round. A block repeats across those cells from the clicked cell. |
 | Erase | D | Empties every cell the pointer crosses. |
-| Pick | I | Makes the tile of the clicked cell the picked tile, then turns the brush on. An empty cell picks no tile, and the brush then empties cells. |
+| Pick | I | Makes the tile of the clicked cell the picked tile, flipped and turned as it is there, then turns the brush on. An empty cell picks no tile, and the brush then empties cells. |
 
 Pick a tool with its key, its button in the Tile Palette, or the Tiles list of
 the toolbar. Each tooltip names the key and the modifiers. With no tile tool
 on, G begins a [keyboard move](#keyboard-transforms).
 
+- While a tile tool is on, X flips what is picked left to right and Z turns it
+  a quarter turn clockwise. A block is flipped and turned as a whole: its tiles
+  change places and each one is flipped and turned too. The Scene view shows
+  the result under the pointer before the press, and its status line names
+  both keys. A new pick in the Tile Palette is plain again. Save writes a
+  flipped or turned cell with `h` and `r` after its tile, as
+  [Tile maps](2d/tile-maps.md#the-map) describes.
 - Hold Shift at the press to erase with the brush, the line, the rectangle or
-  the fill.
+  the fill. Erasing empties single cells, also while a block is picked.
 - One stroke, from the press to letting go, is one undo step. A stroke that
   changes no cell adds none.
 - Cells outside the map are left alone. No tool makes the map larger. Set

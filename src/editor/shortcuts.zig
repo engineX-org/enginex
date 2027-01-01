@@ -37,6 +37,8 @@ pub const Shortcut = enum {
     tile_fill,
     tile_erase,
     tile_pick,
+    tile_flip,
+    tile_turn,
 
     fn spec(s: Shortcut) Spec {
         return switch (s) {
@@ -66,6 +68,8 @@ pub const Shortcut = enum {
             .tile_fill => .{ .key = c.ImGuiKey_G, .mod = .none, .name = "G" },
             .tile_erase => .{ .key = c.ImGuiKey_D, .mod = .none, .name = "D" },
             .tile_pick => .{ .key = c.ImGuiKey_I, .mod = .none, .name = "I" },
+            .tile_flip => .{ .key = c.ImGuiKey_X, .mod = .none, .name = "X" },
+            .tile_turn => .{ .key = c.ImGuiKey_Z, .mod = .none, .name = "Z" },
         };
     }
 
