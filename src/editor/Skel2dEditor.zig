@@ -351,7 +351,7 @@ fn previewed(ui: *Ui) ?*const skel2d.CompiledClip {
 }
 
 pub fn draw(ui: *Ui, ed: *Editor) void {
-    if (!ed.beginPanel(.{ .panel = .skeleton_2d, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing, .bottom = .dock_in })) return;
+    if (!ed.beginPanel(.{ .panel = .skeleton_2d, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing })) return;
     defer c.igEnd();
     ui.body(&ed.doc);
 }

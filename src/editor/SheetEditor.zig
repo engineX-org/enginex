@@ -342,7 +342,7 @@ fn refresh(ui: *Ui, doc: *Doc, table: Table) void {
 }
 
 pub fn draw(ui: *Ui, ed: *Editor) void {
-    if (!ed.beginPanel(.{ .panel = .sprite_sheet, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing, .bottom = .dock_in })) return;
+    if (!ed.beginPanel(.{ .panel = .sprite_sheet, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing })) return;
     defer c.igEnd();
     ui.body(&ed.doc, ed.run_assets);
 }

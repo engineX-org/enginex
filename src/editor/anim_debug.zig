@@ -301,7 +301,7 @@ pub const Panel = struct {
 
     pub fn draw(panel: *Panel, ed: *Editor) void {
         if (comptime !profile.has3d) return;
-        if (!ed.beginPanel(.{ .panel = .animation_graph, .bottom = .dock_in })) return;
+        if (!ed.beginPanel(.{ .panel = .animation_graph })) return;
         defer c.igEnd();
         const doc = &ed.doc;
         const sid = doc.primary() orelse return ig.textColoredf(dim, "Nothing selected", .{});

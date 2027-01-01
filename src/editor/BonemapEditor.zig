@@ -421,7 +421,7 @@ fn hasProblem(ui: *Ui, role: Role) bool {
 }
 
 pub fn draw(ui: *Ui, ed: *Editor) void {
-    if (!ed.beginPanel(.{ .panel = .bone_map, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing, .bottom = .dock_in })) return;
+    if (!ed.beginPanel(.{ .panel = .bone_map, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing })) return;
     defer c.igEnd();
     ui.body(&ed.doc);
 }
