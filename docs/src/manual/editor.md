@@ -461,6 +461,17 @@ picture. Hover a picture to see it larger.
 | Move a file or folder | Drag it onto a folder of the same tree |
 | File commands | Right click a row: Rename, Delete, New folder, Reveal in file manager |
 
+A tab takes no instance of its own file, and none of a file that instances
+the tab's file, directly or through other files. The file would contain
+itself. Add to scene and Stamp are disabled for such a file, with a tooltip.
+A drop, the stamp tool, the scatter brush, Paste and Prefab path... of a
+placeholder refuse it and change nothing. Save As refuses the path of a file
+the scene instances. The Console names the chain of files:
+
+```text
+scenes/level.scene cannot hold an instance of prefabs/camp.scene: the file would contain itself (scenes/level.scene -> prefabs/camp.scene -> prefabs/tent.scene -> scenes/level.scene)
+```
+
 An image dropped into a 2D scene makes an entity named after the file, with a
 `Transform2D` at the drop position and a `Sprite2D` that draws the image. It
 is one undo step. A 3D scene takes no sprite: the drop changes nothing and the

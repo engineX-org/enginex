@@ -1045,7 +1045,15 @@ fn dragAssetRow(h: *Harness, path: []const u8, to: ImVec2) !void {
     h.ed.assets.scan(h.ed);
     h.settle();
     var key: [128]u8 = undefined;
-    const row = h.ed.assets.marks.rect(try std.mem.print(&key, "row:{s}", .{path})) orelse return error.NoRow;
+    const name = try std.mem.print(&key, "row:{s}", .{path});
+    var row = h.ed.assets.marks.rect(name) orelse return error.NoRow;
+    for (0..40) |_| {
+        if (row[1] + row[3] <= h.view.y) break;
+        h.mouseTo(.{ .x = row[0] + 20, .y = h.view.y - 40 });
+        c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, -1);
+        h.settle();
+        row = h.ed.assets.marks.rect(name) orelse return error.NoRow;
+    }
     const from = ImVec2{ .x = row[0] + 20, .y = row[1] + row[3] / 2 };
     h.mouseTo(from);
     h.button(.{ .b = 0, .down = true });
@@ -1087,6 +1095,110 @@ test "editor: a prefab file that does not load, dropped into the 3D view, adds n
     }
     try expectHas(reason orelse return error.NoReason, "error: ");
     try expectHas(lastConsoleLine(h), "add scene");
+}
+
+const holds_t3 = [_]scene.EmbeddedFile{
+    .{ .path = "prefabs/mid.scene", .bytes = ".{ .version = 1, .entities = .{.{ .local = 1, .prefab = \"scenes/t3.scene\" }} }" },
+    .{ .path = "prefabs/outer.scene", .bytes = ".{ .version = 1, .entities = .{.{ .local = 1, .prefab = \"prefabs/mid.scene\" }} }" },
+};
+const through_outer = "scenes/t3.scene cannot hold an instance of prefabs/outer.scene: the file would contain itself (scenes/t3.scene -> prefabs/outer.scene -> prefabs/mid.scene -> scenes/t3.scene)";
+
+fn consoleSays(h: *const Harness, text: []const u8) bool {
+    for (0..h.ed.console.len()) |i| {
+        const line = h.ed.console.at(i);
+        if (line.level == .err and std.mem.eql(u8, line.slice(), text)) return true;
+    }
+    return false;
+}
+
+test "editor: a scene row dragged from Assets into the 3D view of its own tab, or of a scene it holds through a second file, adds nothing and the Console names the chain" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text, .disk = true, .files = &holds_t3 });
+    defer h.deinit();
+    h.wideCamera();
+    const before = h.ed.items.items.len;
+    try dragAssetRow(h, "prefabs/cube.scene", h.screen(Vec3.v(3, 0, 5)));
+    try std.testing.expectEqual(before + 1, h.ed.items.items.len);
+    try h.ed.doc.undo();
+    h.settle();
+    for ([_][2][]const u8{
+        .{ "prefabs/outer.scene", through_outer },
+        .{ "scenes/t3.scene", "scenes/t3.scene cannot hold an instance of scenes/t3.scene: the file would contain itself (scenes/t3.scene -> scenes/t3.scene)" },
+    }) |case| {
+        try std.testing.expect(!consoleSays(h, case[1]));
+        try dragAssetRow(h, case[0], h.screen(Vec3.v(3, 0, 5)));
+        try std.testing.expect(consoleSays(h, case[1]));
+        try expectHas(lastConsoleLine(h), "add scene");
+        try std.testing.expectEqual(before, h.ed.items.items.len);
+        try std.testing.expect(!h.ed.doc.canUndo());
+    }
+}
+
+test "editor: stamp, scatter and paste refuse a file that holds the tab's own through a second file, and the scene stays as it was" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text, .disk = true, .files = &holds_t3 });
+    defer h.deinit();
+    const doc = &h.ed.doc;
+    const before = try doc.sceneBytes();
+    defer alloc.free(before);
+    try std.testing.expectError(error.NotSavable, doc.stampPrefab(.{ .path = "prefabs/outer.scene", .parent = null, .at = &.{.{}}, .slack = 0.1 }));
+    try std.testing.expect(consoleSays(h, through_outer));
+    try std.testing.expectError(error.NotSavable, doc.scatterPrefabs(.{ .parent = null, .at = &.{.{ .path = "prefabs/outer.scene", .pos = .{} }} }));
+    try std.testing.expectError(error.NotSavable, doc.pasteEntities(.{ .text = ".{ .version = 1, .entities = .{.{ .id = 1, .prefab = \"prefabs/outer.scene\" }} }" }));
+    h.ed.scatter.toggle(.{ .ed = h.ed, .file = "prefabs/outer.scene" });
+    try std.testing.expect(!h.ed.scatter.holds("prefabs/outer.scene"));
+    h.settle();
+    const after = try doc.sceneBytes();
+    defer alloc.free(after);
+    try std.testing.expectEqualStrings(before, after);
+    try std.testing.expect(!doc.canUndo());
+    try std.testing.expect(!doc.dirty);
+}
+
+test "editor: Add to scene is disabled, with a tooltip, for a file that holds the tab's own, on the button and in the menu of the row" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text, .disk = true, .files = &holds_t3 });
+    defer h.deinit();
+    h.wideCamera();
+    h.assets = true;
+    h.ed.assets.scan(h.ed);
+    h.settle();
+    const before = h.ed.items.items.len;
+    const lines = h.ed.console.len();
+    try pressAddToScene(h, "prefabs/outer.scene");
+    try std.testing.expect(h.ed.assets.marks.rect("add_to_scene:why") != null);
+    const row = h.ed.assets.marks.rect("row:prefabs/outer.scene") orelse return error.NoRow;
+    h.mouseTo(.{ .x = row[0] + 20, .y = row[1] + row[3] / 2 });
+    h.button(.{ .b = 1, .down = true });
+    h.button(.{ .b = 1, .down = false });
+    h.settle();
+    const entry = h.ed.assets.marks.rect("menu:Add to scene") orelse return error.NoMenuEntry;
+    h.click(.{ .x = entry[0] + entry[2] / 2, .y = entry[1] + entry[3] / 2 });
+    h.settle();
+    try std.testing.expect(h.ed.assets.marks.rect("menu:Add to scene:why") != null);
+    try std.testing.expectEqual(before, h.ed.items.items.len);
+    try std.testing.expectEqual(lines, h.ed.console.len());
+    try std.testing.expect(!h.ed.doc.canUndo());
+}
+
+test "editor: Save As refuses the path of a file the scene instances, directly or through a second file, and writes nothing" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text, .disk = true, .files = &.{.{ .path = "prefabs/wrap.scene", .bytes = ".{ .version = 1, .entities = .{.{ .local = 1, .prefab = \"prefabs/cube.scene\" }} }" }} });
+    defer h.deinit();
+    const doc = &h.ed.doc;
+    _ = try doc.instantiatePrefab3("prefabs/wrap.scene", Vec3.v(0, 0, 0));
+    for ([_][2][]const u8{
+        .{ "prefabs/wrap.scene", "prefabs/wrap.scene cannot hold an instance of prefabs/wrap.scene: the file would contain itself (prefabs/wrap.scene -> prefabs/wrap.scene)" },
+        .{ "prefabs/cube.scene", "prefabs/cube.scene cannot hold an instance of prefabs/wrap.scene: the file would contain itself (prefabs/cube.scene -> prefabs/wrap.scene -> prefabs/cube.scene)" },
+    }) |case| {
+        const file = try h.scratch.read(case[0]);
+        defer fileio.alloc.free(file);
+        try std.testing.expectError(error.NotSavable, doc.saveAs(case[0]));
+        try std.testing.expect(consoleSays(h, case[1]));
+        const now = try h.scratch.read(case[0]);
+        defer fileio.alloc.free(now);
+        try std.testing.expectEqualStrings(file, now);
+        try std.testing.expectEqualStrings("scenes/t3.scene", doc.activePath());
+        try std.testing.expect(doc.dirty);
+    }
+    try doc.saveAs("scenes/copy.scene");
+    try std.testing.expectEqualStrings("scenes/copy.scene", doc.activePath());
 }
 
 fn modelHarness() !*Harness {

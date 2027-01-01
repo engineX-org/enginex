@@ -28,6 +28,7 @@ const prefab_col = ig.v4(0.5, 0.75, 1.0, 1.0);
 const warn_col = ig.v4(1, 0.82, 0.35, 1);
 const row_h: f32 = 24;
 const no_model_in_2d = "A 2D scene takes no model. Open a 3D scene to add it.";
+const makes_cycle = "The open file would contain itself.";
 const preview_side: f32 = 160;
 
 pub const Kind = enum {
@@ -108,6 +109,8 @@ open_filter: [64:0]u8 = @splat(0),
 open_folder: [64:0]u8 = @splat(0),
 /// The style file the Style panel shows (opened from the Assets panel), or none.
 open_style: [160:0]u8 = @splat(0),
+cycle_asked: ?u64 = null,
+cycle: bool = false,
 
 pub fn deinit(a: *Assets, gpa: std.mem.Allocator) void {
     for (a.entries.items) |en| gpa.free(en.path);
@@ -324,6 +327,17 @@ fn row(a: *Assets, o: struct { ed: *Editor, id: []const u8, label: []const u8, s
     return .{ .hit = hit, .pictured = pictured };
 }
 
+/// Whether `Doc.checkNoCycle` refuses the scene file `path` for the active tab. The answer is kept
+/// until the file asked about, the tab or the loaded scene changes.
+fn makesCycle(a: *Assets, ed: *Editor, path: []const u8) bool {
+    const asked = std.hash.Wyhash.hash(ed.doc.reloads, path) ^ std.hash.Wyhash.hash(1, ed.doc.activePath());
+    if (a.cycle_asked != asked) {
+        a.cycle = if (ed.doc.checkNoCycle(.{ .path = path, .quiet = true })) false else |_| true;
+        a.cycle_asked = asked;
+    }
+    return a.cycle;
+}
+
 fn menuItem(a: *Assets, o: struct { label: [:0]const u8, enabled: bool = true }) bool {
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     const hit = c.igMenuItemEx(o.label.ptr, null, false, o.enabled);
@@ -339,7 +353,12 @@ fn menu(a: *Assets, o: struct { ed: *Editor, root: Root, path: []const u8, kind:
     const ref = Ref.of(o.root, o.path) orelse return;
     if (o.kind == .scene and o.root == .source) {
         if (a.menuItem(.{ .label = "Open", .enabled = editable })) ed.tabs.request(ed, o.path);
-        if (a.menuItem(.{ .label = "Add to scene", .enabled = editable and !std.mem.eql(u8, o.path, ed.doc.activePath()) })) ed.addPrefab(o.path, null);
+        const cyclic = a.makesCycle(ed, o.path);
+        if (a.menuItem(.{ .label = "Add to scene", .enabled = editable and !cyclic })) ed.addPrefab(o.path, null);
+        if (cyclic and c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+            c.igSetTooltip(makes_cycle);
+            a.marks.mark("menu:Add to scene:why", .{});
+        }
         c.igSeparator();
     }
     if (o.kind == .model and o.root == .assets) {
@@ -595,7 +614,8 @@ pub fn draw(a: *Assets, ed: *Editor) void {
     const sel: ?Entry = if (a.selected) |i| (if (i < a.entries.items.len) a.entries.items[i] else null) else null;
     const sel_scene: ?[]const u8 = if (sel) |en| (if (en.kind == .scene and en.root == .source) en.path else null) else null;
     const sel_model: ?[]const u8 = if (sel) |en| (if (en.kind == .model and en.root == .assets) en.path else null) else null;
-    const can_stamp = sel_scene != null and !std.mem.eql(u8, sel_scene.?, ed.doc.activePath()) and ed.doc.editable();
+    const cyclic = if (sel_scene) |file| a.makesCycle(ed, file) else false;
+    const can_stamp = sel_scene != null and !cyclic and ed.doc.editable();
     const flat = sel_model != null and !(profile.has3d and ed.is3d);
     const can_add = can_stamp or (sel_model != null and !flat and ed.doc.editable());
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
@@ -604,8 +624,8 @@ pub fn draw(a: *Assets, ed: *Editor) void {
         if (sel_model) |file| ed.addModel(file) else ed.addPrefab(sel_scene.?, null);
     }
     if (!can_add) c.igEndDisabled();
-    if (flat and c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
-        c.igSetTooltip(no_model_in_2d);
+    if ((flat or cyclic) and c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+        c.igSetTooltip(if (flat) no_model_in_2d else makes_cycle);
         a.marks.mark("add_to_scene:why", .{});
     }
     c.igSameLine();

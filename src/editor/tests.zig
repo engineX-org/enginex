@@ -2175,6 +2175,8 @@ test "editor: the placeholder of a missing prefab refuses edits, and a path that
     try std.testing.expectError(error.Placeholder, f.doc.addComponent(.{ .ids = &.{2}, .comp = "Gizmo" }));
     try std.testing.expectError(error.Placeholder, f.doc.duplicateEntities(.{ .ids = &.{2} }));
     try std.testing.expectError(error.Placeholder, f.doc.reparent(.{ .ids = &.{2}, .parent = 1 }));
+    try std.testing.expectError(error.NotSavable, f.doc.setPlaceholderPrefab(2, "scenes/t.scene"));
+    try std.testing.expectEqualStrings("scenes/t.scene cannot hold an instance of scenes/t.scene: the file would contain itself (scenes/t.scene -> scenes/t.scene)", f.con.at(f.con.len() - 1).slice());
     try f.expectText(broken_scene);
 
     try f.doc.setPlaceholderPrefab(2, "prefabs/torch.scene");

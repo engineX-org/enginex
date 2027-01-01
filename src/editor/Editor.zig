@@ -415,7 +415,7 @@ pub fn report(ed: *Editor, what: []const u8, r: doc_mod.Error!void) void {
             error.NoTransform => ed.console.err("{s}: both entities need a Transform2D, or both a Transform3D", .{what}),
             error.Cycle => ed.console.err("{s}: an entity cannot go under itself or its own children", .{what}),
             error.PrefabRoot => ed.console.err("{s}: not for the root of a prefab file", .{what}),
-            error.NotSavable => ed.console.err("{s}: the prefab file cannot hold this (see the lines above)", .{what}),
+            error.NotSavable => ed.console.err("{s}: the file cannot hold this (see the lines above)", .{what}),
             error.NoHierarchy => ed.console.err("{s}: the game does not register ChildOf", .{what}),
             error.NotSceneText => ed.console.warn("{s}: the clipboard does not hold entities copied from a scene", .{what}),
             error.NothingCopied => ed.console.warn("{s}: copy a component's values first", .{what}),
