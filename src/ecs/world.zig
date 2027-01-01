@@ -13,6 +13,7 @@ const prof = @import("prof.zig");
 const query_mod = @import("query.zig");
 const reflect = @import("../scene/reflect.zig");
 const reg = @import("registry.zig");
+const scene_comps = @import("../scene/components.zig");
 const script = @import("script.zig");
 const std = @import("std");
 const system = @import("system.zig");
@@ -292,6 +293,19 @@ pub const World = struct {
     pub fn spawnOrder(w: *const World, e: Entity) u32 {
         if (!w.isAlive(e)) return 0;
         return w.slots.items[e.index].serial;
+    }
+
+    /// The entity whose `scene.Name` is `name`: the one a scene or prefab file gave that name. When several have
+    /// it, the one made first. Null when none has. Call it from the thread that owns the world, as `query`.
+    pub fn findByName(w: *World, name: []const u8) ?Entity {
+        var found: ?Entity = null;
+        var it = w.query(.{scene_comps.Name}).chunks();
+        while (it.next()) |ch| for (ch.entities(), ch.slice(scene_comps.Name)) |e, n| {
+            if (!std.mem.eql(u8, n.str, name)) continue;
+            if (found) |f| if (w.spawnOrder(f) <= w.spawnOrder(e)) continue;
+            found = e;
+        };
+        return found;
     }
 
     pub fn isAlive(w: *const World, e: Entity) bool {

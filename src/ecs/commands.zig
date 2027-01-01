@@ -108,9 +108,9 @@ pub const CmdBuf = struct {
 };
 
 /// An entity that a `Commands` will make at the next sync. Its methods record with the `Commands` that made it,
-/// right after its spawn: adding and removing components, and spawning children whose `ChildOf` names it. It is
-/// no `Entity` and does not turn into one. A method called on another thread than the one that made it, or after
-/// the sync, panics.
+/// right after its spawn: adding and removing components, and spawning or adopting children whose `ChildOf`
+/// names it. It is no `Entity` and does not turn into one. A method called on another thread than the one that
+/// made it, or after the sync, panics.
 pub const Pending = struct {
     world: *World,
     thread: u32,
@@ -149,6 +149,20 @@ pub const Pending = struct {
             }
         };
         c.buf.record(c.sys, c.job, u32, Thunk.run, p.index);
+    }
+
+    /// Adds to `child`, an entity that is alive, a `ChildOf` that names this one. As with any `ChildOf`, the
+    /// transform of `child` is then relative to this entity.
+    pub fn adopt(p: Pending, child: Entity) void {
+        const c = p.owner();
+        const P = struct { parent: u32, child: Entity };
+        const Thunk = struct {
+            fn run(w: *World, ptr: *anyopaque) void {
+                const pl: *P = @ptrCast(@alignCast(ptr));
+                if (w.isAlive(pl.child)) w.addUnchecked(pl.child, transform.ChildOf{ .parent = w.cmd_made.items[pl.parent] });
+            }
+        };
+        c.buf.record(c.sys, c.job, P, Thunk.run, .{ .parent = p.index, .child = child });
     }
 
     /// Spawns an entity with the components of `comps` and a `ChildOf` that names this one.

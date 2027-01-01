@@ -17,10 +17,13 @@
 //! to the sync at the end of the phase.
 const arch_mod = @import("archetype.zig");
 const cfg = @import("config.zig");
+const cmds = @import("commands.zig");
+const events = @import("events.zig");
 const prof = @import("prof.zig");
 const reg = @import("registry.zig");
 const std = @import("std");
 const system = @import("system.zig");
+const transform = @import("../transform.zig");
 const World = @import("world.zig").World;
 
 const Entity = cfg.Entity;
@@ -80,9 +83,6 @@ pub fn hasHooks(T: type) bool {
 }
 
 /// The script's view of its entity. A small value (world pointer plus handle).
-///
-/// There is no `transform()` helper yet: there is no Transform component in this step, and the
-/// helper arrives with the hierarchy step.
 pub const GameObject = struct {
     w: *World,
     e: Entity,
@@ -117,6 +117,55 @@ pub const GameObject = struct {
     /// Delta time of the running phase, seconds.
     pub fn dt(go: GameObject) f32 {
         return go.w.time().dt;
+    }
+
+    /// `Transform2D.pos`: the position relative to the parent, or in the world for an entity with none. Panics
+    /// when the entity has no `Transform2D`.
+    pub fn pos2D(go: GameObject) transform.Vec2 {
+        return go.transform2D().pos;
+    }
+
+    /// Writes `Transform2D.pos`, which moves the entity smoothly between the rendered frames;
+    /// `transform.teleport2D` jumps instead.
+    pub fn setPos2D(go: GameObject, pos: transform.Vec2) void {
+        go.transform2D().pos = pos;
+    }
+
+    /// `Transform3D.pos`, as `pos2D` is for 2D. Panics when the entity has no `Transform3D`.
+    pub fn pos3D(go: GameObject) transform.Vec3 {
+        return go.transform3D().pos;
+    }
+
+    /// Writes `Transform3D.pos`, as `setPos2D` does for 2D.
+    pub fn setPos3D(go: GameObject, pos: transform.Vec3) void {
+        go.transform3D().pos = pos;
+    }
+
+    fn transform2D(go: GameObject) *transform.Transform2D {
+        return go.w.get(transform.Transform2D, go.e) orelse @panic("ecs: GameObject: the entity has no Transform2D");
+    }
+
+    fn transform3D(go: GameObject) *transform.Transform3D {
+        return go.w.get(transform.Transform3D, go.e) orelse @panic("ecs: GameObject: the entity has no Transform3D");
+    }
+
+    /// `Commands.spawn` on the world's commands, applied at the sync after the phase.
+    pub fn spawn(go: GameObject, comps: anytype) cmds.Pending {
+        var c = go.w.commands();
+        return c.spawn(comps);
+    }
+
+    /// `Commands.instantiate` on the world's commands, applied at the sync after the phase.
+    pub fn instantiate(go: GameObject, path: []const u8) cmds.Pending {
+        var c = go.w.commands();
+        return c.instantiate(path);
+    }
+
+    /// Sends `ev` to the queue `Events(T)`, which `World.addEvents(T)` added, as an `EventWriter(T)` does. A reader that
+    /// runs after the hook reads it in the same update, and one that ran before it in the next.
+    pub fn sendEvent(go: GameObject, T: type, ev: T) void {
+        const q = go.w.resource(events.Events(T)) orelse @panic("ecs: GameObject.sendEvent needs the events " ++ @typeName(T) ++ " but World.addEvents never added them");
+        q.send(ev);
     }
 };
 

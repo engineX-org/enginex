@@ -71,8 +71,9 @@ chunk order. A run does not depend on thread timing.
 makes the entity, in that order, so its handle does not exist yet. The
 `Pending` names it in the records that follow its spawn.
 `pending.add(component)` and `pending.remove(T)` change its components, and
-`pending.spawnChild(.{ ... })` spawns a child whose `ChildOf` names it. A
-system spawns a whole tree in one run this way:
+`pending.spawnChild(.{ ... })` spawns a child whose `ChildOf` names it, and
+`pending.adopt(entity)` makes an entity that is alive its child. A system
+spawns a whole tree in one run this way:
 
 ```zig
 {{#include ../../snippets/ecs.zig:pending}}
@@ -163,10 +164,23 @@ call on the same world does nothing.
 ## Scripts
 
 A script is a component with `start`, `update` or `onDestroy` hooks. The hooks
-run on the calling thread after the `.update` systems. A hook changes the
-structure through `go.world().commands()`, as a system does through its
-`*ecs.Commands`: it spawns, instantiates prefabs and gets `Pending`s the same
-way, and the world applies the records after the phase.
+run on the calling thread after the `.update` systems. Each hook gets an
+`ecs.GameObject`, its entity:
+
+- `get(T)`, `has(T)`, `add(comp)`, `remove(T)` and `destroy()` read and
+  change its components. The changes wait for the sync after the phase.
+- `pos2D()` and `setPos2D(pos)` read and write `Transform2D.pos`, and
+  `pos3D()` and `setPos3D(pos)` the same of `Transform3D`. They panic on an
+  entity without that transform.
+- `spawn(.{ ... })` and `instantiate(path)` record on the world's commands, as
+  a system does, and give a `Pending`.
+- `sendEvent(T, event)` sends to the queue of `T`, as an `ecs.EventWriter(T)`
+  does. A reader that runs after the hook reads it in the same update.
+- `dt()` is the time of the tick, and `world()` the world.
+
+```zig
+{{#include ../../snippets/ecs.zig:script}}
+```
 
 ## Worker threads
 

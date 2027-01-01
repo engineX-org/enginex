@@ -64,6 +64,8 @@ world:
 - `load` returns a `LoadResult`. It owns the strings and slices of the loaded
   components, so keep it for as long as the entities live.
 - `loaded.find(id)` turns the scene id of the file into an entity.
+  `world.findByName(name)` finds the entity that a scene or prefab file gave
+  the `.name`, the one made first when several have it, or null.
 - Entities spawn in file order. A prefab tree spawns its root, then its other
   nodes.
 - `instantiate` makes an entity from a prefab file at run time. Without an
@@ -131,6 +133,14 @@ The game changes, loads and unloads files with it:
 
 ```zig
 {{#include ../../snippets/scenes.zig:runner}}
+```
+
+Entity handles do not survive `ctx.reloadScene` or an editor rebuild, since
+the world is made again. A game that keeps handles to entities of its scene
+finds them again by name in `sceneLoaded`:
+
+```zig
+{{#include ../../snippets/scenes.zig:find_by_name}}
 ```
 
 A game that owns its world makes its own `Scenes` over that world:

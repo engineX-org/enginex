@@ -164,3 +164,25 @@ test "scenes: an entity code spawned into the scene goes when the level changes,
     try std.testing.expect(h.ctx.scenes.find("scenes/level.scene") != null);
     try std.testing.expect(!w.isAlive(in_level) and w.isAlive(outside));
 }
+
+// ANCHOR: find_by_name
+const Hunt = struct {
+    pub const components = .{Enemy};
+    rebel: ?e.ecs.Entity = null,
+
+    pub fn sceneLoaded(g: *Hunt, ctx: *e.app.Ctx) void {
+        g.rebel = ctx.world.findByName("rebel_1");
+    }
+};
+// ANCHOR_END: find_by_name
+
+test "scenes: a game finds an entity by the name its scene file gives, again after a reload" {
+    var h = try e.app.Harness(Hunt).initScene(gpa, options, "scenes/level.scene");
+    defer h.deinit();
+    const w = h.ctx.world;
+    try std.testing.expectEqual(@as(f32, 2256), w.get(Transform2D, h.game.rebel.?).?.pos.x);
+    h.ctx.reloadScene();
+    h.tick(1);
+    try std.testing.expectEqual(@as(f32, 2256), w.get(Transform2D, h.game.rebel.?).?.pos.x);
+    try std.testing.expect(w.findByName("nobody") == null);
+}
