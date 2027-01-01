@@ -90,7 +90,8 @@ The project keeps the rest of a session. See
 
 A click on what an entity draws selects it. The editor picks by the rectangle
 of its `Sprite2D`, `Mesh2D`, `Skeleton2D` or `TileMap2D`, with the entity's
-turn, scale and flips. A `TileMap2D` has the rectangle of its whole grid. A sprite with a `SpriteAnimator2D` has the rectangle of the frame it
+turn, scale and flips. A `TileMap2D` has the rectangle of its whole grid. A
+sprite with a `SpriteAnimator2D` has the rectangle of the frame it
 shows, and a sprite with a `Parallax2D` has it where the game's view draws the
 sprite. Where two of them overlap, the click picks the one drawn on top: the
 higher `z`, then the later one in the scene. A game adds outlines of its own
@@ -252,7 +253,8 @@ made of tiles or blocks.
 
 The tile tools change the cells of a
 [`TileMap2D`](2d/tile-maps.md) in the 2D Scene view. They work on the map of
-the primary, so select the map first, with a click on it or in the Hierarchy. The Tile Palette
+the primary, so select the map first, with a click on it or in the Hierarchy.
+The Tile Palette
 panel and the Tiles list of the toolbar appear once the scene holds a
 `TileMap2D`.
 
@@ -312,7 +314,8 @@ the toolbar. Each tooltip names the key and the modifiers.
   kind, and onto a prefab instance or any node of one. A move that cannot be
   done says why in the Console. Each move is one undo step. Dragging a
   selected row moves every selected entity in that one step.
-- + Entity adds an entity at the centre of the Scene view. F2 or the row menu renames the primary. Ctrl+D
+- + Entity adds an entity at the centre of the Scene view. F2 or the row menu
+  renames the primary. Ctrl+D
   duplicates the selection, and Del or Backspace deletes it.
 - Right click a row for its menu. Open scene has one entry per file behind the
   row: the file that defines it, the files that hold or layer on it, then the
@@ -572,7 +575,8 @@ swatch. The File menu has:
 - Save selection as scene: writes the selected entities, their `ChildOf`
   descendants and their prefab trees as a scene file, and replaces them with
   an instance of that file;
-- Rescan assets (the Assets list also rescans by itself), and Reload files from disk;
+- Rescan assets (the Assets list also rescans by itself), and Reload files from
+  disk;
 - New component, New action and Rebuild and restart, see
   [Changing the game's code](#changing-the-games-code).
 
@@ -729,7 +733,8 @@ their ticks.
   marked dirty.
 - The entity needs a `Mesh3D` with a skinned model and an `Animator3D`, since
   the game runs the graph only then. The panel says what is missing. A 2D
-  build has no animation graphs, so its editor has no such panel. It does not draw a pose in the Scene
+  build has no animation graphs, so its editor has no such panel. It does not
+  draw a pose in the Scene
   view.
 
 ### Animation Graph Editor
@@ -870,11 +875,21 @@ is there already is kept. The new sheet names the texture in `.texture`, and
 has one clip, `clip_1`, of the first row, and a grid guessed from the size of
 the image:
 
-- An image whose long side is a multiple of its short side is a strip of
-  square frames.
-- Otherwise the frame is the largest of 256, 192, 128, 96, 64, 48, 32, 24, 16
-  and 8 texels that divides both sides into more than one frame.
-- Otherwise the whole image is one frame.
+- An image that is not square gets the largest square frame that divides both
+  sides. A 96 by 64 image gets 32 by 32 frames, and a strip gets frames the
+  size of its short side. When that frame is under 8 texels and is not the
+  short side, the whole image is one frame.
+- A square image gets the largest of 256, 192, 128, 96, 64, 48, 32, 24, 16 and
+  8 texels that divides the side into more than one frame. A 128 by 128 image
+  gets 64 by 64 frames. When none divides the side, the whole image is one
+  frame.
+
+The size of an image does not say how large its frames are, so check the
+guess. Typing a frame width or a frame height sets the columns and the rows
+to the most whole frames that fit the image, after the margin and with the
+spacing between them. A column or row count typed after that is kept until the
+next change of the frame size. A sheet whose texture is missing keeps its
+counts.
 
 The field then names the file, as one undo step. The file itself is not part
 of that step.
@@ -886,8 +901,10 @@ such sheets the button opens a list of them.
 
 Pick region..., under a `Sprite2D`, shows the image with cells in the same
 view. The cells are the grid of the entity's sheet, or of the first sheet that
-names the texture, else the guessed grid, and the Cells column changes them
-without writing a file. A click writes the cell into `region`. A drag writes
+names the texture, else the grid New sheet... guesses, and the Cells column
+changes them without writing a file. A frame size typed there sets the columns
+and the rows as it does for a sheet. A click writes the cell into `region`. A
+drag writes
 the rectangle from the cell pressed to the cell released. Whole texture clears
 the region, and Done closes the picker. Each is one undo step of the scene.
 

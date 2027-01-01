@@ -362,6 +362,17 @@ const Rig = struct {
         return doc.world().get(SpriteAnimator2D, doc.entity(sid).?);
     }
 
+    fn image(r: *Rig, o: struct { rel: []const u8, w: u32, h: u32 }) !void {
+        var bytes = [_]u8{ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'I', 'D', 'A', 'T', 0, 0, 0, 0, 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0, 0, 0, 0 };
+        std.mem.writeInt(u32, bytes[16..20], o.w, .big);
+        std.mem.writeInt(u32, bytes[20..24], o.h, .big);
+        std.mem.writeInt(u32, bytes[29..33], std.hash.Crc32.hash(bytes[12..29]), .big);
+        std.mem.writeInt(u32, bytes[41..45], std.hash.Crc32.hash(bytes[37..41]), .big);
+        std.mem.writeInt(u32, bytes[53..57], std.hash.Crc32.hash(bytes[49..53]), .big);
+        try r.scratch.write(o.rel, &bytes);
+        r.game.run_assets.files.setRoot(r.scratch.path());
+    }
+
     fn gridOf16(r: *Rig) !void {
         try r.typeIn("grid_w", "16");
         try r.typeIn("grid_h", "16");
@@ -561,6 +572,71 @@ test "sheet editor: Pick region... writes the clicked cell, or the cells a drag 
     try r.inspect("region_pick");
     try r.click("cell:6");
     try expectRect(Rect.r(32, 16, 16, 16), r.sprite(hero_id).region);
+}
+
+test "sheet editor: a frame size typed in Pick region... on a 128 by 128 image sets the columns and rows that fit it, and a typed count is kept until the next frame size" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    try r.image(.{ .rel = "art/gems.png", .w = 128, .h = 128 });
+    try doc.setField(dome_id, "Sprite2D", "texture", @as([]const u8, "art/gems.png"));
+    r.select(dome_id);
+
+    try r.inspect("region_pick");
+    try r.click("cell:3");
+    try expectRect(Rect.r(64, 64, 64, 64), r.sprite(dome_id).region);
+
+    try r.typeIn("grid_w", "16");
+    try r.typeIn("grid_h", "16");
+    try r.click("cell:63");
+    try expectRect(Rect.r(112, 112, 16, 16), r.sprite(dome_id).region);
+
+    try r.typeIn("grid_cols", "4");
+    try r.click("cell:5");
+    try expectRect(Rect.r(16, 16, 16, 16), r.sprite(dome_id).region);
+
+    try r.typeIn("grid_mx", "16");
+    try r.typeIn("grid_w", "32");
+    try r.click("cell:23");
+    try expectRect(Rect.r(80, 112, 32, 16), r.sprite(dome_id).region);
+}
+
+test "sheet editor: New sheet... and Pick region... guess the same grid for a 96 by 64 image, and a frame size typed for the sheet sets its columns and rows" {
+    const r = try Rig.open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    try r.image(.{ .rel = "art/torch.png", .w = 96, .h = 64 });
+    try r.image(.{ .rel = "art/wide.png", .w = 120, .h = 80 });
+    try doc.setField(dome_id, "Sprite2D", "texture", @as([]const u8, "art/wide.png"));
+    try doc.setField(walker_id, "Sprite2D", "texture", @as([]const u8, "art/torch.png"));
+
+    r.select(dome_id);
+    try r.inspect("region_pick");
+    try r.click("cell:5");
+    try expectRect(Rect.r(80, 40, 40, 40), r.sprite(dome_id).region);
+    try r.click("region_done");
+
+    r.select(walker_id);
+    try r.inspect("region_pick");
+    try r.click("cell:5");
+    try expectRect(Rect.r(64, 32, 32, 32), r.sprite(walker_id).region);
+    try r.click("region_done");
+
+    try r.inspect("new_sheet:SpriteAnimator2D.sheet");
+    try expectEqualStrings("art/torch.anim2d", r.panel().openPath());
+    try expectEqual(sprite_anim.Grid{ .frame = .{ .x = 32, .y = 32 }, .columns = 3, .rows = 2 }, (try r.sheet()).grid);
+    r.settle();
+
+    try r.typeIn("grid_w", "16");
+    try r.typeIn("grid_h", "16");
+    try expectEqual(sprite_anim.Grid{ .frame = .{ .x = 16, .y = 16 }, .columns = 6, .rows = 4 }, (try r.sheet()).grid);
+    try expectEqual(@as(usize, 24), r.panel().shown.table_cells);
+    try r.typeIn("grid_rows", "2");
+    try r.typeIn("grid_sx", "4");
+    try expectEqual(sprite_anim.Grid{ .frame = .{ .x = 16, .y = 16 }, .columns = 6, .rows = 2, .spacing = .{ .x = 4 } }, (try r.sheet()).grid);
+    try r.typeIn("grid_w", "16.5");
+    try r.typeIn("grid_w", "16");
+    try expectEqual(sprite_anim.Grid{ .frame = .{ .x = 16, .y = 16 }, .columns = 5, .rows = 4, .spacing = .{ .x = 4 } }, (try r.sheet()).grid);
 }
 
 test "sheet editor: a Sprite2D with no animator is offered the sheets whose .texture is its texture, and gets a SpriteAnimator2D on the first clip of the one picked, in one undo step" {
