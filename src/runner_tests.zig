@@ -1017,3 +1017,172 @@ test "time: an unscaled timer made by Game.tick fires during a pause, a scaled o
     try std.testing.expectEqual(@as(u32, 60), h.game.fired_at[@backingInt(PauseTag.scaled)]);
     try std.testing.expectEqual(@as(u32, 4), h.game.blinks);
 }
+
+const Crate = struct { n: u32 = 0 };
+
+const spawn_files = [_]scene.EmbeddedFile{
+    .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" },
+    .{ .path = "main.scene", .bytes = ".{ .version = 1, .entities = .{} }" },
+    .{ .path = "prefabs/crate.scene", .bytes = ".{ .version = 1, .components = .{ .Transform2D = .{ .pos = .{ 4, 0 } }, .Crate = .{} } }" },
+};
+
+const spawn_options: app.Options = .{ .name = "spawn-test", .files = &spawn_files, .assets = false, .audio = false };
+
+const Spawner = struct {
+    pub const components = .{Crate};
+
+    wait: f32 = 0,
+    made: u32 = 0,
+    direct: bool = false,
+    path: []const u8 = "prefabs/crate.scene",
+
+    pub fn install(ctx: *app.Ctx) void {
+        transform.install2D(ctx.world);
+        ctx.world.addSystem(.update, spawnEverySecond);
+        ctx.world.addSystem(.update, spawnDirect);
+    }
+
+    fn spawnEverySecond(time: ecs.Res(ecs.Time), game: ecs.ResMut(Spawner), cmd: *ecs.Commands) void {
+        const g = game.get();
+        if (g.direct) return;
+        g.wait += time.get().dt;
+        if (g.wait < 1) return;
+        g.wait -= 1;
+        g.made += 1;
+        const crate = cmd.instantiate(g.path);
+        crate.add(Crate{ .n = g.made });
+        crate.add(transform.Transform2D{ .pos = .{ .x = @floatFromInt(g.made * 10), .y = 0 } });
+    }
+
+    fn spawnDirect(w: *ecs.World) void {
+        const g = w.resource(Spawner).?;
+        if (!g.direct or g.made > 0) return;
+        g.made = 1;
+        const root = scene.instantiate(w, w.resource(scene.Prefabs).?, g.path, .{}) catch return;
+        w.get(Crate, root).?.n = 99;
+    }
+};
+
+const Made = struct { n: u32, x: f32 };
+
+fn crates(world: *ecs.World, out: []Made) []Made {
+    var n: usize = 0;
+    var it = world.query(.{ Crate, transform.GlobalTransform2D }).chunks();
+    while (it.next()) |ch| for (ch.slice(Crate), ch.slice(transform.GlobalTransform2D)) |c, g| {
+        out[n] = .{ .n = c.n, .x = g.pos.x };
+        n += 1;
+    };
+    std.mem.sort(Made, out[0..n], {}, struct {
+        fn lt(_: void, a: Made, b: Made) bool {
+            return a.n < b.n;
+        }
+    }.lt);
+    return out[0..n];
+}
+
+test "ecs: a system instantiates a prefab every second through Commands, and overrides its components on the Pending" {
+    var h = try app.Harness(Spawner).init(std.testing.allocator, spawn_options);
+    defer h.deinit();
+    h.tick(59);
+    var buf: [8]Made = undefined;
+    try std.testing.expectEqual(@as(usize, 0), crates(h.ctx.world, &buf).len);
+    h.tick(3 * 60 + 5 - 59);
+    const got = crates(h.ctx.world, &buf);
+    try std.testing.expectEqual(@as(usize, 3), got.len);
+    for (got, 1..) |c, n| {
+        try std.testing.expectEqual(@as(u32, @intCast(n)), c.n);
+        try std.testing.expectEqual(@as(f32, @floatFromInt(n * 10)), c.x);
+    }
+    try std.testing.expect(h.ctx.lastReport() == null);
+}
+
+test "ecs: an exclusive system instantiates a prefab directly" {
+    var h = try app.Harness(Spawner).init(std.testing.allocator, spawn_options);
+    defer h.deinit();
+    h.game.direct = true;
+    h.tick(2);
+    var buf: [8]Made = undefined;
+    const got = crates(h.ctx.world, &buf);
+    try std.testing.expectEqual(@as(usize, 1), got.len);
+    try std.testing.expectEqual(@as(u32, 99), got[0].n);
+    try std.testing.expectEqual(@as(f32, 4), got[0].x);
+}
+
+test "ecs: Commands.instantiate of a prefab file that does not exist makes nothing and reports the path" {
+    var h = try app.Harness(Spawner).init(std.testing.allocator, spawn_options);
+    defer h.deinit();
+    h.game.path = "prefabs/nope.scene";
+    h.tick(90);
+    var buf: [8]Made = undefined;
+    try std.testing.expectEqual(@as(usize, 0), crates(h.ctx.world, &buf).len);
+    try std.testing.expect(std.mem.find(u8, h.ctx.lastReport().?, "prefabs/nope.scene") != null);
+}
+
+const Rig = struct { id: u32 = 0 };
+
+const FamilyGame = struct {
+    pub const components = .{Rig};
+
+    pub fn install(ctx: *app.Ctx) void {
+        transform.install2D(ctx.world);
+        ctx.world.addSystem(.update, rig);
+    }
+
+    fn rig(q: ecs.Query(.{Rig}), cmd: *ecs.Commands) void {
+        if (q.count() > 0) return;
+        const body = cmd.spawn(.{ transform.Transform2D{ .pos = .{ .x = 100, .y = 50 } }, Rig{ .id = 1 } });
+        _ = body.spawnChild(.{ transform.Transform2D{ .pos = .{ .x = 5, .y = 0 } }, Rig{ .id = 2 } });
+    }
+};
+
+test "ecs: a system spawns a parent and a child in one run; the child's ChildOf names the parent and it moves with it" {
+    var h = try app.Harness(FamilyGame).init(std.testing.allocator, spawn_options);
+    defer h.deinit();
+    h.tick(2);
+    const w = h.ctx.world;
+    var parent = ecs.Entity.null_entity;
+    var child = ecs.Entity.null_entity;
+    var it = w.query(.{Rig}).chunks();
+    while (it.next()) |ch| for (ch.entities(), ch.slice(Rig)) |e, r| {
+        if (r.id == 1) parent = e else child = e;
+    };
+    try std.testing.expectEqual(@as(usize, 2), w.query(.{Rig}).count());
+    try std.testing.expect(w.get(transform.ChildOf, child).?.parent.eql(parent));
+    try std.testing.expectEqual(@as(f32, 105), w.get(transform.GlobalTransform2D, child).?.pos.x);
+}
+
+const Dropper = struct {
+    dropped: bool = false,
+
+    pub fn update(d: *Dropper, go: ecs.GameObject) void {
+        if (d.dropped) return;
+        d.dropped = true;
+        var cmd = go.world().commands();
+        const crate = cmd.instantiate("prefabs/crate.scene");
+        crate.add(Crate{ .n = 7 });
+        crate.add(transform.Transform2D{ .pos = .{ .x = 70, .y = 0 } });
+    }
+};
+
+const DropGame = struct {
+    pub const components = .{Crate};
+
+    pub fn install(ctx: *app.Ctx) void {
+        transform.install2D(ctx.world);
+    }
+
+    pub fn sceneLoaded(_: *DropGame, ctx: *app.Ctx) void {
+        _ = ctx.world.spawn(.{Dropper{}});
+    }
+};
+
+test "ecs: a script hook instantiates a prefab through the world's Commands" {
+    var h = try app.Harness(DropGame).init(std.testing.allocator, spawn_options);
+    defer h.deinit();
+    h.tick(2);
+    var buf: [8]Made = undefined;
+    const got = crates(h.ctx.world, &buf);
+    try std.testing.expectEqual(@as(usize, 1), got.len);
+    try std.testing.expectEqual(@as(u32, 7), got[0].n);
+    try std.testing.expectEqual(@as(f32, 70), got[0].x);
+}

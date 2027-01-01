@@ -3,6 +3,7 @@ const ecs = @import("ecs.zig");
 const ecs_script = @import("script.zig");
 const std = @import("std");
 const stm = @import("sokol").time;
+const transform = @import("../transform.zig");
 
 const World = ecs.World;
 const Entity = ecs.Entity;
@@ -304,6 +305,7 @@ fn hashWorld(w: *World) u64 {
         h.update(std.mem.asBytes(&e.toBits()));
         if (w.get(Counter, e)) |c| h.update(std.mem.asBytes(&c.n));
         if (w.get(Marker, e)) |m| h.update(std.mem.asBytes(&m.v));
+        if (w.get(transform.ChildOf, e)) |c| h.update(std.mem.asBytes(&c.parent.toBits()));
     }
     return h.final();
 }
@@ -313,7 +315,14 @@ fn churn(q: Query(.{*Counter})) void {
         fn f(e: Entity, c: *Counter, cmd: *Commands) void {
             c.n = c.n *% 2654435761 +% e.index +% 1;
             if (c.n % 7 == 0) cmd.destroy(e);
-            if (c.n % 5 == 0) cmd.spawn(.{Counter{ .n = c.n ^ 0xABCD }});
+            if (c.n % 5 == 0) {
+                const parent = cmd.spawn(.{Counter{ .n = c.n ^ 0xABCD }});
+                if (c.n % 3 == 0) {
+                    const child = parent.spawnChild(.{Counter{ .n = c.n ^ 0x1234 }});
+                    child.add(Marker{ .v = c.n });
+                    parent.add(Marker{ .v = c.n +% 1 });
+                }
+            }
             if (c.n % 11 == 0) cmd.add(e, Marker{ .v = c.n });
             if (c.n % 13 == 0) cmd.remove(e, Marker);
         }
@@ -345,13 +354,84 @@ fn runChurn(threads: u32) !u64 {
     return acc.final();
 }
 
-test "ecs: command buffers give the same world for 0, 1 and many workers" {
+test "ecs: command buffers give the same world for 0, 1 and many workers, with parents and children spawned in parallel" {
     const a = try runChurn(0);
     const b = try runChurn(1);
     const c = try runChurn(5);
     try std.testing.expectEqual(a, b);
     try std.testing.expectEqual(a, c);
     try std.testing.expectEqual(a, try runChurn(0)); // and it is repeatable
+}
+
+fn family(q: Query(.{Health}), cmd: *Commands) void {
+    _ = q;
+    const parent = cmd.spawn(.{Counter{ .n = 1 }});
+    parent.add(Marker{ .v = 7 });
+    const child = parent.spawnChild(.{Counter{ .n = 2 }});
+    _ = child.spawnChild(.{Counter{ .n = 3 }});
+    child.add(Marker{ .v = 8 });
+    const gone = cmd.spawn(.{ Counter{ .n = 4 }, Marker{ .v = 9 } });
+    gone.remove(Marker);
+}
+
+fn counterEntity(w: *World, n: u32) ?Entity {
+    var it = w.query(.{Counter}).chunks();
+    while (it.next()) |ch| for (ch.entities(), ch.slice(Counter)) |e, c| {
+        if (c.n == n) return e;
+    };
+    return null;
+}
+
+test "ecs: a system spawns a parent, its child and a grandchild in one run, and each ChildOf names the one before" {
+    for ([_]u32{ 0, 3 }) |threads| {
+        var w = try newWorld(threads);
+        defer w.deinit();
+        _ = w.spawn(.{Health{ .hp = 1 }});
+        w.addSystem(.update, family);
+        w.update(1.0 / 60.0);
+        const parent = counterEntity(&w, 1).?;
+        const child = counterEntity(&w, 2).?;
+        const grandchild = counterEntity(&w, 3).?;
+        try std.testing.expect(w.get(transform.ChildOf, parent) == null);
+        try std.testing.expect(w.get(transform.ChildOf, child).?.parent.eql(parent));
+        try std.testing.expect(w.get(transform.ChildOf, grandchild).?.parent.eql(child));
+        try std.testing.expectEqual(@as(u32, 7), w.get(Marker, parent).?.v);
+        try std.testing.expectEqual(@as(u32, 8), w.get(Marker, child).?.v);
+        try std.testing.expect(!w.has(Marker, counterEntity(&w, 4).?));
+    }
+}
+
+const Built = struct { made: Entity = Entity.null_entity, moved: bool = false, queried: usize = 0 };
+
+fn builder(w: *World) void {
+    const b = w.resource(Built).?;
+    if (!b.made.isNull()) return;
+    b.made = w.spawn(.{Counter{ .n = 10 }});
+    w.add(b.made, Marker{ .v = 1 });
+    w.remove(b.made, Counter);
+    const temp = w.spawn(.{Dead{}});
+    w.destroy(temp);
+    b.moved = !w.isAlive(temp) and w.has(Marker, b.made) and !w.has(Counter, b.made);
+}
+
+fn afterBuilder(q: Query(.{Marker}), b: ecs.ResMut(Built)) void {
+    b.get().queried = q.count();
+}
+
+test "ecs: an exclusive system spawns, adds, removes and destroys directly, and a later system of the phase sees the new entity" {
+    for ([_]u32{ 0, 3 }) |threads| {
+        var w = try newWorld(threads);
+        defer w.deinit();
+        w.insertResource(Built{});
+        w.addSystem(.update, afterBuilder);
+        w.addSystem(.update, builder);
+        w.addSystem(.update, afterBuilder);
+        w.update(1.0 / 60.0);
+        const b = w.resource(Built).?;
+        try std.testing.expect(b.moved);
+        try std.testing.expect(w.isAlive(b.made));
+        try std.testing.expectEqual(@as(usize, 1), b.queried);
+    }
 }
 
 // ---------------------------------------------------------------------------------- scheduler

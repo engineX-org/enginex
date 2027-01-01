@@ -38,6 +38,32 @@ fn reap(q: ecs.Query(.{Health})) void {
 }
 // ANCHOR_END: commands
 
+// ANCHOR: pending
+const Turret = struct { range: f32 = 200 };
+const Barrel = struct { length: f32 = 12 };
+const Wave = struct { turrets: u32 = 2 };
+
+fn buildTurrets(wave: ecs.ResMut(Wave), cmd: *ecs.Commands) void {
+    while (wave.get().turrets > 0) : (wave.get().turrets -= 1) {
+        const turret = cmd.spawn(.{Turret{}});
+        _ = turret.spawnChild(.{Barrel{}});
+        if (wave.get().turrets == 1) turret.add(Health{ .hp = 5 });
+    }
+}
+// ANCHOR_END: pending
+
+// ANCHOR: exclusive
+const Level = struct { built: bool = false };
+
+fn buildLevel(world: *ecs.World) void {
+    const level = world.resource(Level).?;
+    if (level.built) return;
+    level.built = true;
+    const gate = world.spawn(.{Health{ .hp = 20 }});
+    world.add(gate, Frozen{});
+}
+// ANCHOR_END: exclusive
+
 // ANCHOR: events
 const Coin = struct { value: u32 = 5 };
 const Picked = struct { value: u32 };
@@ -106,6 +132,29 @@ test "ecs: commands apply after the phase" {
     world.update(1.0 / 60.0);
     try std.testing.expect(!world.isAlive(dead));
     try std.testing.expect(world.isAlive(alive));
+}
+
+test "ecs: a system spawns entities and their children through Commands; the children name their parents" {
+    var world = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 2, .link = null });
+    defer world.deinit();
+    world.insertResource(Wave{});
+    world.addSystem(.update, buildTurrets);
+    world.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(usize, 2), world.query(.{Turret}).count());
+    try std.testing.expectEqual(@as(usize, 1), world.query(.{ Turret, Health }).count());
+    var it = world.query(.{ Barrel, e.transform.ChildOf }).chunks();
+    while (it.next()) |ch| for (ch.slice(e.transform.ChildOf)) |c| {
+        try std.testing.expect(world.has(Turret, c.parent));
+    };
+}
+
+test "ecs: an exclusive system spawns and adds directly" {
+    var world = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 2, .link = null });
+    defer world.deinit();
+    world.insertResource(Level{});
+    world.addSystem(.update, buildLevel);
+    world.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(usize, 1), world.query(.{ Health, Frozen }).count());
 }
 
 test "ecs: a system reads the events a system before it sent in the same tick, each once" {

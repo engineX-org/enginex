@@ -111,7 +111,7 @@ pub const Timers = struct {
         const id = t.next_id;
         t.next_id += 1;
         var cmd = t.world.commands();
-        cmd.spawn(.{Timer{ .seconds = o.seconds, .times = o.times, .clock = o.clock, .tag = o.tag, .send = o.send, .id = id, .own_entity = true, .born = t.steps - @intFromBool(t.stepped) + 1 }});
+        _ = cmd.spawn(.{Timer{ .seconds = o.seconds, .times = o.times, .clock = o.clock, .tag = o.tag, .send = o.send, .id = id, .own_entity = true, .born = t.steps - @intFromBool(t.stepped) + 1 }});
         return id;
     }
 

@@ -414,7 +414,7 @@ fn expectSameComponent(T: type, w: *ecs.World, a: ecs.Entity, b: ecs.Entity) !vo
 
 fn spawnWalker(w: *ecs.World) void {
     var cmd = w.commands();
-    cmd.spawn(.{
+    _ = cmd.spawn(.{
         tr.Transform2D{ .pos = m.v2(100, 70), .rot = std.math.pi / 2.0, .scale = m.v2(2, 2) },
         sprite2d.Sprite2D{ .texture = "walk.png", .lit = false },
         anim.SpriteAnimator2D{ .sheet = "anim/walk.anim2d", .clip = "walk" },

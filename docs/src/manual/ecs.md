@@ -42,7 +42,8 @@ A system is a function whose parameters say what it reads and writes:
   reads them, as [events](#events) describes.
 - `ecs.Lookup(.{ *Health, Transform2D })` reads and writes those components
   of any entity by handle.
-- A system that takes `*ecs.World` is exclusive and runs alone.
+- A system that takes `*ecs.World` is exclusive: it runs alone, on the
+  calling thread, as [exclusive systems](#exclusive-systems) describes.
 
 `q.each(f)` calls `f` for every match on the calling thread. `q.eachCtx(ctx, f)`
 passes a value of the caller first. `q.parEach(f)` splits the rows across the
@@ -65,6 +66,37 @@ directly. They record spawns, destroys, adds and removes through
 
 The world applies the records after each phase, in system order and then in
 chunk order. A run does not depend on thread timing.
+
+`cmd.spawn(.{ ... })` gives an `ecs.Pending`, not an `ecs.Entity`: the sync
+makes the entity, in that order, so its handle does not exist yet. The
+`Pending` names it in the records that follow its spawn.
+`pending.add(component)` and `pending.remove(T)` change its components, and
+`pending.spawnChild(.{ ... })` spawns a child whose `ChildOf` names it. A
+system spawns a whole tree in one run this way:
+
+```zig
+{{#include ../../snippets/ecs.zig:pending}}
+```
+
+A `Pending` has no field that gives the entity, and it does not convert to an
+`ecs.Entity`, so a game cannot keep one in a component or a resource. A
+`Pending` used on another thread than the one that recorded it, or after the
+sync, panics. Code that needs the handle finds the entity after the sync, as
+through a query. `cmd.instantiate(path)` records a prefab the same way, as
+[prefabs](prefabs.md#instantiating-at-run-time) shows.
+
+## Exclusive systems
+
+A system that takes `*ecs.World` runs in a level of its own, on the calling
+thread, so no other system runs beside it. It spawns, destroys, adds and
+removes directly, as code outside the systems does, and calls
+`scene.instantiate` itself. The systems after it in the phase see the new
+entities. It still must not change the structure while a query of it
+iterates.
+
+```zig
+{{#include ../../snippets/ecs.zig:exclusive}}
+```
 
 ## Events
 
@@ -131,7 +163,10 @@ call on the same world does nothing.
 ## Scripts
 
 A script is a component with `start`, `update` or `onDestroy` hooks. The hooks
-run on the calling thread after the `.update` systems.
+run on the calling thread after the `.update` systems. A hook changes the
+structure through `go.world().commands()`, as a system does through its
+`*ecs.Commands`: it spawns, instantiates prefabs and gets `Pending`s the same
+way, and the world applies the records after the phase.
 
 ## Worker threads
 

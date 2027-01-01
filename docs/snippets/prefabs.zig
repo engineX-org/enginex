@@ -146,6 +146,27 @@ test "prefabs: instantiate spawns the whole tree" {
     try std.testing.expectEqual(@as(usize, 3), w.entityCount());
 }
 
+// ANCHOR: commands
+fn placeLantern(cmd: *e.ecs.Commands) void {
+    const lantern = cmd.instantiate("prefabs/lantern.scene");
+    lantern.add(Transform2D{ .pos = .{ .x = 300, .y = 40 } });
+}
+// ANCHOR_END: commands
+
+test "prefabs: a system instantiates a prefab through Commands and moves its root" {
+    var f: Fixture = undefined;
+    try f.init(embedded.source());
+    defer f.deinit();
+    const w = &f.world;
+    w.borrowResource(scene.Prefabs, &f.prefabs);
+    w.addSystem(.update, placeLantern);
+    w.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(usize, 3), w.entityCount());
+    var it = w.query(.{ Transform2D, e.ecs.Without(e.transform.ChildOf) }).chunks();
+    const ch = it.next().?;
+    try std.testing.expectEqual(@as(f32, 300), ch.slice(Transform2D)[0].pos.x);
+}
+
 const Changing = struct {
     lantern: [:0]const u8 = lantern_text,
 

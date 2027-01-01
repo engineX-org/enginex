@@ -1065,7 +1065,7 @@ pub const Game = struct {
         b.seed = g.rng.randi();
         b.despawn_when_done = true;
         var c = g.world.commands();
-        c.spawn(.{ Transform2D{ .pos = at }, b });
+        _ = c.spawn(.{ Transform2D{ .pos = at }, b });
     }
 
     pub fn dust(g: *Game, at: Vec2, n: u32) void {

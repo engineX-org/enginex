@@ -103,7 +103,7 @@ pub fn resize(q: ecs.Query(.{*Position}), sim: ecs.ResMut(Sim), cmd: *ecs.Comman
     while (i < s.target) : (i += 1) {
         const a = s.rng.randf() * m.tau;
         const sp = s.params.min_speed + s.rng.randf() * vr;
-        cmd.spawn(.{
+        _ = cmd.spawn(.{
             Position{ .p = .{ .x = s.rng.randf() * size.x, .y = s.rng.randf() * size.y } },
             Velocity{ .v = .{ .x = m.det.cos(a) * sp, .y = m.det.sin(a) * sp } },
         });

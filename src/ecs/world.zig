@@ -113,7 +113,9 @@ pub const World = struct {
 
     pool: *jobs.Pool,
     cmd_bufs: []cmds.CmdBuf,
-    cmd_scratch: std.ArrayList(cmds.Pending) = .empty,
+    cmd_scratch: std.ArrayList(cmds.Span) = .empty,
+    cmd_made: std.ArrayList(Entity) = .empty,
+    cmd_epoch: u32 = 0,
 
     systems: [system.phase_count]std.ArrayList(system.System) = @splat(.empty),
     schedules: [system.phase_count]system.Schedule = @splat(.{}),
@@ -134,6 +136,7 @@ pub const World = struct {
     paused_sets: system.SetMask = .empty,
     pause_request: ?struct { paused: bool, sets: system.SetMask } = null,
     sys_running: bool = false,
+    exclusive_running: bool = false,
     iter_locks: std.atomic.Value(u32) = .init(0),
 
     /// `threads` is the number of worker threads: null is `defaultWorkers()`, 0 runs everything on the calling
@@ -203,19 +206,21 @@ pub const World = struct {
         for (w.cmd_bufs) |*b| b.deinit();
         w.alloc.free(w.cmd_bufs);
         w.cmd_scratch.deinit(w.alloc);
+        w.cmd_made.deinit(w.alloc);
         w.* = undefined;
     }
 
     // ------------------------------------------------------------------ checks
 
-    /// True when structural changes (spawn, destroy, add, remove) may be made directly.
+    /// True when structural changes (spawn, destroy, add, remove) may be made directly: outside the systems, or in
+    /// an exclusive system, one that takes `*World`, and never while a query iterates.
     pub fn structuralChangeAllowed(w: *const World) bool {
-        return !w.sys_running and w.iter_locks.load(.monotonic) == 0;
+        return (!w.sys_running or w.exclusive_running) and w.iter_locks.load(.monotonic) == 0;
     }
 
     fn assertStructural(w: *const World) void {
         if (@import("builtin").mode.runtimeSafety() and !w.structuralChangeAllowed()) {
-            @panic("ecs: direct spawn/destroy/add/remove while systems or an iteration are running; record it through ecs.Commands instead");
+            @panic("ecs: direct spawn/destroy/add/remove while systems that share the world or an iteration are running; record it through ecs.Commands, or take *World to make the system exclusive");
         }
     }
 
@@ -307,7 +312,8 @@ pub const World = struct {
         return s;
     }
 
-    /// Spawns an entity with the components of the tuple `comps`. As the scene loader does, it adds the
+    /// Spawns an entity with the components of the tuple `comps`. Outside the systems and in an exclusive system;
+    /// other systems record it with `Commands.spawn`. As the scene loader does, it adds the
     /// components each one derives (`reflect.derivesOf`) and the tuple lacks, with their defaults, then runs
     /// `sceneDerive` of every component that has one: a `Transform2D` gets its `GlobalTransform2D`, holding
     /// the world transform, and a `Sprite2D` its `PrevTransform2D`.
@@ -854,7 +860,11 @@ pub const World = struct {
         var start: u32 = 0;
         for (sched.level_end.items) |end| {
             var ctx: system.LevelCtx = .{ .w = w, .systems = w.systems[pi].items, .order = sched.order.items[start..end] };
+            const archetypes = w.archetypes.items.len;
             w.pool.run(end - start, &ctx, system.runLevelItem);
+            if (w.archetypes.items.len != archetypes) {
+                for (w.systems[pi].items) |*s| s.refresh(w, s.state);
+            }
             start = end;
         }
         if (phase == .update and !w.paused_sets.isSet(@backingInt(Set.game))) script.runAll(w);

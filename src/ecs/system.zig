@@ -7,7 +7,8 @@
 //! Queries and `Lookup`s (random access by entity) declare component access, `Res(T)` /
 //! `ResMut(T)` declare resource access, and `EventWriter(T)` / `EventReader(T)` write and read the queue
 //! `Events(T)` (`events.zig`). A system that takes `*World` is exclusive: it gets its
-//! own level and never runs beside another system. Use it for rare whole-world work. Per phase the
+//! own level, never runs beside another system, runs on the calling thread, and may spawn, destroy, add and
+//! remove directly. Use it for rare whole-world work. Per phase the
 //! scheduler orders systems into levels: a system lands one level after the last earlier system
 //! it conflicts with (a write overlapping the other's read or write of the same component or
 //! resource). Levels run one after another, the systems of one level run in parallel. The levels
@@ -399,6 +400,10 @@ pub fn runLevelItem(ctx_ptr: *anyopaque, idx: u32, thread: u32) void {
     current_sys = s.id;
     defer current_sys = prev;
     var cmd: cmds.Commands = .{ .world = ctx.w, .buf = &ctx.w.cmd_bufs[thread], .sys = s.id };
+    if (s.exclusive) ctx.w.exclusive_running = true;
+    defer if (s.exclusive) {
+        ctx.w.exclusive_running = false;
+    };
     if (s.zone_id == System.no_zone) {
         s.run(ctx.w, s.state, &cmd);
     } else {

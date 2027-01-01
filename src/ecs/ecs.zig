@@ -27,7 +27,9 @@ pub const Lookup = query_mod.Lookup;
 pub const With = query_mod.With;
 pub const Without = query_mod.Without;
 
-pub const Commands = @import("commands.zig").Commands;
+const commands = @import("commands.zig");
+pub const Commands = commands.Commands;
+pub const Pending = commands.Pending;
 pub const Time = @import("time.zig").Time;
 
 const events = @import("events.zig");
