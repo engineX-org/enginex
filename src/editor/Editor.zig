@@ -106,13 +106,8 @@ save_as_rename_note: [200:0]u8 = @splat(0),
 /// The scenes opened last, kept in `recent_path` (empty: not kept).
 recent: Recent = .{},
 recent_path: [512:0]u8 = @splat(0),
-/// The panels the user has not closed. A panel is drawn when it is here and `panelAvailable`. Project
-/// Settings starts closed.
-panels: std.EnumSet(Panel) = blk: {
-    var open: std.EnumSet(Panel) = .full;
-    open.remove(.project_settings);
-    break :blk open;
-},
+/// The panels the user has not closed. A panel is drawn when it is here and `panelAvailable`.
+panels: std.EnumSet(Panel) = Panel.open_at_first_run,
 /// Where the last frame drew each menu, menu entry and Open scene dialog file, for tests that click them.
 menu_marks: widgets.State = .{},
 
@@ -122,8 +117,6 @@ reset_layout: bool = false,
 ignore_user_layout: bool = false,
 freeze_preview: bool = false,
 split_views: bool = false,
-/// The dock node of the Console, where windows without a saved place open; 0 when it floats.
-bottom_dock: ig.c.ImGuiID = 0,
 assets_focus_frames_left: u8 = 0,
 unattended: bool = false,
 unsaved: Unsaved = .{},
@@ -325,6 +318,29 @@ pub const Panel = enum {
             .project_settings => "Project Settings",
         };
     }
+
+    /// The panels the first-run layout and View > Reset layout open. Project Settings starts closed.
+    pub const open_at_first_run: std.EnumSet(Panel) = blk: {
+        var open: std.EnumSet(Panel) = .full;
+        open.remove(.project_settings);
+        break :blk open;
+    };
+
+    /// A part of the first-run layout. `game` is the Scene view's part unless the views are split, and
+    /// `below_inspector` is the Inspector's part in a build without 3D.
+    pub const Home = enum { left, scene, game, inspector, below_inspector, bottom };
+
+    /// Where the first-run layout and View > Reset layout dock the panel.
+    pub fn home(p: Panel) Home {
+        return switch (p) {
+            .hierarchy => .left,
+            .scene => .scene,
+            .game => .game,
+            .inspector => .inspector,
+            .animation_graph => .below_inspector,
+            .assets, .console, .profiler, .render_graph, .animation_editor, .skeleton_2d, .sprite_sheet, .tile_palette, .bone_map, .project_settings => .bottom,
+        };
+    }
 };
 
 /// Whether the build and the open scene have something for the panel to show.
@@ -347,18 +363,13 @@ pub fn panelOpen(e: *Editor, p: Panel) bool {
     return e.panels.contains(p) and e.panelAvailable(p);
 }
 
-pub const BottomDock = enum { none, dock_in, define };
-
 /// Begins the window of `panel` with a close button. Returns false, with no window left to end, when the
 /// panel is closed, has nothing to show or is collapsed. Closing it with the button takes it out of
-/// `panels` until the Window menu puts it back. `dock_in` opens a window that has no saved place in the
-/// Console's dock; `define` makes the window the one that dock is read from.
-pub fn beginPanel(e: *Editor, o: struct { panel: Panel, title: ?[:0]const u8 = null, flags: c.ImGuiWindowFlags = 0, bottom: BottomDock = .none }) bool {
+/// `panels` until the Window menu puts it back.
+pub fn beginPanel(e: *Editor, o: struct { panel: Panel, title: ?[:0]const u8 = null, flags: c.ImGuiWindowFlags = 0 }) bool {
     if (!e.panelOpen(o.panel)) return false;
-    if (o.bottom == .dock_in and e.bottom_dock != 0) c.igSetNextWindowDockID(e.bottom_dock, c.ImGuiCond_FirstUseEver);
     var open = true;
     const shown = c.igBegin((o.title orelse o.panel.title()).ptr, &open, o.flags);
-    if (o.bottom == .define) e.bottom_dock = c.igGetWindowDockID();
     if (!open) e.panels.remove(o.panel);
     if (!shown) c.igEnd();
     return shown;
@@ -1198,7 +1209,7 @@ pub fn dockHost(e: *Editor) void {
     if (e.reset_layout) {
         ig.igDockBuilderRemoveNode(id);
         e.reset_layout = false;
-        e.panels = .full;
+        e.panels = Panel.open_at_first_run;
     }
     if (ig.igDockBuilderGetNode(id) == null) {
         buildLayout(id, avail, e.split_views);
@@ -1218,24 +1229,15 @@ fn buildLayout(id: c.ImGuiID, size: ig.ImVec2, split_views: bool) void {
     var mid: c.ImGuiID = 0;
     _ = ig.igDockBuilderSplitNode(rest, c.ImGuiDir_Right, 0.26, &right, &mid);
     var right_top = right;
-    if (comptime profile.has3d) {
-        var right_low: c.ImGuiID = 0;
-        _ = ig.igDockBuilderSplitNode(right, c.ImGuiDir_Down, 0.5, &right_low, &right_top);
-        ig.igDockBuilderDockWindow("Animation Graph", right_low);
-    }
+    var right_low = right;
+    if (comptime profile.has3d) _ = ig.igDockBuilderSplitNode(right, c.ImGuiDir_Down, 0.5, &right_low, &right_top);
     var bottom: c.ImGuiID = 0;
     var center: c.ImGuiID = 0;
     _ = ig.igDockBuilderSplitNode(mid, c.ImGuiDir_Down, 0.27, &bottom, &center);
-    ig.igDockBuilderDockWindow("Hierarchy", left);
     var game = center;
     if (split_views) _ = ig.igDockBuilderSplitNode(center, c.ImGuiDir_Right, 0.5, &game, &center);
-    ig.igDockBuilderDockWindow("Scene", center);
-    ig.igDockBuilderDockWindow("Game", game);
-    ig.igDockBuilderDockWindow("Inspector", right_top);
-    ig.igDockBuilderDockWindow("Assets", bottom);
-    ig.igDockBuilderDockWindow("Console", bottom);
-    ig.igDockBuilderDockWindow("Profiler", bottom);
-    ig.igDockBuilderDockWindow("Render Graph", bottom);
+    const nodes: std.EnumArray(Panel.Home, c.ImGuiID) = .init(.{ .left = left, .scene = center, .game = game, .inspector = right_top, .below_inspector = right_low, .bottom = bottom });
+    for (std.enums.values(Panel)) |p| ig.igDockBuilderDockWindow(p.title().ptr, nodes.get(p.home()));
     ig.igDockBuilderFinish(id);
 }
 

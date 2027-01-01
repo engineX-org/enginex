@@ -291,7 +291,7 @@ fn lackedBy(sets: []const state.ColliderLayers, name: []const u8) union(enum) { 
 
 pub fn draw(ui: *Ui, ed: *Editor) void {
     ui.sync(ed);
-    if (!ed.beginPanel(.{ .panel = .project_settings, .bottom = .dock_in })) return;
+    if (!ed.beginPanel(.{ .panel = .project_settings })) return;
     defer c.igEnd();
     ui.w.begin();
     if (ui.broken_len != 0) {

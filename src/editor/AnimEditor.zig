@@ -426,7 +426,7 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
         c.igSetNextWindowPosEx(ig.v2(vp.*.WorkPos.x + vp.*.WorkSize.x * 0.03, vp.*.WorkPos.y + vp.*.WorkSize.y * 0.04), c.ImGuiCond_Always, ig.v2(0, 0));
         c.igSetNextWindowSize(ig.v2(vp.*.WorkSize.x * 0.94, vp.*.WorkSize.y * 0.92), c.ImGuiCond_Always);
         c.igSetNextWindowBgAlpha(1);
-    } else if (ed.bottom_dock != 0) c.igSetNextWindowDockID(ed.bottom_dock, c.ImGuiCond_FirstUseEver);
+    }
     const float_flags = c.ImGuiWindowFlags_NoDocking | c.ImGuiWindowFlags_NoSavedSettings;
     const flags: c.ImGuiWindowFlags = if (ui.float) float_flags else c.ImGuiWindowFlags_NoFocusOnAppearing;
     const title: [:0]const u8 = if (ui.float) "Animation Graph Editor##float" else "Animation Graph Editor";

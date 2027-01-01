@@ -24,9 +24,13 @@ on a dark backing.
 The panels are docked: Hierarchy on the left, Scene and Game in the middle,
 Inspector on the right, and Assets, Console, Profiler and Render Graph below
 the views, with Assets the open tab of that bottom dock. A 3D build has
-Animation Graph below the Inspector. The first run builds this layout.
-After that, `imgui.ini` in the game's user data folder keeps the layout the
-user made, and View > Reset layout goes back to the first one. A panel has a
+Animation Graph below the Inspector. Animation Graph Editor, Skeleton 2D,
+Sprite Sheet, Tile Palette, Bone Map and Project Settings are tabs of the
+bottom dock too. The first run builds this layout. After that, `imgui.ini` in
+the game's user data folder keeps the layout the user made. View > Reset
+layout goes back to the first one. It docks every panel in its first place,
+including a panel dragged out into its own window, and opens the closed
+panels except Project Settings. A panel has a
 close button on its tab. The Window menu lists every panel with a check mark
 for the open ones and brings a closed one back. A panel that has nothing to
 show in the open scene, such as Skeleton 2D without a skeleton, is listed but

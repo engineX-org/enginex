@@ -6,6 +6,7 @@ const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
+const profile = @import("../profile.zig");
 const rg = @import("../rendergraph/rendergraph.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
@@ -20,6 +21,7 @@ const Editor = @import("Editor.zig");
 const focus = @import("focus.zig");
 const GraphPanel = @import("GraphPanel.zig");
 const host_mod = @import("host.zig");
+const profiler_panel = @import("profiler_panel.zig");
 const widgets = @import("widgets.zig");
 
 const alloc = std.testing.allocator;
@@ -117,6 +119,12 @@ const Rig = struct {
         r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(Game, r.game), .scene_path = "scenes/t.scene", .source_dir = r.scratch.path() }, .gfx = r.game.gx, .assets = r.game.run_assets });
         r.ed.dpi_override = 1;
         r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.boundHost(), .{ .scene_path = "scenes/t.scene", .source_dir = r.scratch.path(), .console = &r.ed.console });
+        r.newContext();
+        r.settle();
+        return r;
+    }
+
+    fn newContext(r: *Rig) void {
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
         io.*.IniFilename = null;
@@ -126,12 +134,11 @@ const Rig = struct {
         io.*.BackendFlags |= c.ImGuiBackendFlags_RendererHasTextures;
         io.*.ConfigMacOSXBehaviors = false;
         io.*.ConfigFlags |= c.ImGuiConfigFlags_NavEnableKeyboard | c.ImGuiConfigFlags_DockingEnable;
-        r.settle();
-        return r;
     }
 
     fn close(r: *Rig) void {
         c.igDestroyContext(r.ctx);
+        r.ed.project_settings.reset();
         r.ed.doc.deinit();
         r.ed.assets.deinit(alloc);
         r.ed.items.deinit(alloc);
@@ -160,9 +167,21 @@ const Rig = struct {
         ed.pathDialog();
         if (r.docked) {
             ed.dockHost();
+            ed.hierarchy.draw(ed);
+            ed.viewport.sceneView(ed);
+            ed.viewport.gameView(ed);
+            ed.inspector.draw(ed);
             ed.assets.draw(ed);
             ed.console_panel.draw(ed);
+            profiler_panel.draw(ed, null);
+            ed.graph_panel.draw(ed);
+            ed.anim_debug.draw(ed);
             ed.anim_editor.draw(ed);
+            ed.skel2d_editor.draw(ed);
+            ed.sheet_editor.draw(ed);
+            ed.tile_paint.draw(ed);
+            ed.project_settings.draw(ed);
+            if (comptime profile.has3d) ed.bonemap_editor.draw(ed);
         } else {
             c.igSetNextWindowPos(ig.v2(700, 24), 0);
             c.igSetNextWindowSize(ig.v2(500, 300), 0);
@@ -236,6 +255,27 @@ const Rig = struct {
         r.settle();
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         c.ImGuiIO_AddKeyEvent(ig.io(), key, false);
+        r.settle();
+    }
+
+    fn layoutText(r: *Rig) ![]u8 {
+        r.settle();
+        return alloc.dupe(u8, std.mem.span(c.igSaveIniSettingsToMemory(null)));
+    }
+
+    fn tearOut(r: *Rig, o: struct { tab: m.Vec2, drop: m.Vec2 }) void {
+        c.ImGuiIO_AddMousePosEvent(ig.io(), o.tab.x, o.tab.y);
+        r.settle();
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
+        r.settle();
+        for (1..11) |step| {
+            const at = o.tab.lerp(o.drop, @as(f32, @floatFromInt(step)) / 10);
+            c.ImGuiIO_AddMousePosEvent(ig.io(), at.x, at.y);
+            r.frame();
+        }
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
         r.settle();
     }
 
@@ -508,4 +548,79 @@ test "editor: an id that was used is not given again after a delete, a save and 
     try doc.rebuild();
     try expectEqual(@as(u32, 7), doc.refs().loaded.next_id);
     try expectEqual(@as(u32, 7), try doc.createEntity(.{ .name = "again" }));
+}
+
+fn savedValue(layout: []const u8, title: []const u8, key: []const u8) ?[]const u8 {
+    var hb: [96]u8 = undefined;
+    const header = ig.labelf(&hb, "[Window][{s}]\n", .{title});
+    const start = (std.mem.find(u8, layout, header) orelse return null) + header.len;
+    const section = layout[start .. std.mem.findPos(u8, layout, start, "\n\n") orelse layout.len];
+    var lines = std.mem.splitScalar(u8, section, '\n');
+    while (lines.next()) |line| {
+        if (line.len > key.len and std.mem.startsWith(u8, line, key) and line[key.len] == '=') return line[key.len + 1 ..];
+    }
+    return null;
+}
+
+fn savedNode(layout: []const u8, panel: Editor.Panel) ![]const u8 {
+    const dock = savedValue(layout, panel.title(), "DockId") orelse {
+        log.err("the saved layout has no dock for {s}\n", .{panel.title()});
+        return error.TestUnexpectedResult;
+    };
+    return dock[0 .. std.mem.findScalar(u8, dock, ',') orelse dock.len];
+}
+
+test "editor: View > Reset layout docks every panel where the first run put it, a torn-out one too, and a restart loads that layout unchanged" {
+    const r = try Rig.open(scene_text);
+    defer r.close();
+    r.docked = true;
+    for (0..12) |_| r.frame();
+    const first = try r.layoutText();
+    defer alloc.free(first);
+    const panels = std.enums.values(Editor.Panel);
+    for (panels) |p| {
+        for (panels) |q| {
+            if (p.home() == q.home()) try std.testing.expectEqualStrings(try savedNode(first, p), try savedNode(first, q));
+        }
+    }
+    try expect(!std.mem.eql(u8, try savedNode(first, .hierarchy), try savedNode(first, .inspector)));
+    try expect(!std.mem.eql(u8, try savedNode(first, .scene), try savedNode(first, .console)));
+
+    var at = std.mem.splitScalar(u8, savedValue(first, "Assets", "Pos").?, ',');
+    const tab = m.Vec2{ .x = try std.fmt.parseFloat(f32, at.next().?) + 30, .y = try std.fmt.parseFloat(f32, at.next().?) + 8 };
+    r.tearOut(.{ .tab = tab, .drop = tab.add(.{ .x = 20, .y = 150 }) });
+    r.tearOut(.{ .tab = tab, .drop = tab.add(.{ .x = 20, .y = -300 }) });
+    const torn = try r.layoutText();
+    defer alloc.free(torn);
+    try expectEqual(@as(?[]const u8, null), savedValue(torn, "Assets", "DockId"));
+    try expectEqual(@as(?[]const u8, null), savedValue(torn, "Console", "DockId"));
+
+    try r.clickIn(&r.ed.menu_marks, "View");
+    try r.clickIn(&r.ed.menu_marks, "Reset layout");
+    const reset = try r.layoutText();
+    defer alloc.free(reset);
+    for (panels) |p| {
+        for (panels) |q| try expectEqual(std.mem.eql(u8, try savedNode(first, p), try savedNode(first, q)), std.mem.eql(u8, try savedNode(reset, p), try savedNode(reset, q)));
+        inline for (.{ "Pos", "Size" }) |key| {
+            const was = savedValue(first, p.title(), key);
+            const now = savedValue(reset, p.title(), key);
+            try expectEqual(was == null, now == null);
+            if (was) |w| try std.testing.expectEqualStrings(w, now.?);
+        }
+    }
+
+    c.igDestroyContext(r.ctx);
+    r.newContext();
+    c.igLoadIniSettingsFromMemory(reset.ptr, reset.len);
+    for (0..12) |_| r.frame();
+    const restarted = try r.layoutText();
+    defer alloc.free(restarted);
+    for (panels) |p| {
+        inline for (.{ "DockId", "Pos", "Size" }) |key| {
+            const was = savedValue(reset, p.title(), key);
+            const now = savedValue(restarted, p.title(), key);
+            try expectEqual(was == null, now == null);
+            if (was) |w| try std.testing.expectEqualStrings(w, now.?);
+        }
+    }
 }

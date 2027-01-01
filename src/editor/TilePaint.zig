@@ -338,7 +338,7 @@ pub fn toolbar(s: *TilePaint, ed: *Editor) void {
 /// tiles. A click on a tile makes it the picked tile and turns the brush on unless the line, the
 /// rectangle or the fill is. A hovered tile shows its index, name, value, collision and `walkable`.
 pub fn draw(s: *TilePaint, ed: *Editor) void {
-    if (!ed.beginPanel(.{ .panel = .tile_palette, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing, .bottom = .dock_in })) return;
+    if (!ed.beginPanel(.{ .panel = .tile_palette, .flags = c.ImGuiWindowFlags_NoFocusOnAppearing })) return;
     defer c.igEnd();
     s.marks.begin();
     c.igBeginDisabled(!ed.doc.editable());
