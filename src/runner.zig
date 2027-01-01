@@ -698,6 +698,7 @@ fn Runner(G: type) type {
             if (r.project.collisions.len > 0 and !r.collisions_checked) {
                 r.collisions_checked = true;
                 var colliders: usize = 0;
+                const own_host = comptime @hasDecl(G, "editorHost") or @hasDecl(G, "editorWorld");
                 inline for (if (@hasDecl(G, "components")) G.components else .{}) |T| {
                     if (comptime @hasDecl(T, "LayerType") and @hasDecl(T, "scene_name")) {
                         colliders += 1;
@@ -714,7 +715,7 @@ fn Runner(G: type) type {
                         }
                     }
                 }
-                if (colliders == 0) log.err(project_mod.file_name ++ ":{d}:{d}: warning: the file has .collisions, and the components of the game list no Collider2D or Collider3D to use them\n", .{ r.project.collisions[0].line, r.project.collisions[0].column });
+                if (colliders == 0 and !own_host) log.err(project_mod.file_name ++ ":{d}:{d}: warning: the file has .collisions, and the components of the game list no Collider2D or Collider3D to use them\n", .{ r.project.collisions[0].line, r.project.collisions[0].column });
             }
             for (paths) |name| {
                 const text = if (std.mem.eql(u8, name, r.tab.path)) r.tab.text else null;

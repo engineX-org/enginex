@@ -1,14 +1,16 @@
-//! Editor check of navigation (`--editor --editor-nav-check`, needs a window and a GPU). Bake
-//! navigation in the editor, sent to a folder below the shots, writes the bytes of the committed
-//! hero3d.navmesh and of its stamp and leaves the mesh up to date; the Scene view draws the mesh and
-//! the selected wolf's path, in edit mode once the wolf has a target and while the game runs, and the
-//! Game view draws neither. No file that git tracks is written. `--editor-nav-shots=<dir>` keeps
-//! the pictures there.
+//! Editor check of navigation (`--editor --editor-nav-check`, needs a window and a GPU). Project Settings
+//! has a box for each pair of the game's collision layers, which the editor reads from the game's own
+//! registry. Bake navigation in the editor, sent to a folder below the shots, writes the bytes of the
+//! committed hero3d.navmesh and of its stamp and leaves the mesh up to date; the Scene view draws the mesh
+//! and the selected wolf's path, in edit mode once the wolf has a target and while the game runs, and the
+//! Game view draws neither. No file that git tracks is written. `--editor-nav-shots=<dir>` keeps the
+//! pictures there.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
 
 const nav3d = e.nav3d;
+const Layer = @import("game.zig").Layer;
 const asset = "hero3d.navmesh";
 const navigation_id = 62;
 const wolf_id = 7;
@@ -117,6 +119,18 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
     const self: *Check = @ptrCast(@alignCast(ctx.?));
     if (self.play_frame != null) return afterPlay(self, s, frame);
     switch (frame) {
+        5 => s.showProjectSettings(.{ .on = true }),
+        8 => s.focusWindow("Project Settings"),
+        15 => {
+            for (std.enums.values(Layer)) |a| {
+                for (std.enums.values(Layer)) |b| {
+                    var kb: [64]u8 = undefined;
+                    const key = std.mem.print(&kb, "collide:{s}:{s}", .{ @tagName(a), @tagName(b) }) catch continue;
+                    if (s.projectSettingsRect(key) == null) self.fail("Project Settings has no box for the layers {s} and {s}", .{ @tagName(a), @tagName(b) });
+                }
+            }
+            s.showProjectSettings(.{ .on = false });
+        },
         20 => {
             s.hideGraphPanel();
             s.focusWindow("Scene");

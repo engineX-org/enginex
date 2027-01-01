@@ -79,7 +79,9 @@ the physics:
 
 `collisionMatrix` gives the same matrix type to `physics3d.install`. A game
 whose file has `.collisions` while its physics runs with another matrix, or
-with none, logs a warning with the file and the line when it starts.
+with none, logs a warning with the file and the line when it starts. A game
+that is its own editor host keeps its colliders in its own registry, so the
+runner does not warn it about a file with no collider.
 [2D physics](physics-2d.md) and [3D physics](physics-3d.md) describe bodies,
 colliders and the events of a touch.
 
@@ -118,8 +120,10 @@ touch, the panel adds the second layer to the row of the first in
 To part them, it takes each layer out of the row of the other, and a row left
 empty goes out of the file.
 
-A game with `Collider2D` and `Collider3D` in its components has one grid, since
-both physics read the same rows. The grid has the layers both enums have. A
+The panel takes the layers from the collider types in the scene registry the
+editor edits with, so a game that is its own editor host has the same grid. A
+game that registers `Collider2D` and `Collider3D` has one grid, since both
+physics read the same rows. The grid has the layers both enums have. A
 layer of the file that the game lacks is listed in red below the grid. The
 panel keeps its rows until Remove takes the layer out of the file.
 

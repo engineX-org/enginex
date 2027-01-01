@@ -1,4 +1,5 @@
 const app = @import("../app.zig");
+const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const ig = @import("ig.zig");
@@ -6,6 +7,9 @@ const input = @import("../input.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
 const physics2d = @import("../physics2d/physics2d.zig");
+const profile = @import("../profile.zig");
+const project = @import("../project.zig");
+const RunAssets = @import("../Assets.zig");
 const runner_editor = @import("../runner_editor.zig");
 const scene = @import("../scene/scene.zig");
 const std = @import("std");
@@ -13,6 +17,8 @@ const test_scratch = @import("../test_scratch.zig");
 const c = ig.c;
 const doc_mod = @import("doc.zig");
 const Editor = @import("Editor.zig");
+const host_mod = @import("host.zig");
+const physics3d = if (profile.has3d) @import("../physics3d/physics3d.zig") else struct {};
 
 const alloc = std.testing.allocator;
 const tick: f32 = 1.0 / 60.0;
@@ -39,34 +45,86 @@ const Game = struct {
     }
 };
 
+const OwnHost = struct {
+    world: ecs.World,
+    reg: *const scene.Registry,
+    prefabs: scene.Prefabs,
+    loaded: scene.LoadResult,
+    files: scene.LayeredSource,
+    gx: *gfx.Gfx,
+    run_assets: *RunAssets,
+    link: ecs.RunLink,
+    player_touches_world: bool = false,
+
+    fn load(g: *OwnHost, text: []const u8) !void {
+        g.world = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = &g.link });
+        const z = try scene.dupeZ(alloc, text);
+        defer alloc.free(z);
+        var diag: scene.Diag = .{};
+        g.loaded = try scene.loadBytes(&g.world, &g.prefabs, "scenes/one.scene", z, .{ .diag = &diag });
+    }
+
+    pub fn editorWorld(g: *OwnHost) *ecs.World {
+        return &g.world;
+    }
+    pub fn editorScene(g: *OwnHost) host_mod.SceneRefs {
+        return .{ .prefabs = &g.prefabs, .loaded = &g.loaded };
+    }
+    pub fn editorReload(g: *OwnHost, bytes: []const u8) void {
+        g.loaded.deinit();
+        g.world.deinit();
+        g.load(bytes) catch @panic("the editor handed over a scene that does not load");
+    }
+    pub fn editorFiles(g: *OwnHost) *scene.Source {
+        return &g.files.first;
+    }
+    pub fn editorCollisions(g: *OwnHost, rows: []const project.Collision) void {
+        const file: project.Project = .{ .collisions = rows };
+        g.player_touches_world = file.touches("player", "world");
+    }
+};
+
 const Rig = struct {
     h: app.Harness(Game),
+    own: ?*OwnHost = null,
     scratch: test_scratch.Scratch,
     ed: *Editor,
     ctx: *c.ImGuiContext,
 
-    fn open(o: struct { game_view: ?gfx.ViewPolicy = null }) !*Rig {
+    fn open(o: struct { game_view: ?gfx.ViewPolicy = null, own_host: ?*const scene.Registry = null }) !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
+        r.own = null;
         r.scratch = try test_scratch.Scratch.init();
         errdefer r.scratch.deinit();
         try r.scratch.write("project.zon", start_project);
         try r.scratch.write("scenes/one.scene", one_scene);
         try r.scratch.write("scenes/two.scene", two_scene);
-        r.h = try app.Harness(Game).init(alloc, .{
-            .name = "project-panel-test",
-            .files = &.{ .{ .path = "project.zon", .bytes = start_project }, .{ .path = "scenes/one.scene", .bytes = one_scene }, .{ .path = "scenes/two.scene", .bytes = two_scene } },
-            .assets = false,
-            .audio = false,
-        });
-        errdefer r.h.deinit();
-        if (o.game_view) |v| r.h.ctx.gfx.view_policy = v;
-        var eo = runner_editor.options(@TypeOf(r.h.r.*), Game, r.h.r);
-        eo.source_dir = r.scratch.path();
-        r.ed = try Editor.create(.{ .gpa = alloc, .config = eo, .gfx = r.h.ctx.gfx, .assets = r.h.ctx.assets });
+        if (o.own_host) |reg| {
+            const g = try alloc.create(OwnHost);
+            g.* = .{ .world = undefined, .reg = reg, .prefabs = undefined, .loaded = undefined, .files = .{ .first = scene.Source.none, .second = scene.Source.none }, .gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true }), .run_assets = try RunAssets.create(.{ .gpa = alloc }), .link = undefined };
+            g.link = .{ .gpa = alloc, .gfx = g.gx, .assets = g.run_assets };
+            g.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = reg, .source = g.files.source() });
+            g.prefabs.quiet = true;
+            try g.load(one_scene);
+            r.own = g;
+            r.ed = try Editor.create(.{ .gpa = alloc, .config = .{ .host = host_mod.Host.from(OwnHost, g), .scene_path = "scenes/one.scene", .source_dir = r.scratch.path() }, .gfx = g.gx, .assets = g.run_assets });
+        } else {
+            r.h = try app.Harness(Game).init(alloc, .{
+                .name = "project-panel-test",
+                .files = &.{ .{ .path = "project.zon", .bytes = start_project }, .{ .path = "scenes/one.scene", .bytes = one_scene }, .{ .path = "scenes/two.scene", .bytes = two_scene } },
+                .assets = false,
+                .audio = false,
+            });
+            errdefer r.h.deinit();
+            if (o.game_view) |v| r.h.ctx.gfx.view_policy = v;
+            var eo = runner_editor.options(@TypeOf(r.h.r.*), Game, r.h.r);
+            eo.source_dir = r.scratch.path();
+            r.ed = try Editor.create(.{ .gpa = alloc, .config = eo, .gfx = r.h.ctx.gfx, .assets = r.h.ctx.assets });
+        }
         r.ed.dpi_override = 1;
         r.ed.panels.insert(.project_settings);
-        r.ed.doc = doc_mod.Doc.init(alloc, eo.host.?, .{ .scene_path = eo.scene_path, .source_dir = r.scratch.path(), .console = &r.ed.console });
+        r.ed.doc = doc_mod.Doc.init(alloc, r.ed.opts.boundHost(), .{ .scene_path = r.ed.opts.scene_path, .source_dir = r.scratch.path(), .console = &r.ed.console });
         r.ed.assets.scan(r.ed);
         r.ctx = c.igCreateContext(null).?;
         const io = ig.io();
@@ -88,7 +146,15 @@ const Rig = struct {
         r.ed.items.deinit(alloc);
         r.ed.tabs.deinit(alloc);
         r.ed.destroy();
-        r.h.deinit();
+        if (r.own) |g| {
+            g.loaded.deinit();
+            g.world.deinit();
+            g.link.deinit();
+            g.run_assets.destroy();
+            g.gx.destroy();
+            g.prefabs.deinit();
+            alloc.destroy(g);
+        } else r.h.deinit();
         r.scratch.deinit();
         alloc.destroy(r);
     }
@@ -377,11 +443,31 @@ test "editor: project: the panel names a layer of project.zon that the game lack
     try r.scratch.expectFile("project.zon", with_enemy);
 }
 
-test "editor: project: a game with 2D and 3D colliders has one grid, of the layers both collider types have" {
-    const r = try Rig.open(.{});
+test "editor: project: a game that is its own editor host and registers a Collider3D has the grid of its layers, and a tick writes project.zon and gives the game the row" {
+    if (comptime !profile.has3d) return error.SkipZigTest;
+    const reg = scene.Registry.init(.{physics3d.Layers(Layer).Collider3D});
+    const r = try Rig.open(.{ .own_host = &reg });
     defer r.close();
     const ui = &r.ed.project_settings;
-    r.ed.opts.collider_layers = &.{ .{ .collider = "Collider2D", .layers = &.{ "world", "player", "pickup" } }, .{ .collider = "Collider3D", .layers = &.{ "world", "player", "ghost" } } };
+    inline for (.{ "world", "player", "pickup" }) |a| {
+        inline for (.{ "world", "player", "pickup" }) |b| try std.testing.expect(ui.w.rect("collide:" ++ a ++ ":" ++ b) != null);
+    }
+    try std.testing.expect(!r.own.?.player_touches_world);
+    try r.click("collide:player:world");
+    try r.scratch.expectFile("project.zon", collisionsFile("        .player = .{ .world },\n"));
+    try std.testing.expect(r.own.?.player_touches_world);
+    try r.ed.doc.undo();
+    r.settle();
+    try r.scratch.expectFile("project.zon", start_project);
+    try std.testing.expect(!r.own.?.player_touches_world);
+}
+
+test "editor: project: a game with 2D and 3D colliders has one grid, of the layers both collider types have" {
+    if (comptime !profile.has3d) return error.SkipZigTest;
+    const reg = scene.Registry.init(.{ physics2d.Layers(Layer).Collider2D, physics3d.Layers(enum { world, player, ghost }).Collider3D });
+    const r = try Rig.open(.{ .own_host = &reg });
+    defer r.close();
+    const ui = &r.ed.project_settings;
     try r.scratch.write("project.zon", ".{ .version = 1, .collisions = .{ .player = .{ .world, .pickup } } }\n");
     ui.reset();
     r.settle();

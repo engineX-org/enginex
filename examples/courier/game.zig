@@ -182,6 +182,7 @@ pub const Game = struct {
     pub const editorFiles = editor_support.files;
     pub const editorFinalize = editor_support.finalize;
     pub const editorPlay = editor_support.play;
+    pub const editorCollisions = editor_support.collisions;
     pub const editorShapes = editor_support.shapes;
     pub const editorData = editor_support.data;
     pub const editorDataChanged = editor_support.dataChanged;
@@ -196,7 +197,7 @@ pub const Game = struct {
         // Characters are moved by the physics layer in `.post_update`. Box2D
         // has a few dozen bodies
         // here, so it steps on the calling thread.
-        physics2d.install(&g.world, .{ .layers = comps.matrix(), .gravity = v2(0, 0), .workers = 1 });
+        physics2d.install(&g.world, .{ .layers = session.layers, .gravity = v2(0, 0), .workers = 1 });
         g.world.insertResource(GameRef{ .g = g });
         systems.install(&g.world);
         g.scenes = scene_types.Scenes.init();

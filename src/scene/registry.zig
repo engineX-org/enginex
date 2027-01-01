@@ -88,6 +88,9 @@ pub const Entry = struct {
     dims: profile.Dims,
     /// `scene_group` of the type: the heading of its list in Add component. A type without one is the game's own and is in `own_group`.
     group: []const u8,
+    /// The tags of the `LayerType` of a collider type, the enum the game makes it with, in the order of the enum.
+    /// Empty for every other type.
+    collision_layers: []const []const u8,
     needs: Needs,
 
     componentId: *const fn () u16,
@@ -243,6 +246,7 @@ fn makeEntry(T: type) Entry {
             .derives = deriveList(T),
             .dims = if (@hasDecl(T, "scene_dims")) T.scene_dims else .any,
             .group = if (@hasDecl(T, "scene_group")) T.scene_group else own_group,
+            .collision_layers = if (@hasDecl(T, "LayerType")) @typeInfo(T.LayerType).@"enum".field_names else &.{},
             .needs = needsOf(T),
             .componentId = th.id,
             .initDefault = th.initDefault,

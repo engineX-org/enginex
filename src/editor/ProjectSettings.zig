@@ -73,10 +73,10 @@ pub fn sync(ui: *Ui, ed: *Editor) void {
     const known = known_state.allocator();
     var rows: std.ArrayList(project.Collision) = .empty;
     for (read.collisions) |row| {
-        if (lackedBy(ed.opts.collider_layers, row.layer) != .all_have) continue;
+        if (lackedBy(ed.doc.reg, row.layer) != .all_have) continue;
         var with: std.ArrayList([]const u8) = .empty;
         for (row.with) |name| {
-            if (lackedBy(ed.opts.collider_layers, name) == .all_have) with.append(known, name) catch return;
+            if (lackedBy(ed.doc.reg, name) == .all_have) with.append(known, name) catch return;
         }
         rows.append(known, .{ .layer = row.layer, .with = with.items, .line = row.line, .column = row.column }) catch return;
     }
@@ -273,14 +273,15 @@ fn actionRow(ui: *Ui, o: struct { name: []const u8, known: bool, out: *?ActionEd
     }
 }
 
-fn lackedBy(sets: []const state.ColliderLayers, name: []const u8) union(enum) { all_have, none_have, lacked_by: []const u8 } {
+fn lackedBy(reg: *const scene.Registry, name: []const u8) union(enum) { all_have, none_have, lacked_by: []const u8 } {
     var lacking: ?[]const u8 = null;
     var having: usize = 0;
-    for (sets) |one| {
-        for (one.layers) |layer| {
+    for (reg.entries) |*one| {
+        if (one.collision_layers.len == 0) continue;
+        for (one.collision_layers) |layer| {
             if (std.mem.eql(u8, layer, name)) break;
         } else {
-            lacking = one.collider;
+            lacking = one.name;
             continue;
         }
         having += 1;
@@ -369,23 +370,31 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
     }
 
     c.igSeparatorText("Collision layers");
-    const sets = ed.opts.collider_layers;
+    const reg = ed.doc.reg;
+    var first: ?*const scene.Entry = null;
+    var second: ?*const scene.Entry = null;
     var layers: [physics_layers.max_layers][]const u8 = undefined;
     var layer_n: usize = 0;
     var uneven = false;
-    if (sets.len > 0) for (sets[0].layers) |name| {
-        if (lackedBy(sets, name) == .all_have and layer_n < layers.len) {
-            layers[layer_n] = name;
-            layer_n += 1;
-        } else uneven = true;
-    };
-    for (sets[@min(1, sets.len)..]) |one| uneven = uneven or one.layers.len != layer_n;
-    if (sets.len == 0) {
-        c.igTextDisabled("The components of the game list no Collider2D or Collider3D.");
-    } else if (sets.len == 1) {
-        ig.textf("The layers of {s}. Two layers with a tick touch.", .{sets[0].collider});
+    for (reg.entries) |*one| {
+        if (one.collision_layers.len == 0) continue;
+        if (first == null) {
+            first = one;
+            for (one.collision_layers) |name| {
+                if (lackedBy(reg, name) == .all_have and layer_n < layers.len) {
+                    layers[layer_n] = name;
+                    layer_n += 1;
+                } else uneven = true;
+            }
+        } else if (second == null) second = one;
+        uneven = uneven or one.collision_layers.len != layer_n;
+    }
+    if (first == null) {
+        c.igTextDisabled("The game registers no Collider2D or Collider3D.");
+    } else if (second == null) {
+        ig.textf("The layers of {s}. Two layers with a tick touch.", .{first.?.name});
     } else {
-        ig.textf("The layers of {s} and {s}, which share the rows of the file. Two layers with a tick touch.", .{ sets[0].collider, sets[1].collider });
+        ig.textf("The layers of {s} and {s}, which share the rows of the file. Two layers with a tick touch.", .{ first.?.name, second.?.name });
         if (uneven) c.igTextDisabled("A layer that one of them lacks is not in the grid: a row of the file names layers both have.");
     }
     var collision_edit: ?struct { a: []const u8, b: []const u8, touch: bool } = null;
@@ -418,7 +427,7 @@ pub fn draw(ui: *Ui, ed: *Editor) void {
     for (ui.value.collisions) |row| {
         for (0..row.with.len + 1) |k| {
             const name = if (k == 0) row.layer else row.with[k - 1];
-            const lacking = lackedBy(sets, name);
+            const lacking = lackedBy(reg, name);
             if (lacking == .all_have) continue;
             const seen = for (noted[0..noted_n]) |before| {
                 if (std.mem.eql(u8, before, name)) break true;

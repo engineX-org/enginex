@@ -7,7 +7,8 @@ A skinned hero runs, jumps, dashes and swings a sword. A wolf patrols, chases
 along the baked navigation mesh around walls and props, leaps and bites.
 Crystals are physics sensors counted on the HUD. Props have
 colliders made from their models. The orbit camera keeps out of walls. The
-level is `hero3d.scene`, with prefabs in `prefabs/`, so it is data.
+level is `hero3d.scene`, with prefabs in `prefabs/`, so it is data. The
+collision layers that touch are in `project.zon`.
 
 ## Run
 

@@ -37,7 +37,7 @@ request.
 | `test-editor` | Only the editor tests (the document and its commands, no window) |
 | `test-flags` | Every example rejects an unknown flag with exit code 2 |
 | `test-hero3d` | Scene, editor ids, navigation, selftest and autopilot determinism of the 3D example |
-| `test-hero3d-editor-nav` | Editor check of navigation on hero3d: bake, overlay, agent path (window and GPU) |
+| `test-hero3d-editor-nav` | Editor check of hero3d: the collision grid of Project Settings, and navigation: bake, overlay, agent path (window and GPU) |
 | `test-hero3d-golden` | hero3d autopilot hashes against the values pinned in examples/hero3d/pins.zig (assets/3d) |
 | `test-hero3d-live` | Check of the loading frame and a real-time run of hero3d (window and GPU) |
 | `test-hero3d-render` | Rendered check of hero3d: the drawn run gives the pinned hashes, and a real-time run loads (window and GPU) |

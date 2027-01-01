@@ -130,6 +130,17 @@ pub const Session = struct {
         ig.c.igSetWindowFocusStr(title.ptr);
     }
 
+    /// Opens or closes the Project Settings panel. It draws once it is open and has the focus (`focusWindow`).
+    pub fn showProjectSettings(s: Session, o: struct { on: bool }) void {
+        if (o.on) s.ed.panels.insert(.project_settings) else s.ed.panels.remove(.project_settings);
+    }
+
+    /// Where the Project Settings panel drew the widget `widget` last frame, in ImGui points (x, y, w, h), or null.
+    /// The box of two collision layers is "collide:<layer>:<layer>".
+    pub fn projectSettingsRect(s: Session, widget: []const u8) ?[4]f32 {
+        return s.ed.project_settings.w.rect(widget);
+    }
+
     /// Opens the right-click menu of the Hierarchy row of `sid`, with its Open scene submenu open or not.
     pub fn openRowMenu(s: Session, o: struct { sid: u32, submenu: bool }) void {
         s.ed.hierarchy.script_menu = o.sid;

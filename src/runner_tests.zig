@@ -2,6 +2,7 @@ const anim = @import("anim/anim.zig");
 const app = @import("app.zig");
 const camera2d = @import("camera2d/camera2d.zig");
 const ecs = @import("ecs/ecs.zig");
+const editor_host = @import("editor/host.zig");
 const gfx = @import("gfx.zig");
 const input = @import("input.zig");
 const log = @import("log.zig");
@@ -770,7 +771,28 @@ const CodeMatrixGame = struct {
     }
 };
 
-test "project: a game whose file has collisions and whose physics has another matrix, or that has no collider, starts with one warning that names the file" {
+const OwnHostGame = struct {
+    world: ecs.World = undefined,
+    prefabs: scene.Prefabs = undefined,
+    loaded: scene.LoadResult = undefined,
+    files: scene.Source = scene.Source.none,
+    reloads: u32 = 0,
+
+    pub fn editorWorld(g: *OwnHostGame) *ecs.World {
+        return &g.world;
+    }
+    pub fn editorScene(g: *OwnHostGame) editor_host.SceneRefs {
+        return .{ .prefabs = &g.prefabs, .loaded = &g.loaded };
+    }
+    pub fn editorReload(g: *OwnHostGame, _: []const u8) void {
+        g.reloads += 1;
+    }
+    pub fn editorFiles(g: *OwnHostGame) *scene.Source {
+        return &g.files;
+    }
+};
+
+test "project: a game whose file has collisions and whose physics has another matrix, or that has no collider, starts with one warning that names the file, and a game that is its own editor host with none" {
     const files: []const scene.EmbeddedFile = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\",\n .collisions = .{ .player = .{.pickup} } }" }, .{ .path = "main.scene", .bytes = touch_scene } };
     log.expectErr(.{ .contains = "project.zon:2:20: warning: the game does not give the .collisions of the file to the physics of Collider2D" });
     var coded = try app.Harness(CodeMatrixGame).init(std.testing.allocator, .{ .name = "touch-test", .files = files, .assets = false, .audio = false });
@@ -783,6 +805,11 @@ test "project: a game whose file has collisions and whose physics has another ma
     var none = try app.Harness(ProjectGame).init(std.testing.allocator, .{ .name = "project-test", .files = &.{ files[0], .{ .path = "main.scene", .bytes = one_entity } }, .assets = false, .audio = false });
     none.deinit();
     try std.testing.expect(log.endExpectedErr());
+
+    log.expectErr(.{});
+    var own = try app.Harness(OwnHostGame).init(std.testing.allocator, .{ .name = "own-host-test", .files = &.{.{ .path = "project.zon", .bytes = ".{ .version = 1, .collisions = .{ .player = .{.pickup} } }" }}, .assets = false, .audio = false });
+    own.deinit();
+    try std.testing.expect(!log.endExpectedErr());
 
     log.expectErr(.{});
     var fitting = try app.Harness(TouchGame).init(std.testing.allocator, .{ .name = "touch-test", .files = files, .assets = false, .audio = false });

@@ -547,6 +547,8 @@ pub const Options = struct {
     /// Files read ahead of the sim's own: the editor's, through the game's `editorFiles` slot.
     files: scene.Source = scene.Source.none,
     wolf_nav: bool = true,
+    /// Which layers touch. Null: the rows of the `project.zon` built into the program, for a caller without `ctx.project`.
+    layers: ?L.Matrix = null,
 };
 
 pub fn initRegistry() scene.Registry {
@@ -588,6 +590,13 @@ pub const Sim = struct {
 
     /// Heap allocated: the world and the physics system point into themselves.
     pub fn create(gpa: std.mem.Allocator, opt: Options) !*Sim {
+        const layers = opt.layers orelse blk: {
+            var arena = std.heap.ArenaAllocator.init(gpa);
+            defer arena.deinit();
+            var diag: scene.Diag = .{};
+            const file = try e.project.Project.parse(.{ .gpa = gpa, .arena = arena.allocator(), .text = @embedFile("project.zon"), .diag = &diag });
+            break :blk try file.collisionMatrix(Layer);
+        };
         const s = try gpa.create(Sim);
         errdefer gpa.destroy(s);
         s.world = try ecs.World.init(.{ .gpa = gpa, .threads = opt.workers, .link = opt.link });
@@ -597,12 +606,8 @@ pub const Sim = struct {
         s.edited = .{ .first = opt.files, .second = s.layered.source() };
         s.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = opt.registry, .source = s.edited.source() });
 
-        var mx = L.Matrix.none();
-        mx.collide(.player, .world);
-        mx.collide(.enemy, .world);
-        mx.collide(.player, .pickup);
         const w = &s.world;
-        p3.install(w, .{ .layers = mx, .camera_layers = L.mask(&.{.world}), .workers = if (opt.workers) |n| n else null });
+        p3.install(w, .{ .layers = layers, .camera_layers = L.mask(&.{.world}), .workers = if (opt.workers) |n| n else null });
         c3.install(w);
         p3.installCameraCollision(w);
         render3d.install(w);
