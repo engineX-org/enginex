@@ -1,0 +1,21 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 640, 352 } },
+                .Camera2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "wide tiles",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 4, 4 } },
+                .TileMap2D = .{ .tile_set = "tiles/wide.tileset", .columns = 4, .rows = 2, .cells = "0 0r 1h 1r3 0hr 1r2 2 3hr3" },
+            },
+        },
+    },
+}

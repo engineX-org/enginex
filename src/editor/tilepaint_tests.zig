@@ -638,3 +638,122 @@ test "editor: the collision_layer of a TileMap2D is picked from the layers of th
     try doc.setField(room_id, "TileMap2D", "collision_layer", "walls");
     try expectEqual(@as(usize, 1), problems.of(r));
 }
+
+fn openBlocks() !*Rig {
+    const r = try Rig.openWith(.{
+        .text = tile_scene,
+        .files = &.{.{ "assets/t.tileset", ".{ .version = 1, .atlas = \"tiles.png\", .tile_size = .{ 8, 8 } }" }},
+        .textures_without_file = &.{.{ .path = "tiles.png", .image = .{ .w = 4 * tile_px, .h = 2 * tile_px } }},
+    });
+    r.ed.doc.select(room_id);
+    r.settle();
+    return r;
+}
+
+fn pickBlock(r: *Rig, from: u16, to: u16) !void {
+    r.settle();
+    var kb: [16]u8 = undefined;
+    const a = r.ed.tile_paint.marks.rect(try std.mem.print(&kb, "tile:{d}", .{from})) orelse return error.TestUnexpectedResult;
+    const b = r.ed.tile_paint.marks.rect(try std.mem.print(&kb, "tile:{d}", .{to})) orelse return error.TestUnexpectedResult;
+    stroke(r, .{ .x = a[0] + a[2] * 0.5, .y = a[1] + a[3] * 0.5 }, .{ .x = b[0] + b[2] * 0.5, .y = b[1] + b[3] * 0.5 });
+    r.settle();
+}
+
+test "editor: a drag over 2 by 2 tiles of the Tile Palette picks them as a block, a brush click paints its 4 cells in one undo step, a brush drag repeats the block side by side, the rectangle repeats it from the cell of the press, and the fill repeats it over the joined cells" {
+    const r = try openBlocks();
+    defer r.close();
+    const doc = &r.ed.doc;
+
+    try pickBlock(r, 0, 5);
+    try expectEqual(@as(u16, 0), r.ed.tile_paint.tile);
+    try expectEqual([2]u16{ 2, 2 }, r.ed.tile_paint.block);
+    try expectEqual(@as(?TilePaint.Tool, .brush), r.ed.tile_paint.tool);
+
+    stroke(r, at(r, 1, 1), at(r, 1, 1));
+    try expectCells(r, "....../.01.../.45.../......");
+    try expectEqual(@as(usize, 1), doc.undo_stack.items.len);
+    try doc.undo();
+    try expectCells(r, blank);
+    try expect(!doc.canUndo());
+
+    stroke(r, at(r, 0, 0), at(r, 3, 0));
+    try expectCells(r, "0101../4545../....../......");
+    try expectEqual(@as(usize, 1), doc.undo_stack.items.len);
+
+    r.press(c.ImGuiKey_U);
+    stroke(r, at(r, 5, 3), at(r, 1, 2));
+    try expectCells(r, "0101../4545../.45454/.01010");
+    try expectEqual(@as(usize, 2), doc.undo_stack.items.len);
+
+    r.mouseTo(at(r, 0, 2));
+    r.press(c.ImGuiKey_G);
+    stroke(r, at(r, 0, 2), at(r, 0, 2));
+    try expectCells(r, "0101../4545../045454/401010");
+    try expectEqual(@as(usize, 3), doc.undo_stack.items.len);
+
+    try pickBlock(r, 6, 6);
+    try expectEqual([2]u16{ 1, 1 }, r.ed.tile_paint.block);
+    try expectEqual(@as(u16, 6), r.ed.tile_paint.tile);
+}
+
+test "editor: the flip key and the turn key flip and turn the picked block, the cells it paints hold each tile flipped and turned, the saved scene writes them with h and r, the line repeats a block a block apart, the pick tool takes a cell as it is, and a new pick in the palette is plain again" {
+    const r = try openBlocks();
+    defer r.close();
+    const doc = &r.ed.doc;
+    const Orient = tilemap2d.Orient;
+
+    try pickBlock(r, 0, 1);
+    try expectEqual([2]u16{ 2, 1 }, r.ed.tile_paint.block);
+    var nb: [160]u8 = undefined;
+    try expect(std.mem.find(u8, r.ed.tile_paint.note(&nb), "X flips, Z turns") != null);
+
+    r.press(c.ImGuiKey_X);
+    try expectEqual(Orient{ .flip = true }, r.ed.tile_paint.orient);
+    stroke(r, at(r, 0, 0), at(r, 0, 0));
+    try expectCells(r, "10..../....../....../......");
+    try expectEqual(Orient{ .flip = true }, room(r).orient(0, 0));
+    try expectEqual(Orient{ .flip = true }, room(r).orient(1, 0));
+
+    r.press(c.ImGuiKey_Z);
+    try expectEqual(Orient{ .flip = true, .turns = 1 }, r.ed.tile_paint.orient);
+    stroke(r, at(r, 3, 0), at(r, 3, 0));
+    try expectCells(r, "10.1../...0../....../......");
+    try expectEqual(Orient{ .flip = true, .turns = 1 }, room(r).orient(3, 1));
+
+    try pickBlock(r, 2, 2);
+    try expectEqual(Orient{}, r.ed.tile_paint.orient);
+    r.press(c.ImGuiKey_Z);
+    stroke(r, at(r, 5, 0), at(r, 5, 0));
+    try expectEqual(Orient{ .turns = 1 }, room(r).orient(5, 0));
+
+    try pickBlock(r, 4, 5);
+    r.press(c.ImGuiKey_L);
+    stroke(r, at(r, 0, 3), at(r, 5, 3));
+    try expectCells(r, "10.1.2/...0../....../454545");
+    try expectEqualStrings("Tile line", doc.undoLabel().?);
+    try expectEqual(@as(usize, 4), doc.undo_stack.items.len);
+
+    const saved = try doc.sceneBytes();
+    defer std.testing.allocator.free(saved);
+    try expect(std.mem.find(u8, saved, ".cells = \"1h 0h . 1hr . 2r .*3 0hr .*8 4 5 4 5 4 5\"") != null);
+
+    r.press(c.ImGuiKey_I);
+    r.click(at(r, 3, 1));
+    try expectEqual(@as(u16, 0), r.ed.tile_paint.tile);
+    try expectEqual([2]u16{ 1, 1 }, r.ed.tile_paint.block);
+    try expectEqual(Orient{ .flip = true, .turns = 1 }, r.ed.tile_paint.orient);
+    stroke(r, at(r, 0, 2), at(r, 0, 2));
+    try expectEqual(Orient{ .flip = true, .turns = 1 }, room(r).orient(0, 2));
+
+    try doc.undo();
+    try doc.undo();
+    try expectCells(r, "10.1.2/...0../....../......");
+    try doc.redo();
+    try expectEqual(Orient{}, room(r).orient(0, 3));
+    try doc.undo();
+    try doc.undo();
+    try doc.undo();
+    try doc.undo();
+    try expectCells(r, blank);
+    try expectEqual(Orient{}, room(r).orient(0, 0));
+}

@@ -723,7 +723,7 @@ The editor offers it only in 2D games.
 | `tile_set` | string | `""` | The `.tileset` file below the asset root. |
 | `columns` | u32 | `0` | Cells in a row. Changing it, or `rows`, keeps each cell inside both sizes, as `Map.resize` does. |
 | `rows` | u32 | `0` | Rows of cells. |
-| `cells` | string | `""` | The cells, row by row from the top left, as a scene file holds them: tokens split by spaces, each a tile index or `.` for an empty cell, with `*n` after it for n cells in a row of the same (`.*12 3*4 . 7`). Cells the text leaves out are empty. Change cells through `Map`; this text follows them when the scene is saved. |
+| `cells` | string | `""` | The cells, row by row from the top left, as a scene file holds them: tokens split by spaces, each a tile index or `.` for an empty cell, with `*n` after it for n cells in a row of the same (`.*12 3*4 . 7`). After an index, `h` flips the tile left to right and `r`, `r2` or `r3` turns it by quarter turns clockwise (`7h`, `7r*3`, `7hr2`): see `Orient`. Cells the text leaves out are empty. Change cells through `Map`; this text follows them when the scene is saved. |
 | `modulate` | Color | `.{ 1, 1, 1 }` | Multiplies the colour of the texels. |
 | `z` | i32 | `0` | Draw order within the layer, as for a `Sprite2D`: higher is in front, equal `z` in scene order. |
 | `layer` | string | `"world"` | The render graph layer the map draws into. |

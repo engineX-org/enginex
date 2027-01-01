@@ -55,6 +55,47 @@ pub const empty: u16 = std.math.maxInt(u16);
 /// ask about and holds `empty`.
 pub const Cell = struct { x: i32, y: i32 };
 
+/// How a tile sits in its cell: mirrored left to right or not, then turned by quarter turns. A scene file
+/// writes it after the tile index: `h` for the flip, then `r`, `r2` or `r3` for the turns (`12hr`).
+pub const Orient = packed struct(u8) {
+    /// The tile is mirrored left to right, before the turns.
+    flip: bool = false,
+    /// Quarter turns clockwise.
+    turns: u2 = 0,
+    unused: u5 = 0,
+
+    pub fn plain(o: Orient) bool {
+        return !o.flip and o.turns == 0;
+    }
+
+    /// Where the rectangle `r` of the tile is in the cell, both in tile units inside `.{ 0, 0, 1, 1 }`. A
+    /// tile that is not square is stretched to the cell by a quarter turn, and `r` with it.
+    pub fn apply(o: Orient, r: Rect) Rect {
+        var out = r;
+        if (o.flip) out.pos.x = 1 - r.pos.x - r.size.x;
+        for (0..o.turns) |_| out = .{ .pos = v2(1 - out.pos.y - out.size.y, out.pos.x), .size = v2(out.size.y, out.size.x) };
+        return out;
+    }
+
+    /// The point of the tile that the point `p` of the cell shows, both in tile units: what `apply` undoes.
+    pub fn source(o: Orient, p: Vec2) Vec2 {
+        var out = p;
+        for (0..o.turns) |_| out = v2(out.y, 1 - out.x);
+        if (o.flip) out.x = 1 - out.x;
+        return out;
+    }
+
+    /// The orientation after one more mirror left to right, of the cell as it is now.
+    pub fn flipped(o: Orient) Orient {
+        return .{ .flip = !o.flip, .turns = 0 -% o.turns };
+    }
+
+    /// The orientation after one more quarter turn clockwise.
+    pub fn turned(o: Orient) Orient {
+        return .{ .flip = o.flip, .turns = o.turns +% 1 };
+    }
+};
+
 /// What of a tile blocks bodies.
 pub const Collision = union(enum) {
     none,
@@ -543,6 +584,8 @@ pub const TileMap2D = struct {
     rows: u32 = 0,
     /// The cells, row by row from the top left, as a scene file holds them: tokens split by spaces, each a
     /// tile index or `.` for an empty cell, with `*n` after it for n cells in a row of the same (`.*12 3*4 . 7`).
+    /// After an index, `h` flips the tile left to right and `r`, `r2` or `r3` turns it by quarter turns
+    /// clockwise (`7h`, `7r*3`, `7hr2`): see `Orient`.
     /// Cells the text leaves out are empty. Change cells through `Map`; this text follows them when the
     /// scene is saved.
     cells: []const u8 = "",
@@ -578,7 +621,7 @@ pub const TileMap2D = struct {
         grids.ready(g, t);
         if (!g.stale) return;
         var out: std.Io.Writer.Allocating = .init(gpa);
-        encode(g.cells, &out.writer) catch @panic("oom");
+        encode(.{ .cells = g.cells, .orients = g.orients, .w = &out.writer }) catch @panic("oom");
         const text = out.toOwnedSlice() catch @panic("oom");
         grids.retire(g.text);
         g.text = text;
@@ -618,7 +661,11 @@ pub const Grids = struct {
 
     pub const Grid = struct {
         entity: ecs.Entity,
+        /// The tile of each cell, row by row. Read it, and change it through `Map`; `replace` swaps the
+        /// slice together with `orients`.
         cells: []u16 = &.{},
+        /// The orientation of each cell, or empty while every cell is plain. Never another length.
+        orients: []Orient = &.{},
         columns: u32 = 0,
         rows: u32 = 0,
         text: []u8 = &.{},
@@ -628,6 +675,37 @@ pub const Grids = struct {
         fn changed(g: *Grid) void {
             g.stale = true;
             g.version +%= 1;
+        }
+
+        /// Makes the grid `columns` x `rows` cells that hold `cells` and `orients`, which the grid owns from
+        /// then on, and frees what it held. `cells` has a tile for each cell, and `orients` an orientation
+        /// for each or none at all. The one place that assigns the two slices, so they never differ in length.
+        fn replace(g: *Grid, o: struct { columns: u32, rows: u32, cells: []u16, orients: []Orient }) void {
+            std.debug.assert(o.cells.len == @as(usize, o.columns) * o.rows);
+            std.debug.assert(o.orients.len == 0 or o.orients.len == o.cells.len);
+            gpa.free(g.cells);
+            gpa.free(g.orients);
+            g.cells = o.cells;
+            g.orients = o.orients;
+            g.columns = o.columns;
+            g.rows = o.rows;
+        }
+
+        fn orientAt(g: *const Grid, i: usize) Orient {
+            return if (g.orients.len == 0) .{} else g.orients[i];
+        }
+
+        fn put(g: *Grid, i: usize, tile: u16, orient: Orient) void {
+            const to: Orient = if (tile == empty) .{} else orient;
+            if (g.cells[i] == tile and g.orientAt(i) == to) return;
+            if (g.orients.len == 0 and !to.plain()) {
+                const orients = gpa.alloc(Orient, g.cells.len) catch @panic("oom");
+                @memset(orients, .{});
+                g.orients = orients;
+            }
+            g.cells[i] = tile;
+            if (g.orients.len != 0) g.orients[i] = to;
+            g.changed();
         }
     };
 
@@ -641,6 +719,7 @@ pub const Grids = struct {
         var it = s.grids.valueIterator();
         while (it.next()) |g| {
             gpa.free(g.*.cells);
+            gpa.free(g.*.orients);
             gpa.free(g.*.text);
             gpa.destroy(g.*);
         }
@@ -717,40 +796,48 @@ pub const Grids = struct {
     fn load(s: *Grids, g: *Grid, map: *TileMap2D) void {
         const n = @as(usize, map.columns) * map.rows;
         const cells = gpa.alloc(u16, n) catch @panic("oom");
+        var orients: []Orient = &.{};
         const from = s.copiedFrom(g, map.cells);
         if (from) |src| {
             @memset(cells, empty);
+            if (src.orients.len != 0) {
+                orients = gpa.alloc(Orient, n) catch @panic("oom");
+                @memset(orients, .{});
+            }
             for (0..@min(map.rows, src.rows)) |y| {
-                for (0..@min(map.columns, src.columns)) |x| cells[y * map.columns + x] = src.cells[y * src.columns + x];
+                for (0..@min(map.columns, src.columns)) |x| {
+                    cells[y * map.columns + x] = src.cells[y * src.columns + x];
+                    if (orients.len != 0) orients[y * map.columns + x] = src.orients[y * src.columns + x];
+                }
             }
         } else {
             var diag: scene.Diag = .{};
-            decode(map.cells, cells, &diag) catch {
+            decode(.{ .text = map.cells, .cells = cells, .orients = &orients, .diag = &diag }) catch {
                 log.err("tilemap2d: the cells of a {d} x {d} map of {s}: {s}\n", .{ map.columns, map.rows, map.tile_set, diag.message() });
             };
         }
         const text = gpa.dupe(u8, map.cells) catch @panic("oom");
-        gpa.free(g.cells);
         s.retire(g.text);
-        g.cells = cells;
+        g.replace(.{ .columns = map.columns, .rows = map.rows, .cells = cells, .orients = orients });
         g.text = text;
-        g.columns = map.columns;
-        g.rows = map.rows;
         map.cells = text;
         g.version +%= 1;
         g.stale = if (from) |src| src.stale else false;
     }
 
     fn regrid(g: *Grid, map: *TileMap2D, columns: u32, rows: u32) void {
-        const cells = gpa.alloc(u16, @as(usize, columns) * rows) catch @panic("oom");
+        const n = @as(usize, columns) * rows;
+        const cells = gpa.alloc(u16, n) catch @panic("oom");
         @memset(cells, empty);
+        const orients: []Orient = if (g.orients.len == 0) &.{} else gpa.alloc(Orient, n) catch @panic("oom");
+        @memset(orients, .{});
         for (0..@min(rows, g.rows)) |y| {
-            for (0..@min(columns, g.columns)) |x| cells[y * columns + x] = g.cells[y * g.columns + x];
+            for (0..@min(columns, g.columns)) |x| {
+                cells[y * columns + x] = g.cells[y * g.columns + x];
+                if (orients.len != 0) orients[y * columns + x] = g.orients[y * g.columns + x];
+            }
         }
-        gpa.free(g.cells);
-        g.cells = cells;
-        g.columns = columns;
-        g.rows = rows;
+        g.replace(.{ .columns = columns, .rows = rows, .cells = cells, .orients = orients });
         map.columns = columns;
         map.rows = rows;
         g.changed();
@@ -767,6 +854,7 @@ pub const Grids = struct {
         for (gone.items) |k| {
             const g = s.grids.fetchRemove(k).?.value;
             gpa.free(g.cells);
+            gpa.free(g.orients);
             s.retire(g.text);
             gpa.destroy(g);
         }
@@ -804,16 +892,27 @@ pub const Map = struct {
         return mp.grid.cells[mp.index(x, y)];
     }
 
-    /// Puts the tile `value` (or `empty`) in cell (x, y). A cell outside the map is left alone.
-    pub fn set(mp: Map, x: i32, y: i32, value: u16) void {
-        if (!mp.contains(.{ .x = x, .y = y })) return;
-        const at = &mp.grid.cells[mp.index(x, y)];
-        if (at.* == value) return;
-        at.* = value;
-        mp.grid.changed();
+    /// How the tile of cell (x, y) sits in it. Plain for an empty cell and a cell outside the map.
+    pub fn orient(mp: Map, x: i32, y: i32) Orient {
+        if (!mp.contains(.{ .x = x, .y = y })) return .{};
+        return mp.grid.orientAt(mp.index(x, y));
     }
 
-    /// Puts `tile` in the `w` x `h` cells whose top left is (x, y), the part inside the map.
+    /// Puts the tile `value` (or `empty`) in cell (x, y), not flipped and not turned. A cell outside the
+    /// map is left alone.
+    pub fn set(mp: Map, x: i32, y: i32, value: u16) void {
+        mp.put(.{ .x = x, .y = y, .tile = value });
+    }
+
+    /// Puts `tile` (or `empty`) in cell (x, y), flipped and turned as `orient` says. A cell outside the map
+    /// is left alone.
+    pub fn put(mp: Map, o: struct { x: i32, y: i32, tile: u16, orient: Orient = .{} }) void {
+        if (!mp.contains(.{ .x = o.x, .y = o.y })) return;
+        mp.grid.put(mp.index(o.x, o.y), o.tile, o.orient);
+    }
+
+    /// Puts `tile`, not flipped and not turned, in the `w` x `h` cells whose top left is (x, y), the part
+    /// inside the map.
     pub fn fillRect(mp: Map, o: struct { x: i32, y: i32, w: u32, h: u32, tile: u16 }) void {
         const cols: i64 = mp.grid.columns;
         const rows: i64 = mp.grid.rows;
@@ -822,31 +921,47 @@ pub const Map = struct {
         const x1: usize = @intCast(std.math.clamp(@as(i64, o.x) + o.w, 0, cols));
         const y1: usize = @intCast(std.math.clamp(@as(i64, o.y) + o.h, 0, rows));
         if (x0 >= x1 or y0 >= y1) return;
-        for (y0..y1) |y| @memset(mp.grid.cells[y * mp.grid.columns + x0 .. y * mp.grid.columns + x1], o.tile);
+        for (y0..y1) |y| {
+            @memset(mp.grid.cells[y * mp.grid.columns + x0 .. y * mp.grid.columns + x1], o.tile);
+            if (mp.grid.orients.len != 0) @memset(mp.grid.orients[y * mp.grid.columns + x0 .. y * mp.grid.columns + x1], .{});
+        }
         mp.grid.changed();
     }
 
-    /// Puts the tile `value` in cell (x, y) and in every cell joined to it by an edge through cells that held
-    /// the same tile, as a paint bucket does. Returns how many cells changed.
-    pub fn floodFill(mp: Map, x: i32, y: i32, value: u16) usize {
-        const from = mp.get(x, y);
-        if (!mp.contains(.{ .x = x, .y = y }) or from == value) return 0;
-        var todo: std.ArrayList(Cell) = .empty;
-        defer todo.deinit(gpa);
-        todo.append(gpa, .{ .x = x, .y = y }) catch @panic("oom");
-        var n: usize = 0;
-        while (todo.pop()) |c| {
-            if (!mp.contains(c)) continue;
-            const at = &mp.grid.cells[mp.index(c.x, c.y)];
-            if (at.* != from) continue;
-            at.* = value;
-            n += 1;
+    /// Puts in `out` cell (x, y) and every cell joined to it by an edge through cells that hold the same
+    /// tile in the same orientation: the cells a paint bucket fills. None for a cell outside the map.
+    pub fn joined(mp: Map, o: struct { gpa: std.mem.Allocator, x: i32, y: i32, out: *std.ArrayList(Cell) }) void {
+        o.out.clearRetainingCapacity();
+        if (!mp.contains(.{ .x = o.x, .y = o.y })) return;
+        const g = mp.grid;
+        const start = mp.index(o.x, o.y);
+        const visited = gpa.alloc(bool, g.cells.len) catch @panic("oom");
+        defer gpa.free(visited);
+        @memset(visited, false);
+        visited[start] = true;
+        o.out.append(o.gpa, .{ .x = o.x, .y = o.y }) catch @panic("oom");
+        var next: usize = 0;
+        while (next < o.out.items.len) : (next += 1) {
+            const c = o.out.items[next];
             for ([_]Cell{ .{ .x = c.x + 1, .y = c.y }, .{ .x = c.x - 1, .y = c.y }, .{ .x = c.x, .y = c.y + 1 }, .{ .x = c.x, .y = c.y - 1 } }) |nb| {
-                todo.append(gpa, nb) catch @panic("oom");
+                if (!mp.contains(nb)) continue;
+                const i = mp.index(nb.x, nb.y);
+                if (visited[i] or g.cells[i] != g.cells[start] or g.orientAt(i) != g.orientAt(start)) continue;
+                visited[i] = true;
+                o.out.append(o.gpa, nb) catch @panic("oom");
             }
         }
-        mp.grid.changed();
-        return n;
+    }
+
+    /// Puts the tile `value`, not flipped and not turned, in the cells `joined` gives for cell (x, y), as a
+    /// paint bucket does. Returns how many cells changed.
+    pub fn floodFill(mp: Map, x: i32, y: i32, value: u16) usize {
+        if (mp.get(x, y) == value and mp.orient(x, y).plain()) return 0;
+        var cells: std.ArrayList(Cell) = .empty;
+        defer cells.deinit(gpa);
+        mp.joined(.{ .gpa = gpa, .x = x, .y = y, .out = &cells });
+        for (cells.items) |c| mp.put(.{ .x = c.x, .y = c.y, .tile = value });
+        return cells.items.len;
     }
 
     /// Makes the map `columns` x `rows` cells. A cell keeps its tile while it is inside both sizes; new
@@ -941,7 +1056,10 @@ pub const Map = struct {
                         .triggers => t.trigger,
                     };
                     switch (t.collision) {
-                        .rect => |r| if (has) out.append(gpa, .{ .pos = r.pos.add(v2(@floatFromInt(x), @floatFromInt(y))), .size = r.size }) catch @panic("oom"),
+                        .rect => |r| if (has) {
+                            const turned = g.orientAt(y * cols + x).apply(r);
+                            out.append(gpa, .{ .pos = turned.pos.add(v2(@floatFromInt(x), @floatFromInt(y))), .size = turned.size }) catch @panic("oom");
+                        },
                         .none, .full => {},
                     }
                     continue;
@@ -994,7 +1112,7 @@ pub const Map = struct {
                 .trigger => t.trigger,
             };
             if (!has) continue;
-            const area = t.area().?;
+            const area = g.orientAt(y * g.columns + x).apply(t.area().?);
             const d = mp.toWorld(area.center().add(v2(@floatFromInt(x), @floatFromInt(y)))).sub(o.center);
             const hx = @abs(area.size.x * size.x) * 0.5;
             const hy = @abs(area.size.y * size.y) * 0.5;
@@ -1037,13 +1155,15 @@ pub const Map = struct {
             }
             const size = ts.tileSize();
             const inset: f32 = if (t.filter == .linear) 0.5 else 0;
+            const base = cv.xf;
             while (span.y0 < span.y1) : (span.y0 += 1) {
                 var x = span.x0;
                 while (x < span.x1) : (x += 1) {
                     const cell = g.cells[span.y0 * g.columns + x];
                     if (cell >= ts.count) continue;
                     const r = ts.rect(cell);
-                    const q: lights2d.Quad = .{
+                    const at = g.orientAt(span.y0 * g.columns + x);
+                    var q: lights2d.Quad = .{
                         .rect = .{ .pos = v2(@as(f32, @floatFromInt(x)) * size.x, @as(f32, @floatFromInt(span.y0)) * size.y), .size = size },
                         .uv0 = v2((r.pos.x + inset) / tex.w, (r.pos.y + inset) / tex.h),
                         .uv1 = v2((r.pos.x + r.size.x - inset) / tex.w, (r.pos.y + r.size.y - inset) / tex.h),
@@ -1051,6 +1171,16 @@ pub const Map = struct {
                         .light_layers = t.light_layers,
                         .wrap = if (t.filter == .nearest) .clamp_nearest else .clamp,
                     };
+                    if (at.flip) std.mem.swap(f32, &q.uv0.x, &q.uv1.x);
+                    if (at.turns != 0) {
+                        const mid = q.rect.center();
+                        const axis: [4][2]f32 = .{ .{ 1, 0 }, .{ 0, 1 }, .{ -1, 0 }, .{ 0, -1 } };
+                        const ax = axis[at.turns];
+                        cv.xf = base.mul(.{ .ax = ax[0], .ay = ax[1], .bx = -ax[1], .by = ax[0], .ox = mid.x, .oy = mid.y });
+                        const half = if (at.turns == 2) size.scale(0.5) else v2(size.y * 0.5, size.x * 0.5);
+                        q.rect = .{ .pos = half.scale(-1), .size = half.scale(2) };
+                    }
+                    defer cv.xf = base;
                     if (t.lit) {
                         lights2d.drawQuad(cv, normals, speculars, .{ .diffuse = tex, .normal = ntex }, q);
                     } else {
@@ -1112,54 +1242,85 @@ pub const Map = struct {
     }
 };
 
-/// Reads the text of `TileMap2D.cells` into `out`, row by row; cells the text leaves out are empty.
-pub fn decode(text: []const u8, out: []u16, diag: *scene.Diag) error{InvalidCells}!void {
-    @memset(out, empty);
+/// Reads the text of `TileMap2D.cells` into `cells`, row by row; cells the text leaves out are empty.
+/// `orients` stays as it is while no cell of the text is flipped or turned; the first one that is makes it
+/// a slice as long as `cells`, which the caller frees with `fileio.alloc`.
+pub fn decode(o: struct { text: []const u8, cells: []u16, orients: *[]Orient, diag: *scene.Diag }) error{InvalidCells}!void {
+    @memset(o.cells, empty);
     var at: usize = 0;
-    var it = std.mem.tokenizeScalar(u8, text, ' ');
+    var it = std.mem.tokenizeScalar(u8, o.text, ' ');
     while (it.next()) |tok| {
         const star = std.mem.findScalar(u8, tok, '*');
         const head = tok[0 .. star orelse tok.len];
-        const tile: u16 = if (std.mem.eql(u8, head, ".")) empty else std.fmt.parseInt(u16, head, 10) catch {
-            diag.print("\"{s}\" is not a tile index or `.`", .{tok});
+        const digits = head[0 .. std.mem.findNone(u8, head, "0123456789") orelse head.len];
+        const tile: u16 = if (std.mem.eql(u8, head, ".")) empty else std.fmt.parseInt(u16, digits, 10) catch {
+            o.diag.print("\"{s}\" is not a tile index or `.`", .{tok});
             return error.InvalidCells;
         };
         if (tile == empty and !std.mem.eql(u8, head, ".")) {
-            diag.print("tile {d} is past the last index, {d}", .{ tile, empty - 1 });
+            o.diag.print("tile {d} is past the last index, {d}", .{ tile, empty - 1 });
             return error.InvalidCells;
+        }
+        var orient: Orient = .{};
+        if (tile != empty) {
+            var rest = head[digits.len..];
+            if (std.mem.startsWith(u8, rest, "h")) {
+                orient.flip = true;
+                rest = rest[1..];
+            }
+            orient.turns = if (rest.len == 0) 0 else if (std.mem.eql(u8, rest, "r")) 1 else if (std.mem.eql(u8, rest, "r2")) 2 else if (std.mem.eql(u8, rest, "r3")) 3 else {
+                o.diag.print("\"{s}\" has more after its tile index than `h` for a flip and `r`, `r2` or `r3` for turns", .{tok});
+                return error.InvalidCells;
+            };
         }
         const n: usize = if (star) |s| std.fmt.parseInt(usize, tok[s + 1 ..], 10) catch {
-            diag.print("\"{s}\" needs a count after `*`", .{tok});
+            o.diag.print("\"{s}\" needs a count after `*`", .{tok});
             return error.InvalidCells;
         } else 1;
-        if (n > out.len - at) {
-            diag.print("the text holds more than the {d} cells of the map", .{out.len});
+        if (n > o.cells.len - at) {
+            o.diag.print("the text holds more than the {d} cells of the map", .{o.cells.len});
             return error.InvalidCells;
         }
-        @memset(out[at .. at + n], tile);
+        @memset(o.cells[at .. at + n], tile);
+        if (!orient.plain()) {
+            if (o.orients.len == 0) {
+                o.orients.* = gpa.alloc(Orient, o.cells.len) catch @panic("oom");
+                @memset(o.orients.*, .{});
+            }
+            @memset(o.orients.*[at .. at + n], orient);
+        }
         at += n;
     }
 }
 
-/// Writes `cells` as `TileMap2D.cells` holds them: runs of one tile as `tile*n`, empty cells as `.`, and
-/// the empty cells at the end left out.
-pub fn encode(cells: []const u16, w: *std.Io.Writer) std.Io.Writer.Error!void {
+/// Writes `cells` as `TileMap2D.cells` holds them: runs of one tile in one orientation as `tile*n`, empty
+/// cells as `.`, and the empty cells at the end left out. `orients` is empty, or as long as `cells`.
+pub fn encode(o: struct { cells: []const u16, orients: []const Orient = &.{}, w: *std.Io.Writer }) std.Io.Writer.Error!void {
+    const cells = o.cells;
     var end = cells.len;
     while (end > 0 and cells[end - 1] == empty) end -= 1;
     var i: usize = 0;
     while (i < end) {
+        const orient: Orient = if (o.orients.len == 0 or cells[i] == empty) .{} else o.orients[i];
         var n: usize = 1;
-        while (i + n < end and cells[i + n] == cells[i]) n += 1;
-        if (i > 0) try w.writeByte(' ');
-        if (cells[i] == empty) try w.writeByte('.') else try w.print("{d}", .{cells[i]});
-        if (n > 1) try w.print("*{d}", .{n});
+        while (i + n < end and cells[i + n] == cells[i] and (cells[i] == empty or o.orients.len == 0 or o.orients[i + n] == orient)) n += 1;
+        if (i > 0) try o.w.writeByte(' ');
+        if (cells[i] == empty) try o.w.writeByte('.') else try o.w.print("{d}", .{cells[i]});
+        if (orient.flip) try o.w.writeByte('h');
+        switch (orient.turns) {
+            0 => {},
+            1 => try o.w.writeByte('r'),
+            2, 3 => try o.w.print("r{d}", .{orient.turns}),
+        }
+        if (n > 1) try o.w.print("*{d}", .{n});
         i += n;
     }
 }
 
-test "tilemap2d: (a codec, too many texts to reach through a scene) cells read back as they were written" {
-    const Case = struct { text: []const u8, cells: []const u16, canonical: ?[]const u8 = null };
+test "tilemap2d: (a codec, too many texts to reach through a scene) cells read back as they were written, with each of the 8 orientations" {
+    const Case = struct { text: []const u8, cells: []const u16, orients: []const Orient = &.{}, canonical: ?[]const u8 = null };
     const e = empty;
+    const p: Orient = .{};
     const cases = [_]Case{
         .{ .text = "", .cells = &.{ e, e, e, e } },
         .{ .text = "0*4", .cells = &.{ 0, 0, 0, 0 } },
@@ -1167,15 +1328,23 @@ test "tilemap2d: (a codec, too many texts to reach through a scene) cells read b
         .{ .text = "1 2 3 4", .cells = &.{ 1, 2, 3, 4 } },
         .{ .text = "  .*2   7 ", .cells = &.{ e, e, 7, e }, .canonical = ".*2 7" },
         .{ .text = "65534 .", .cells = &.{ 65534, e, e, e }, .canonical = "65534" },
+        .{ .text = "12 12h 12r 12r2", .cells = &.{ 12, 12, 12, 12 }, .orients = &.{ p, .{ .flip = true }, .{ .turns = 1 }, .{ .turns = 2 } } },
+        .{ .text = "12r3 12hr 12hr2 12hr3", .cells = &.{ 12, 12, 12, 12 }, .orients = &.{ .{ .turns = 3 }, .{ .flip = true, .turns = 1 }, .{ .flip = true, .turns = 2 }, .{ .flip = true, .turns = 3 } } },
+        .{ .text = "7hr*2 7*2", .cells = &.{ 7, 7, 7, 7 }, .orients = &.{ .{ .flip = true, .turns = 1 }, .{ .flip = true, .turns = 1 }, p, p } },
+        .{ .text = "7r 7r 7h .", .cells = &.{ 7, 7, 7, e }, .orients = &.{ .{ .turns = 1 }, .{ .turns = 1 }, .{ .flip = true }, p }, .canonical = "7r*2 7h" },
+        .{ .text = "3r2 4r2*2 .", .cells = &.{ 3, 4, 4, e }, .orients = &.{ .{ .turns = 2 }, .{ .turns = 2 }, .{ .turns = 2 }, p }, .canonical = "3r2 4r2*2" },
     };
     for (cases) |c| {
         var grid: [4]u16 = undefined;
+        var orients: []Orient = &.{};
+        defer gpa.free(orients);
         var diag: scene.Diag = .{};
-        try decode(c.text, &grid, &diag);
+        try decode(.{ .text = c.text, .cells = &grid, .orients = &orients, .diag = &diag });
         try std.testing.expectEqualSlices(u16, c.cells, &grid);
+        try std.testing.expectEqualSlices(Orient, c.orients, orients);
         var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
         defer out.deinit();
-        try encode(&grid, &out.writer);
+        try encode(.{ .cells = &grid, .orients = orients, .w = &out.writer });
         try std.testing.expectEqualStrings(c.canonical orelse c.text, out.written());
     }
     const bad = [_]struct { text: []const u8, message: []const u8 }{
@@ -1184,13 +1353,37 @@ test "tilemap2d: (a codec, too many texts to reach through a scene) cells read b
         .{ .text = "1*5", .message = "more than the 4 cells" },
         .{ .text = "65535", .message = "past the last index" },
         .{ .text = "-1", .message = "\"-1\" is not a tile index" },
+        .{ .text = ".h", .message = "\".h\" is not a tile index or `.`" },
+        .{ .text = "3x", .message = "\"3x\" has more after its tile index than `h` for a flip" },
+        .{ .text = "3r4", .message = "\"3r4\" has more after its tile index" },
+        .{ .text = "3rh", .message = "\"3rh\" has more after its tile index" },
+        .{ .text = "3hh*2", .message = "\"3hh*2\" has more after its tile index" },
     };
     for (bad) |b| {
         var grid: [4]u16 = undefined;
+        var orients: []Orient = &.{};
+        defer gpa.free(orients);
         var diag: scene.Diag = .{};
-        try std.testing.expectError(error.InvalidCells, decode(b.text, &grid, &diag));
+        try std.testing.expectError(error.InvalidCells, decode(.{ .text = b.text, .cells = &grid, .orients = &orients, .diag = &diag }));
         try std.testing.expect(std.mem.find(u8, diag.message(), b.message) != null);
     }
+    const unit = Rect.r(0, 0.5, 0.25, 0.5);
+    for ([_]struct { at: Orient, want: Rect }{
+        .{ .at = .{}, .want = unit },
+        .{ .at = .{ .flip = true }, .want = Rect.r(0.75, 0.5, 0.25, 0.5) },
+        .{ .at = .{ .turns = 1 }, .want = Rect.r(0, 0, 0.5, 0.25) },
+        .{ .at = .{ .turns = 2 }, .want = Rect.r(0.75, 0, 0.25, 0.5) },
+        .{ .at = .{ .turns = 3 }, .want = Rect.r(0.5, 0.75, 0.5, 0.25) },
+        .{ .at = .{ .flip = true, .turns = 1 }, .want = Rect.r(0, 0.75, 0.5, 0.25) },
+    }) |c| {
+        try std.testing.expect(c.at.apply(unit).eql(c.want));
+        const mid = c.want.center();
+        const back = c.at.source(mid);
+        try std.testing.expectApproxEqAbs(unit.center().x, back.x, 1e-6);
+        try std.testing.expectApproxEqAbs(unit.center().y, back.y, 1e-6);
+    }
+    try std.testing.expectEqual(Orient{ .flip = true, .turns = 3 }, (Orient{ .turns = 1 }).flipped());
+    try std.testing.expectEqual(Orient{ .turns = 0 }, (Orient{ .turns = 3 }).turned());
 }
 
 test "tilemap2d: (a file format, too many inputs to reach through a game) a tile set reads its tiles, is written as text that reads back the same, and names the line of a mistake" {

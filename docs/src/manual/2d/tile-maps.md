@@ -55,6 +55,13 @@ token, split by spaces, is a tile index or `.` for an empty cell, with `*n` for
 .TileMap2D = .{ .tile_set = "tiles/tiles.tileset", .columns = 40, .rows = 22, .cells = "1*41 0*13 1 0*24 1*2 ..." },
 ```
 
+A cell can hold its tile flipped or turned. After the index, `h` flips the tile
+left to right, and `r`, `r2` or `r3` turns it by one, two or three quarter turns
+clockwise. The flip comes first, so `7hr` is tile 7 mirrored and then turned
+once. A run joins cells of one tile in one orientation: `7r*3`. A tile that is
+not square is stretched to the cell by a quarter turn. `tilemap2d.Orient` holds
+the flip and the turns in code.
+
 `tilemap2d.Map.of(world, entity)` gives the map with its cells, tile set and
 world transform, or null while the entity has no `TileMap2D` or its tile set does
 not load. A `Map` stays valid until the next spawn, destroy, add or remove.
@@ -63,9 +70,12 @@ Code changes the cells through it. Each change is one call:
 | Method                                   | What it does                                                                             |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `get(x, y)`                              | The tile of a cell, or `tilemap2d.empty` for an empty cell and a cell outside the map.   |
-| `set(x, y, tile)`                        | Puts a tile, or `empty`, in a cell. A cell outside the map is left alone.                |
-| `fillRect(.{ .x, .y, .w, .h, .tile })`   | Fills the part of a rectangle inside the map.                                            |
-| `floodFill(x, y, tile)`                  | Fills a cell and the cells joined to it by an edge that held the same tile. Returns how many changed. |
+| `set(x, y, tile)`                        | Puts a tile, or `empty`, in a cell, not flipped and not turned. A cell outside the map is left alone. |
+| `put(.{ .x, .y, .tile, .orient })`       | Puts a tile in a cell, flipped and turned as the `Orient` says.                          |
+| `orient(x, y)`                           | How the tile of a cell is flipped and turned. Plain for an empty cell.                   |
+| `fillRect(.{ .x, .y, .w, .h, .tile })`   | Fills the part of a rectangle inside the map, not flipped and not turned.                |
+| `joined(.{ .gpa, .x, .y, .out })`        | Lists a cell and the cells joined to it by an edge that hold the same tile in the same orientation. |
+| `floodFill(x, y, tile)`                  | Fills the cells `joined` gives, not flipped and not turned. Returns how many changed.    |
 | `resize(columns, rows)`                  | Changes the size. Cells inside both sizes keep their tile; new cells are empty.          |
 
 ```zig
@@ -84,7 +94,8 @@ and changes on its own from there.
 
 The [editor](../editor.md#painting-a-tile-map) paints the cells of a selected
 map in its Scene view, with a brush, a line, a rectangle, a fill, an eraser and
-a tile picker. Its Tile Palette panel shows the tile set cut into tiles, with
+a tile picker. The tools put down one tile or a block of tiles picked in the
+Tile Palette, flipped and turned with two keys. Its Tile Palette panel shows the tile set cut into tiles, with
 the `value`, `name`, `collision` and `walkable` of the hovered one. Each stroke
 is one undo step, and Save writes the cells into the scene file.
 
@@ -119,7 +130,8 @@ bakes the mesh again, as a moved collider does.
 ## Drawing
 
 A map draws in the same order as the sprites of its layer: higher `z` in front,
-and at equal `z` in scene order. `lit`, `light_layers`, `modulate`, `filter`,
+and at equal `z` in scene order. A flipped or turned cell shows its tile
+mirrored or turned, with its normal map, as a flipped or turned sprite does. `lit`, `light_layers`, `modulate`, `filter`,
 `normal_layer` and `specular_layer` work as on a `Sprite2D`. A map records only
 the cells inside the views of the frame, with a cell of margin: every output,
 and the editor's Scene view. Its quads are one draw command, since they share a
@@ -129,7 +141,9 @@ texture and a `z`.
 
 `physics2d.install` gives each map one static body. Neighbouring `.full` tiles
 merge into rectangles, row runs grown down as far as they go, and each tile with
-a collision `rect` gets its own box. The shapes are on the collision layer
+a collision `rect` gets its own box. The `rect` is flipped and turned with the
+tile of its cell, and so is the area of a platform or a trigger: `Orient.apply`
+gives the rectangle in the cell. The shapes are on the collision layer
 `collision_layer`, `"world"` by default, a tag of the layer enum of the game. A
 name the enum lacks logs a warning and makes no colliders. The Inspector lists
 the layers of the game's `Collider2D` for the field and notes a name that is

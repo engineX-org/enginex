@@ -37,3 +37,15 @@ for i, (r, g, b) in enumerate(base):
         for x in range(T):
             px[(y0 + y) * W + x0 + x] = (r + 4 * x, g + 4 * y, b + 2 * ((x + 3 * y) % 8), 255)
 png(os.path.join(out, 'tiles.png'), W, H, px)
+
+# The normal map of the atlas, for the lit check of flipped and turned cells: every texel of a tile leans
+# towards +x, (0.6, 0, 0.8), and the margin and the gaps are flat.
+lean = (round((0.6 * 0.5 + 0.5) * 255), 128, round((0.8 * 0.5 + 0.5) * 255), 255)
+npx = [(128, 128, 255, 255)] * (W * H)
+for i in range(COLS * ROWS):
+    x0 = MARGIN + (i % COLS) * (T + GAP)
+    y0 = MARGIN + (i // COLS) * (T + GAP)
+    for y in range(T):
+        for x in range(T):
+            npx[(y0 + y) * W + x0 + x] = lean
+png(os.path.join(out, 'tiles_n.png'), W, H, npx)

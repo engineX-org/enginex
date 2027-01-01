@@ -1,6 +1,7 @@
 const app = @import("app.zig");
 const Assets = @import("Assets.zig");
 const ecs = @import("ecs/ecs.zig");
+const fileio = @import("fileio.zig");
 const math = @import("math.zig");
 const physics2d = @import("physics2d/physics2d.zig");
 const std = @import("std");
@@ -257,4 +258,96 @@ test "tilemap2d: a character jumps up through a one-way tile and lands on it, wa
     try std.testing.expectEqual(@as(u32, 2), exits);
     map.flagged(.{ .gpa = alloc, .flag = .trigger, .center = math.v2(feet.x, feet.y - 4), .half = math.v2(2, 4), .out = &cells });
     try std.testing.expectEqual(@as(usize, 0), cells.items.len);
+}
+
+test "tilemap2d: a one-way tile turned by two quarter turns holds a character at the top of its cell where the plain one holds it at the middle, and a wall rect flipped left to right stops a character at the right half of its cell" {
+    var scratch = try test_scratch.Scratch.init();
+    defer scratch.deinit();
+    try scratch.write("turned.tileset",
+        \\.{ .version = 1, .atlas = "tiles.png", .tile_size = .{ 8, 8 }, .tiles = .{
+        \\    .{ .index = 1, .collision = .full },
+        \\    .{ .index = 2, .collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } }, .one_way = true },
+        \\    .{ .index = 3, .collision = .{ .rect = .{ 0, 0, 0.5, 1 } } },
+        \\} }
+    );
+    var h = try app.Harness(FlagGame).init(alloc, .{
+        .name = "tile-orient-test",
+        .files = &.{
+            .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"main.scene\" }" },
+            .{ .path = "main.scene", .bytes =
+            \\.{ .version = 1, .entities = .{
+            \\    .{ .id = 1, .components = .{ .Transform2D = .{}, .TileMap2D = .{ .tile_set = "turned.tileset", .columns = 8, .rows = 6, .cells = ".*17 2 .*3 2r2 .*13 3h .*4 1*8" } } },
+            \\    .{ .id = 2, .components = .{ .Transform2D = .{ .pos = .{ 12, 40 } }, .Body2D = .{ .kind = .character }, .CharacterState2D = .{}, .Collider2D = .{ .shape = .{ .box = .{ 2, 4 } }, .offset = .{ 0, -4 }, .layer = .player } } },
+            \\} }
+            },
+        },
+        .assets = false,
+        .audio = false,
+    });
+    defer h.deinit();
+    const w = h.ctx.world;
+    h.ctx.assets.files.setRoot(scratch.path());
+    h.ctx.assets.registerTexture("tiles.png", .{ .w = 32, .h = 8 });
+    tilemap2d.TileSets.of(w).forget("turned.tileset");
+    const scope = h.ctx.scenes.first().?;
+    const map_e = scope.find(1).?;
+    const hero = scope.find(2).?;
+    const dt: f32 = 1.0 / 60.0;
+    const Run = struct {
+        fn jump(hh: *app.Harness(FlagGame), e: ecs.Entity, from: math.Vec2, step_dt: f32) f32 {
+            const world = hh.ctx.world;
+            physics2d.teleport(world, e, from);
+            world.get(physics2d.Body2D, e).?.velocity = .{};
+            for (0..10) |_| walk(hh, e, 0, step_dt);
+            world.get(physics2d.Body2D, e).?.velocity.y = -260;
+            for (0..90) |_| walk(hh, e, 0, step_dt);
+            std.testing.expect(world.get(physics2d.CharacterState2D, e).?.on_floor) catch return -1;
+            return world.get(tr.Transform2D, e).?.pos.y;
+        }
+
+        fn walk(hh: *app.Harness(FlagGame), e: ecs.Entity, vx: f32, step_dt: f32) void {
+            const b = hh.ctx.world.get(physics2d.Body2D, e).?;
+            b.velocity.x = vx;
+            b.velocity.y += 900 * step_dt;
+            hh.tick(1);
+        }
+    };
+
+    const map = tilemap2d.Map.of(w, map_e).?;
+    try std.testing.expectEqual(tilemap2d.Orient{ .turns = 2 }, map.orient(5, 2));
+    try std.testing.expectEqual(tilemap2d.Orient{ .flip = true }, map.orient(3, 4));
+    try std.testing.expectApproxEqAbs(@as(f32, 20), Run.jump(&h, hero, math.v2(12, 40), dt), 1);
+    try std.testing.expectApproxEqAbs(@as(f32, 16), Run.jump(&h, hero, math.v2(44, 40), dt), 1);
+
+    physics2d.teleport(w, hero, math.v2(12, 40));
+    for (0..120) |_| Run.walk(&h, hero, 60, dt);
+    try std.testing.expectApproxEqAbs(@as(f32, 26), w.get(tr.Transform2D, hero).?.pos.x, 1);
+
+    map.put(.{ .x = 3, .y = 4, .tile = 3 });
+    physics2d.teleport(w, hero, math.v2(12, 40));
+    for (0..120) |_| Run.walk(&h, hero, 60, dt);
+    try std.testing.expectApproxEqAbs(@as(f32, 22), w.get(tr.Transform2D, hero).?.pos.x, 1);
+}
+
+test "tilemap2d: the collision rect of a cell turned by a quarter turn is turned and stretched with a tile that is not square" {
+    const f = try Fx.create(.{ .gpa = alloc });
+    defer f.destroy();
+    try f.scratch.write("wide.tileset", ".{ .version = 1, .atlas = \"wide.png\", .tile_size = .{ 16, 8 }, .tiles = .{ .{ .index = 0, .collision = .{ .rect = .{ 0, 0, 0.25, 1 } } } } }");
+    f.assets.registerTexture("wide.png", .{ .w = 32, .h = 8 });
+    const e = f.world.spawn(.{ tr.Transform2D{}, tilemap2d.TileMap2D{ .tile_set = "wide.tileset", .columns = 3, .rows = 1, .cells = "0 0r 0hr2" } });
+    const map = tilemap2d.Map.of(&f.world, e).?;
+    var rects: std.ArrayList(math.Rect) = .empty;
+    defer rects.deinit(fileio.alloc);
+    map.blocks(.bodies, &rects);
+    try std.testing.expectEqual(@as(usize, 3), rects.items.len);
+    try std.testing.expect(rects.items[0].eql(math.Rect.r(0, 0, 0.25, 1)));
+    try std.testing.expect(rects.items[1].eql(math.Rect.r(1, 0, 1, 0.25)));
+    try std.testing.expect(rects.items[2].eql(math.Rect.r(2, 0, 0.25, 1)));
+
+    f.world.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(usize, 3), f.shapes());
+    const phys = f.world.resource(physics2d.Physics2D).?;
+    try std.testing.expect(phys.raycast(math.v2(30, -4), math.v2(30, 12), physics2d.Layers(Layer).mask(&.{.world}), .{}) != null);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), phys.raycast(math.v2(30, 12), math.v2(30, -4), physics2d.Layers(Layer).mask(&.{.world}), .{}).?.point.y, 0.05);
+    try std.testing.expect(phys.raycast(math.v2(12, -4), math.v2(12, 12), physics2d.Layers(Layer).mask(&.{.world}), .{}) == null);
 }

@@ -1,0 +1,76 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 640, 352 } },
+                .Camera2D = .{},
+            },
+        },
+        .{
+            .id = 2,
+            .name = "ambient",
+            .components = .{
+                .CanvasModulate = .{ .color = "202020" },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "slopes",
+            .components = .{
+                .Transform2D = .{ .scale = .{ 4, 4 } },
+                .TileMap2D = .{ .tile_set = "tiles/slope.tileset", .columns = 18, .rows = 12, .cells = ".*39 0 .*5 0h .*5 0r .*4 0 . 0 .*3 0h . 0h .*3 0r . 0r .*4 0 .*5 0h .*5 0r .*59 0r2 .*5 0r3 .*5 0hr .*4 0r2 . 0r2 .*3 0r3 . 0r3 .*3 0hr . 0hr .*4 0r2 .*5 0r3 .*5 0hr" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "lamp 0",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 112, 112 } },
+                .PointLight2D = .{ .intensity = 1.5, .range = 90, .height = 20 },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "lamp 1",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 304, 112 } },
+                .PointLight2D = .{ .intensity = 1.5, .range = 90, .height = 20 },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "lamp 2",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 496, 112 } },
+                .PointLight2D = .{ .intensity = 1.5, .range = 90, .height = 20 },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "lamp 3",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 112, 304 } },
+                .PointLight2D = .{ .intensity = 1.5, .range = 90, .height = 20 },
+            },
+        },
+        .{
+            .id = 8,
+            .name = "lamp 4",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 304, 304 } },
+                .PointLight2D = .{ .intensity = 1.5, .range = 90, .height = 20 },
+            },
+        },
+        .{
+            .id = 9,
+            .name = "lamp 5",
+            .components = .{
+                .Transform2D = .{ .pos = .{ 496, 304 } },
+                .PointLight2D = .{ .intensity = 1.5, .range = 90, .height = 20 },
+            },
+        },
+    },
+}

@@ -22,13 +22,17 @@ scene. The rendered check in
 `check_main.zig` compares each cell's pixels with the atlas, and it lists what
 it measures at the top of the file. `scenes/check_order.scene` and
 `scenes/check_lit.scene` are its cases for draw order and light.
+`scenes/check_wide.scene` has turned cells of `tiles/wide.tileset`, whose tiles
+are 18 x 8 texels, and `scenes/check_normals.scene` has flipped and turned cells
+of `tiles/slope.tileset` around lamps, with the normal map `tiles/tiles_n.png`.
 
 `editor_check.zig` is the editor check. It presses Play and sends keys as
 window events. The game must see them, and the tools and the keyboard focus of
 the editor must stay as they were until Stop.
 
 `tools/make_tiles2d_art.py` writes the atlas: 4 x 2 tiles of 8 x 8 texels with a
-1 texel margin and 2 texels between tiles. The margin and the gaps are magenta.
+1 texel margin and 2 texels between tiles, and its normal map `tiles_n.png`,
+whose tiles all lean towards +x. The margin and the gaps are magenta.
 Every texel
 of a tile is different, so a pixel from the wrong place shows. See
 `assets/LICENSES.md`.
