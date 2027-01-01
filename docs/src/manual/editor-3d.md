@@ -44,7 +44,7 @@ the selection. Ctrl+A (Cmd+A) selects every entity. See
 [Selecting several entities](editor.md#selecting-several-entities).
 
 A click and a box pass over a locked entity and the entities below it, and a
-locked entity has no gizmo. A dropped prefab still lands on a locked model.
+locked entity has no gizmo. A dropped prefab or model still lands on a locked model.
 See [The Hierarchy](editor.md#the-hierarchy).
 
 While the stamp tool is on, a left click or drag places instances of the
@@ -130,9 +130,6 @@ game runs, while a paint tool or a keyboard transform is on, for a locked
 entity and for a collider that another component sets. Where a handle and the
 gizmo overlap, the gizmo takes the drag, so use the handle on the other side.
 
-Dragging a scene file from Assets into the view puts it on the surface under
-the cursor, else on y = 0.
-
 Unlit in the toolbar draws the Scene view without lighting: every mesh shows
 its base colour, and the tonemap pass shows that colour without exposure or
 a curve. The Game view keeps the lighting. The switch is off in a scene tab
@@ -140,11 +137,32 @@ and on in a prefab tab. Particles, trails and the sky are drawn as before,
 and so are the stages after the meshes, such as reflections and glow. A
 game's mesh shader takes part when it ends with `enginex_finish`.
 
+## Adding scenes and models
+
+Drag a scene file from Assets into the view to add an instance of it. Drag a
+`.glb` or `.gltf` file to add an entity named after the file, with a
+`Transform3D` and a `Mesh3D` that draws the file. The new entity is selected,
+and the drop is one undo step.
+
+The pivot of the new entity goes to the point of a model or a terrain under
+the cursor. Where no model is under the cursor it goes to the ground plane,
+y = 0. With snap on, x and z are rounded to the grid step, and an entity that
+was dropped on a model goes to the triangle below the rounded point.
+
+Add to scene in Assets, as the button or in the menu of a row, takes a
+selected scene file or model file. It and a drop in the Hierarchy have no
+cursor in the view.
+They use the place where the pointer last stood still in the Scene view for a
+quarter of a second, and find the point under it in the same way. Before the
+pointer has stood still in the view, they use the middle of the view. To
+place several props, rest the pointer where the next one goes, then press Add
+to scene.
+
 ## Snapping to a surface
 
 Surface in the toolbar puts an entity on the model below it. It applies to:
 
-- a scene file dropped into the view or added from Assets;
+- a scene file or a model dropped into the view or added from Assets;
 - a move with the gizmo, for every selected entity;
 - a [keyboard move](#keyboard-transforms), for every selected entity;
 - a paste and a duplicate, also the duplicate of an Alt drag.

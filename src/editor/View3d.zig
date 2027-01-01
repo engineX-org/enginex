@@ -56,6 +56,10 @@ surface_snap: bool = false,
 surface_align: bool = false,
 /// Metres the gizmo moves by while it snaps, and the step a stamp cell is rounded to.
 grid: f32 = default_grid,
+/// Where the pointer last stood still in the Scene view for `rest_seconds`, in fractions of the
+/// panel from its top left corner. Null until it has.
+rested: ?ImVec2 = null,
+still_seconds: f32 = 0,
 
 pub const default_grid: f32 = 0.5;
 pub const grid_min: f32 = 0.05;
@@ -65,6 +69,9 @@ pub const snap_rotate_deg: f32 = 15;
 pub const snap_scale: f32 = 0.1;
 /// A light, camera or empty is picked within this many points of its icon.
 pub const icon_pick_px: f32 = 12;
+/// The pointer has to stand still this long in the Scene view before `addPoint` uses its place, so
+/// a pointer on its way to another panel leaves no place behind.
+pub const rest_seconds: f32 = 0.25;
 
 const ColliderGrip = struct { sid: u32, grip: usize, press_offset: f32 };
 
@@ -527,13 +534,52 @@ fn rayCollider(ray: pick3.Ray, co: scene3.Collider) ?f32 {
     };
 }
 
-/// Where a prefab dropped at window point `mouse` goes: the surface of a model under the cursor,
-/// else the ground plane y = 0, else a point in front of the camera.
+/// Where a file dropped at window point `mouse` goes: the surface of a model under the cursor,
+/// else the ground plane y = 0, else a point in front of the camera. While `Editor.snapping`, x and
+/// z are rounded to the grid step, and a point that was on a surface goes to the face below the
+/// rounded one.
 pub fn dropPoint(v: *View3d, ed: *Editor, p: Proj, mouse: ImVec2) Vec3 {
     v.pickAll(.{ .ed = ed, .p = p, .mouse = mouse, .locked = true });
     const ray = p.ray(mouse.x, mouse.y);
-    for (v.hits.items) |h| if (h.surface) return ray.at(h.t);
-    return ray.onGround() orelse ray.at(v.cam.dist);
+    const on_model: ?Vec3 = for (v.hits.items) |h| {
+        if (h.surface) break ray.at(h.t);
+    } else null;
+    const at = on_model orelse ray.onGround() orelse ray.at(v.cam.dist);
+    if (!ed.snapping()) return at;
+    const cell = Vec3.v(@round(at.x / v.grid) * v.grid, at.y, @round(at.z / v.grid) * v.grid);
+    if (on_model == null) return cell;
+    const face = scene3.Surface.below(.{ .doc = &ed.doc, .items = ed.items.items, .at = cell }) orelse return cell;
+    return face.pos;
+}
+
+/// Where a file added without a drop position goes, as Add to scene of Assets and a drop in the
+/// Hierarchy add it: `dropPoint` of the place the pointer last stood still in the Scene view for
+/// `rest_seconds`, or of the middle of the view when it has not yet.
+pub fn addPoint(v: *View3d, ed: *Editor) Vec3 {
+    const panel = ed.viewport.scene;
+    const f = v.rested orelse ImVec2{ .x = 0.5, .y = 0.5 };
+    return v.dropPoint(ed, Proj.init(v.cam, panel.pos, panel.size), .{ .x = panel.pos.x + f.x * panel.size.x, .y = panel.pos.y + f.y * panel.size.y });
+}
+
+/// Adds the file `path` to the open scene with its pivot at world point `at`, selected and as one
+/// undo step: an instance of a scene file, or an entity named after a model file with a `Mesh3D`
+/// that draws it. With `surface_snap` it lands as `landSelection` puts it.
+pub fn add(v: *View3d, o: struct { ed: *Editor, what: enum { prefab, model }, path: []const u8, at: Vec3 }) void {
+    const ed = o.ed;
+    const made = switch (o.what) {
+        .prefab => ed.doc.instantiatePrefab3(o.path, o.at),
+        .model => ed.doc.createModel(.{ .mesh = o.path, .at = o.at }),
+    };
+    const sid = made catch |err| return switch (err) {
+        error.LacksComponent => ed.console.err("{s}: the game registers no Mesh3D with a Transform3D, so the scene cannot hold a model", .{o.path}),
+        else => ed.report(if (o.what == .prefab) "add scene" else "add model", err),
+    };
+    ed.hierarchy.scroll_to = sid;
+    switch (o.what) {
+        .prefab => ed.console.info("added {s} as #{d}", .{ o.path, sid }),
+        .model => ed.console.info("added a model of {s} as #{d}", .{ o.path, sid }),
+    }
+    v.landSelection(.{ .ed = ed });
 }
 
 /// World transform `g` as surface snap leaves it: on the model face below, and with
@@ -811,16 +857,9 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
 
     if (c.igBeginDragDropTarget()) {
         // Dear ImGui frees a delivered payload in igEndDragDropTarget, so the drop runs before it.
-        if (c.igAcceptDragDropPayload("PREFAB", 0)) |pl| {
-            if (ed.doc.editable()) {
-                const path = ig.payloadPath(pl);
-                const at = v.dropPoint(ed, Proj.init(v.cam, pos, avail), ig.io().*.MousePos);
-                if (ed.doc.instantiatePrefab3(path, at)) |sid| {
-                    ed.doc.select(sid);
-                    ed.hierarchy.scroll_to = sid;
-                    ed.console.info("added {s} as #{d}", .{ path, sid });
-                    v.landSelection(.{ .ed = ed });
-                } else |err| ed.report("add scene", err);
+        inline for (.{ "PREFAB", "MODEL" }, .{ .prefab, .model }) |kind, what| {
+            if (c.igAcceptDragDropPayload(kind, 0)) |pl| {
+                if (ed.doc.editable()) v.add(.{ .ed = ed, .what = what, .path = ig.payloadPath(pl), .at = v.dropPoint(ed, Proj.init(v.cam, pos, avail), ig.io().*.MousePos) });
             }
         }
         if (c.igAcceptDragDropPayload("IMAGE", 0)) |pl| ed.addSprite(ig.payloadPath(pl), null);
@@ -834,6 +873,8 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     const io = ig.io();
     const mp = io.*.MousePos;
     const dt = io.*.DeltaTime;
+    v.still_seconds = if (hovered and io.*.MouseDelta.x == 0 and io.*.MouseDelta.y == 0) v.still_seconds + dt else 0;
+    if (v.still_seconds >= rest_seconds) v.rested = .{ .x = (mp.x - pos.x) / avail.x, .y = (mp.y - pos.y) / avail.y };
 
     const transforming = ed.key_transform.on();
     if (hovered and v.cam_drag == .none and !transforming) {

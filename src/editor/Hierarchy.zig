@@ -247,6 +247,9 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
         if (c.igAcceptDragDropPayload("IMAGE", 0)) |pl| {
             if (editable) ed.addSprite(ig.payloadPath(pl), null);
         }
+        if (c.igAcceptDragDropPayload("MODEL", 0)) |pl| {
+            if (editable) ed.addModel(ig.payloadPath(pl));
+        }
         c.igEndDragDropTarget();
     }
     if (runtime.items.len > 0 and doc.reloads == reloads) h.drawRuntime(ed, runtime.items);

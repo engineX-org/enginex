@@ -457,6 +457,7 @@ picture. Hover a picture to see it larger.
 | Edit a sprite sheet | Double click the `.anim2d` file. It opens in the [Sprite Sheet](#sprite-sheet) panel. |
 | Instance a scene | Drag it into the Scene view or the Hierarchy. In the Scene view it lands at the drop position. |
 | Make a sprite | Drag an image into the Scene view or the Hierarchy |
+| Place a model | In a 3D scene, drag a `.glb` or `.gltf` file into the Scene view or the Hierarchy, or select it and press Add to scene |
 | Move a file or folder | Drag it onto a folder of the same tree |
 | File commands | Right click a row: Rename, Delete, New folder, Reveal in file manager |
 
@@ -464,6 +465,14 @@ An image dropped into a 2D scene makes an entity named after the file, with a
 `Transform2D` at the drop position and a `Sprite2D` that draws the image. It
 is one undo step. A 3D scene takes no sprite: the drop changes nothing and the
 Console says so.
+
+A model dropped into a 3D scene makes an entity named after the file, with a
+`Transform3D` and a `Mesh3D` that draws the file. It is selected, and it is
+one undo step. See
+[Adding scenes and models](editor-3d.md#adding-scenes-and-models) for where
+it lands. A 2D scene takes no model: the drop changes nothing and the Console
+says so, and Add to scene is disabled for a model with a tooltip that says
+why.
 
 Rename and a move are one undo step each. The step moves the file and writes
 every scene, prefab and data file of the two folders that names it with the

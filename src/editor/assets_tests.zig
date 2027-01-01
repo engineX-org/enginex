@@ -133,6 +133,22 @@ test "editor: an image dragged from the Assets panel into the Scene view becomes
     try r.expectPos(box, .{ .x = 60, .y = 40 });
 }
 
+test "editor: in a 2D scene Add to scene is disabled for a model row and its tooltip says why, so a press adds nothing" {
+    const r = try openProject();
+    defer r.close();
+    try r.scratch.write("assets/props/crate.glb", "glTF");
+    r.ed.assets.scan(r.ed);
+    r.click(try inPanel(r, "row:props/crate.glb"));
+    const entities = r.ed.items.items.len;
+    const lines = r.ed.console.len();
+    try expect(!listed(r, "add_to_scene:why"));
+    r.click(try inPanel(r, "add_to_scene"));
+    try expect(listed(r, "add_to_scene:why"));
+    try expectEqual(entities, r.ed.items.items.len);
+    try expectEqual(lines, r.ed.console.len());
+    try expect(!r.ed.doc.canUndo());
+}
+
 test "editor: a rename in the Assets panel moves the file and the scenes, prefabs and open tab that name it follow, as one undo step" {
     const r = try openProject();
     defer r.close();
