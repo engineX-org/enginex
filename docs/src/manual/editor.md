@@ -334,7 +334,9 @@ order of the atlas. A click on a tile makes it the picked tile, outlined in
 yellow, and turns the brush on unless the line, the rectangle or the fill is
 on. A hovered tile shows its index, `name`, `value`, `collision` and
 `walkable`. The number field beside the tools sets how large the tiles are
-drawn. A map whose tile set does not load shows the error of the file there.
+drawn. A map whose tile set does not load shows the error of the file there,
+and a map that names no tile set says where
+[New tile set...](#making-and-changing-a-tile-set) is.
 
 | Tool | Key | What a left press in the Scene view does |
 | --- | --- | --- |
@@ -363,7 +365,37 @@ on, G begins a [keyboard move](#keyboard-transforms).
   load, changes nothing, and the Console says why.
 - Esc or the Select button of the toolbar goes back to selecting. The Move,
   Rotate and Scale tools and the stamp tool end the tile tool too.
-- Save writes the painted cells into `cells` of the scene file.
+
+### Making and changing a tile set
+
+New tile set..., under the `tile_set` field of a `TileMap2D` in the Inspector,
+opens a small window. Choose the image of the tiles and type the width and the
+height of a tile in texels. Margin is the texels around the tiles at the edge
+of the image, and Spacing is the texels between two tiles. The window offers
+the name of the image with `.tileset` as the name of the file, and the name can
+be changed. It shows how many tiles the image holds, or why it cannot make the
+file: no image, an image that holds no tile of that size, a name that does not
+end in `.tileset`, or a file that is there already. Create writes the file
+below the asset folder and names it in the field. Undo empties the field again
+and leaves the file.
+
+The Collision button of the Tile Palette changes what a click on a tile does.
+While it is on, the palette marks in red what of each tile blocks bodies, and a
+click on a tile changes its `collision`:
+
+| The tile has | A click gives it |
+| --- | --- |
+| No collision | `.full`, the whole tile |
+| `.full` | `.{ .rect = .{ 0, 0.5, 1, 0.5 } }`, the lower half |
+| The lower half | No collision |
+| Another `rect` | The same `rect`. The tooltip of the tile says so. |
+
+Each click is one undo step, called Tile collision. It changes the entry of
+that tile in the tile set file and no other byte: the entry is replaced where
+it is, a tile with no entry gets a line before the entry of the next tile, and
+a tile left with no value of its own loses its entry. Comments and blank lines
+stay. The maps that use the tile set build their colliders again. Click
+Collision again to pick tiles.
 
 ## The Hierarchy
 
@@ -561,6 +593,9 @@ take the last item off, each as one undo step.
   `SpriteAnimator2D` has New sheet... and the component has Edit sheet. A
   `Sprite2D` with no animator has Add SpriteAnimator2D when a sheet names its
   texture.
+- The `tile_set` field of a `TileMap2D` has
+  [New tile set...](#making-and-changing-a-tile-set), and its
+  `collision_layer` lists the layers of the game's `Collider2D`.
 - On a prefab instance, Apply to scene file writes the instance's values into
   the prefab file, and Revert to scene file puts the prefab's values back.
   Revert keeps the position of a 2D root, and the position, rotation and

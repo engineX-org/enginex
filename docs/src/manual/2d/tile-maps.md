@@ -86,6 +86,17 @@ a tile picker. Its Tile Palette panel shows the tile set cut into tiles, with
 the `value`, `name`, `collision` and `walkable` of the hovered one. Each stroke
 is one undo step, and Save writes the cells into the scene file.
 
+The editor also writes tile set files. New tile set..., under the `tile_set`
+field of a `TileMap2D` in the Inspector, makes a `.tileset` from an image, a
+tile size, a margin and a spacing. With Collision on in the Tile Palette, a click on a tile changes its
+`collision`. [Making and changing a tile set](../editor.md#making-and-changing-a-tile-set)
+has both. `TileSetFile.write` gives the text of a new file: `.atlas` and
+`.tile_size`, the other fields that differ from their defaults, and a line for
+each tile that differs from a tile with no entry. `TileSetFile.withTile`
+changes the entry of one tile in the text of a file and leaves every other
+byte, comments too. `TileSetFile.grid` counts the tiles in a row and in a
+column of an atlas.
+
 ## World points and tiles
 
 `cellAt(point)` is the cell under a world point, which may be outside the map,
@@ -118,8 +129,9 @@ texture and a `z`.
 merge into rectangles, row runs grown down as far as they go, and each tile with
 a collision `rect` gets its own box. The shapes are on the collision layer
 `collision_layer`, `"world"` by default, a tag of the layer enum of the game. A
-name the enum lacks logs a warning and makes no colliders. Contacts, raycasts
-and overlaps name the map's entity.
+name the enum lacks logs a warning and makes no colliders. The Inspector lists
+the layers of the game's `Collider2D` for the field and notes a name that is
+not among them. Contacts, raycasts and overlaps name the map's entity.
 
 A tick that finds the cells, the world transform, the layer or the tile set of a
 map changed builds that map's body again, whole. A map that does not change

@@ -391,6 +391,13 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
         }
         if (c.igIsItemHovered(0)) c.igSetTooltip("Make a .anim2d file for the texture of the entity's Sprite2D, with a grid guessed from the image, and open it in the Sprite Sheet panel.");
     }
+    if (kind == .data and !ctx.readonly and !ctx.e.isNull() and f.hint.exts.len == 1 and std.mem.eql(u8, f.hint.exts[0], data_files.tileset)) {
+        const dup = if (ed.tile_paint.newSet(.{ .ed = ed, .key = ctx.at() })) |made| ed.doc.keptText(made) catch null else null;
+        if (dup) |d| {
+            fields.setSlice(bytes, d.ptr, d.len);
+            return true;
+        }
+    }
     if (current.len == 0) return changed;
     const files = &ed.run_assets.files;
     switch (kind) {

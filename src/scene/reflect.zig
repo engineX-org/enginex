@@ -131,6 +131,8 @@ pub const Pick = union(enum) {
     /// A string field: the name of a signal a `behaviour` `send` action sends. The list offers the names the
     /// `send` actions of the world and of the other open scenes hold, and any other name is accepted.
     signal,
+    /// A string field: a layer of a collider type of the game.
+    collision_layer: CollisionLayer,
 
     pub const Kind = std.meta.Tag(Pick);
 
@@ -151,6 +153,8 @@ pub const Pick = union(enum) {
     /// text of the sibling string `named_by` starts with (`Transform2D.pos`). With neither, or while
     /// `named_by` names none, entities that have a registered component.
     pub const EntityWith = struct { component: []const u8 = "", named_by: []const u8 = "" };
+    /// A tag of the layer enum of the collider type registered as `collider`, such as `"Collider2D"`.
+    pub const CollisionLayer = struct { collider: []const u8 };
 
     pub fn siblings(p: Pick, buf: *[8][]const u8) []const []const u8 {
         var n: usize = 0;
@@ -174,7 +178,7 @@ pub const Pick = union(enum) {
                 add(buf, &n, a.variant_of);
             },
             .entity_with => |a| add(buf, &n, a.named_by),
-            .layer, .render_pass, .output, .component, .action, .anim_event, .signal => {},
+            .layer, .render_pass, .output, .component, .action, .anim_event, .signal, .collision_layer => {},
         }
         return buf[0..n];
     }
