@@ -1,6 +1,7 @@
 //! `Physics2D`: the resource that owns the Box2D world, plus the queries on it.
 const b2 = @import("box2d");
 const cfg = @import("../ecs/config.zig");
+const ecs = @import("../ecs/ecs.zig");
 const events = @import("events.zig");
 const fileio = @import("../fileio.zig");
 const jobs = @import("../ecs/jobs.zig");
@@ -25,8 +26,19 @@ pub const ShapeInfo = struct {
     pub const one_way: u8 = 2;
     /// The shape is on a dynamic body.
     pub const dynamic: u8 = 4;
+    /// The shape is a sensor of the trigger tiles of a tile map, one of several on its body.
+    pub const tile_sensor: u8 = 8;
     /// Slot in use.
     pub const used: u8 = 128;
+};
+
+/// The overlaps of one entity with the sensors of one tile map.
+pub const TileTouch = struct {
+    /// Sensors of the map the entity overlaps now.
+    count: u32 = 0,
+    /// The body of the map was built again while the entity was inside, and no step has run since. The
+    /// entity gets no second enter when it is still inside after that step, and its exit when it is not.
+    carried: bool = false,
 };
 
 pub const TileBody = struct {
@@ -119,6 +131,9 @@ pub const Physics2D = struct {
     /// Box2D workers used by the step (1 = single threaded).
     box2d_workers: u32 = 1,
     tile_bodies: std.AutoHashMapUnmanaged(u64, TileBody) = .empty,
+    /// The sensors of a tile map (the first entity, as bits) that an entity (the second) overlaps, so that
+    /// the pair gets one enter and one exit whatever the number of trigger tiles it crosses.
+    tile_touches: std.AutoHashMapUnmanaged([2]u64, TileTouch) = .empty,
 
     pub fn init(pool: *jobs.Pool, c: Config) Physics2D {
         // Process-wide in Box2D: every world in the process shares it.
@@ -159,6 +174,7 @@ pub const Physics2D = struct {
         var tiles = p.tile_bodies.valueIterator();
         while (tiles.next()) |t| t.shapes.deinit(gpa);
         p.tile_bodies.deinit(gpa);
+        p.tile_touches.deinit(gpa);
         for (p.thread_events) |*l| l.deinit(gpa);
         gpa.free(p.thread_events);
         p.tick_events.deinit(gpa);
@@ -168,12 +184,34 @@ pub const Physics2D = struct {
 
     // ------------------------------------------------------------------ bookkeeping
 
-    pub fn dropTileBody(p: *Physics2D, e: Entity) void {
-        var t = (p.tile_bodies.fetchRemove(e.toBits()) orelse return).value;
+    /// Destroys the body of the tile map `map`. The entities inside its sensors keep their place in
+    /// `tile_touches` as carried, for the body that replaces it; with `gone`, for a map that is no more,
+    /// they are dropped.
+    pub fn dropTileBody(p: *Physics2D, o: struct { map: Entity, gone: bool = false }) void {
+        var t = (p.tile_bodies.fetchRemove(o.map.toBits()) orelse return).value;
+        if (o.gone) p.forgetTouches(.{ .map = o.map }) else {
+            var it = p.tile_touches.iterator();
+            while (it.next()) |kv| {
+                if (kv.key_ptr[0] == o.map.toBits()) kv.value_ptr.* = .{ .carried = true };
+            }
+        }
         for (t.shapes.items) |s| p.clearShape(s);
         p.clearBody(t.body);
         b2.b2DestroyBody(t.body);
         t.shapes.deinit(gpa);
+    }
+
+    /// Drops the counted overlaps of the sensors of `map`, and with `world` those of entities that are gone.
+    pub fn forgetTouches(p: *Physics2D, o: struct { map: ?Entity = null, world: ?*ecs.World = null }) void {
+        var drop: std.ArrayList([2]u64) = .empty;
+        defer drop.deinit(gpa);
+        var it = p.tile_touches.keyIterator();
+        while (it.next()) |k| {
+            const of_map = if (o.map) |e| k[0] == e.toBits() else false;
+            const gone = if (o.world) |w| !w.isAlive(Entity.fromBits(@intCast(k[1]))) else false;
+            if (of_map or gone) drop.append(gpa, k.*) catch @panic("physics2d: out of memory");
+        }
+        for (drop.items) |k| _ = p.tile_touches.remove(k);
     }
 
     pub fn setShape(p: *Physics2D, id: b2.b2ShapeId, info: ShapeInfo) void {

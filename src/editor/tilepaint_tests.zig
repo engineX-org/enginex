@@ -300,11 +300,11 @@ test "editor: the Tile Palette shows the data of the hovered tile, its tool butt
     const q = marks.rect("tile:1").?;
     r.mouseTo(.{ .x = q[0] + q[2] * 0.5, .y = q[1] + q[3] * 0.5 });
     r.settle();
-    try expectEqualStrings("tile 1\nname wall\nvalue 5\ncollision full\nwalkable no", marks.tooltip());
+    try expectEqualStrings("tile 1\nname wall\nvalue 5\ncollision full\nwalkable no\none-way no\ntrigger no", marks.tooltip());
     const ledge = marks.rect("tile:2").?;
     r.mouseTo(.{ .x = ledge[0] + ledge[2] * 0.5, .y = ledge[1] + ledge[3] * 0.5 });
     r.settle();
-    try expectEqualStrings("tile 2\nname ledge\nvalue 0\ncollision rect 0 0.5 1 0.5\nwalkable yes", marks.tooltip());
+    try expectEqualStrings("tile 2\nname ledge\nvalue 0\ncollision rect 0 0.5 1 0.5\nwalkable yes\none-way no\ntrigger no", marks.tooltip());
     try expect(marks.rect("tile:3") != null and marks.rect("tile:4") == null);
 
     inline for (.{ c.ImGuiKey_B, c.ImGuiKey_L, c.ImGuiKey_U, c.ImGuiKey_G, c.ImGuiKey_D, c.ImGuiKey_I }, comptime std.enums.values(TilePaint.Tool)) |key, tool| {
@@ -571,6 +571,42 @@ test "editor: with Collision on, a click on a tile of the Tile Palette goes from
     try clickMark(r, palette, "tile:2");
     try expectEqual(@as(u16, 2), r.ed.tile_paint.tile);
     try r.scratch.expectFile("assets/t.tileset", by_hand);
+}
+
+test "editor: with One-way or Trigger on, a click on a tile of the Tile Palette turns that flag on and the other off in the line of the tile, a second click turns it off, and each click is one undo step" {
+    const r = try open();
+    defer r.close();
+    const doc = &r.ed.doc;
+    const palette = &r.ed.tile_paint.marks;
+
+    try clickMark(r, palette, "mode:one_way");
+    try expectEqual(TilePaint.Mode.one_way, r.ed.tile_paint.mode);
+    try clickMark(r, palette, "tile:0");
+    try expect(room(r).tile_set.tile(0).?.one_way and !room(r).tile_set.tile(0).?.trigger);
+    try expectEqualStrings("Tile one-way", doc.undoLabel().?);
+    try r.scratch.expectReplaced(.{ .rel = "assets/t.tileset", .original = tile_set, .old = "        .{ .index = 1,", .new = "        .{ .index = 0, .one_way = true },\n        .{ .index = 1,", .expected_count = 1 });
+
+    try clickMark(r, palette, "mode:trigger");
+    try expectEqual(TilePaint.Mode.trigger, r.ed.tile_paint.mode);
+    try clickMark(r, palette, "tile:0");
+    try expect(room(r).tile_set.tile(0).?.trigger and !room(r).tile_set.tile(0).?.one_way);
+    try expectEqualStrings("Tile trigger", doc.undoLabel().?);
+    try r.scratch.expectReplaced(.{ .rel = "assets/t.tileset", .original = tile_set, .old = "        .{ .index = 1,", .new = "        .{ .index = 0, .trigger = true },\n        .{ .index = 1,", .expected_count = 1 });
+    try expect(std.mem.find(u8, palette.tooltip(), "one-way no\ntrigger yes") != null);
+
+    try clickMark(r, palette, "tile:0");
+    try expect(!room(r).tile_set.tile(0).?.trigger);
+    try r.scratch.expectFile("assets/t.tileset", tile_set);
+
+    try clickMark(r, palette, "tile:2");
+    try expect(room(r).tile_set.tile(2).?.trigger and room(r).tile_set.tile(2).?.collision == .rect);
+    try r.scratch.expectReplaced(.{ .rel = "assets/t.tileset", .original = tile_set, .old = ".collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } } },", .new = ".collision = .{ .rect = .{ 0, 0.5, 1, 0.5 } }, .trigger = true },", .expected_count = 1 });
+
+    for (0..4) |_| try doc.undo();
+    r.settle();
+    try r.scratch.expectFile("assets/t.tileset", tile_set);
+    try expect(!doc.canUndo());
+    try expect(!room(r).tile_set.tile(0).?.one_way and !room(r).tile_set.tile(2).?.trigger);
 }
 
 test "editor: the collision_layer of a TileMap2D is picked from the layers of the game's Collider2D, and a layer the game lacks is noted" {
