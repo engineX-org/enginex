@@ -202,7 +202,13 @@ normal texel, and `draw_b.y` or `draw_b.z` of the block `sys_fs_draw` is 0;
 with one it is 1.
 The fragment stage reads the vertex's texture coordinates in `v_uv` and `v_uv1`
 and its colour in `v_color`, white for a model without one; `builtin:pbr`
-multiplies the base colour by it.
+multiplies the base colour by it. It reads the entity's `Mesh3D.tint` in
+`v_tint`, in linear values, and its `Mesh3D.params` in `v_params`;
+`builtin:pbr` multiplies the base colour by the tint too. The vertex stage has
+them as `inst_tint` and `inst_params`. They come with each instance, so
+entities with different values still draw in one instanced draw. A fragment
+stage that declares its inputs itself, without `enginex_fs`, declares
+`flat in vec4 v_tint` and `flat in vec4 v_params` after `v_color`.
 `time.x` of the vertex block `sys_vs_frame` is `Gfx.time`, which the game sets
 every frame, and `time.y` is its value at the last frame.
 
@@ -215,6 +221,10 @@ its own. Its own vertex stage calls it, and two more vertex stages take it with
 ```glsl
 {{#include ../../snippets/swell.glsl}}
 ```
+
+The block of `enginex_displace` may come before `@include_block enginex_vs`
+or after it. After it, the function can read the vertex inputs, such as
+`inst_params` for a motion each entity sets.
 
 The velocity stage moves the vertex's last position with the same function
 and `time.y`. A motion that depends on more of the last frame than its time

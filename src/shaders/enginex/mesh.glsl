@@ -5,10 +5,15 @@
 // Everything named sys_* belongs to the engine. A game's own uniform blocks, textures and samplers use the other
 // bindings: blocks 1, 3, 5 to 7, textures 0 to 3 and 19 to 31, samplers 0 and 7 to 13.
 //
+// Per entity, the vertex stage has `inst_tint` (the `Mesh3D.tint`, linear) and `inst_params` (the `Mesh3D.params`), and
+// `enginex_emit` passes them to the fragment stage as `v_tint` and `v_params`. They come with each instance, so
+// entities with different values still draw in one instanced draw.
+//
 // A vertex stage takes `@include_block enginex_vs` and writes its own `main`, or the program uses `enginex_vs_mesh`.
 // A vertex stage that moves vertices defines `vec3 enginex_displace(vec3 world_pos, vec3 world_normal, float time)`
 // in a block of its own and has two more vertex stages: `#define ENGINEX_DEPTH` and `#define ENGINEX_VELOCITY`, each
-// followed by its block and `@include_block enginex_vs`, paired with `enginex_fs_depth` and `enginex_fs_velocity`.
+// with `@include_block enginex_vs` and its block, paired with `enginex_fs_depth` and `enginex_fs_velocity`. Its block
+// may come before `enginex_vs` or after it; after it, the function can read the vertex inputs, such as `inst_params`.
 // The velocity stage moves last frame's position with the same function, unless it also has
 // `#define ENGINEX_DISPLACE_PREV` and its block defines `vec3 enginex_displace_prev(vec3 world_pos, vec3 world_normal,
 // float time)` for a motion that depends on more of last frame than `time.y`.
@@ -33,11 +38,13 @@ layout(location=5) in vec4 inst1;
 layout(location=6) in vec4 inst2;
 layout(location=7) in vec2 uv1;
 layout(location=8) in vec4 color;
+layout(location=9) in vec4 inst_tint;      // the entity's `Mesh3D.tint`, linear
+layout(location=10) in vec4 inst_params;   // the entity's `Mesh3D.params`
 #ifdef ENGINEX_VELOCITY
-layout(location=9) in vec4 prev0;
-layout(location=10) in vec4 prev1;
-layout(location=11) in vec4 prev2;
-layout(location=12) in vec3 ppos;
+layout(location=11) in vec4 prev0;
+layout(location=12) in vec4 prev1;
+layout(location=13) in vec4 prev2;
+layout(location=14) in vec3 ppos;
 out vec3 v_cur;
 out vec3 v_prev;
 #elif !defined(ENGINEX_DEPTH)
@@ -47,6 +54,8 @@ out vec4 v_tan;
 out vec2 v_uv;
 out vec2 v_uv1;
 out vec4 v_color;
+flat out vec4 v_tint;
+flat out vec4 v_params;
 #endif
 
 // The rows of a 3x4 world matrix applied to a point.
@@ -76,8 +85,17 @@ void enginex_emit(vec3 wp, vec3 n, vec4 t) {
     v_uv = uv0;
     v_uv1 = uv1;
     v_color = color;
+    v_tint = inst_tint;
+    v_params = inst_params;
     gl_Position = view_proj * vec4(wp, 1.0);
 }
+#endif
+
+#if defined(ENGINEX_DEPTH) || defined(ENGINEX_VELOCITY)
+vec3 enginex_displace(vec3 world_pos, vec3 world_normal, float time);
+#ifdef ENGINEX_DISPLACE_PREV
+vec3 enginex_displace_prev(vec3 world_pos, vec3 world_normal, float time);
+#endif
 #endif
 
 #ifdef ENGINEX_DEPTH
@@ -217,6 +235,8 @@ in vec4 v_tan;
 in vec2 v_uv;
 in vec2 v_uv1;
 in vec4 v_color;
+flat in vec4 v_tint;
+flat in vec4 v_params;
 @include_block enginex_uv
 
 // The texture coordinates of material texture `k` (0 base colour, 1 normal, 2 orm, 3 emissive): its set of

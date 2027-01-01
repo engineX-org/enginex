@@ -72,6 +72,8 @@ in vec4 v_tan;
 in vec2 v_uv;
 in vec2 v_uv1;
 in vec4 v_color;
+flat in vec4 v_tint;
+flat in vec4 v_params;
 out vec4 frag_color;
 void main() {
     frag_color = texture(sampler2D(speckle, smp), v_uv);

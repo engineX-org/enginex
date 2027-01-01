@@ -142,6 +142,24 @@ Two meshes need no file:
 Their material factors are the neutral ones of glTF, so a `.material` file on
 them means what it says.
 
+## Tint and parameters
+
+`tint` on `Mesh3D` is a colour that multiplies the base colour of the
+standard material, alpha included, so trees of one model can differ in their
+green and a hit enemy can flash. `params` holds four numbers of the entity's
+own, which the standard material ignores and a game's mesh shader reads
+([Materials and shaders](../materials-and-shaders.md#mesh-shaders)). Both
+change from frame to frame without a new model or pipeline, and meshes of one
+model and material still draw in one instanced draw whatever their values.
+This flash turns a mesh red and fades it back to white in 0.2 s:
+
+```zig
+{{#include ../../../snippets/models.zig:look}}
+```
+
+The voxels of SDFGI take the colour of the material without the tint, so the
+light a tinted mesh bounces has the material's colour.
+
 ## Meshes made by the game
 
 `ctx.assets.models.fromVertices` makes a model from positions and triangle

@@ -9,6 +9,7 @@ const ecs = @import("../ecs/ecs.zig");
 const environment = @import("environment.zig");
 const lights = @import("lights.zig");
 const line = @import("line.zig");
+const m = @import("../math.zig");
 const morph = @import("morph.zig");
 const particles = @import("particles.zig");
 const probe = @import("probe.zig");
@@ -69,6 +70,14 @@ pub const Mesh3D = struct {
     /// textures and factors the material multiplies. A material whose `blend` is not `.none` draws the
     /// mesh in the transparent pass, without a shadow.
     material: []const u8 = "",
+    /// A colour (sRGB) that multiplies the base colour of the standard material, alpha included. A mesh shader reads
+    /// it as `inst_tint` in its vertex stage and `v_tint` in its fragment stage (`enginex/mesh.glsl`), in linear
+    /// values. Meshes of one model and material with different tints still draw as one instanced draw.
+    tint: m.Color = .white,
+    /// Four numbers of the entity's own for a mesh shader: `inst_params` in its vertex stage, `v_params` in its
+    /// fragment stage. The standard material ignores them. Like `tint`, they change from frame to frame without a new
+    /// model or pipeline, and meshes with different values still draw as one instanced draw.
+    params: [4]f32 = .{ 0, 0, 0, 0 },
     /// False hides the mesh from the camera. It still casts a shadow while `cast_shadows` is true.
     visible: bool = true,
     cast_shadows: bool = true,

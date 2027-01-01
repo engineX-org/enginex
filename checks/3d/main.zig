@@ -13,6 +13,7 @@ const std = @import("std");
 const log = e.log;
 const manifest = @import("manifest.zig");
 const modules = @import("modules.zig");
+const shd_bend = @import("shd_bend");
 const shd_depthresolve = @import("shd_depthresolve");
 const shd_depthresolve_water = @import("shd_depthresolve_water");
 const shd_textures = @import("shd_textures");
@@ -299,7 +300,7 @@ pub const options: e.app.Options = .{
     .loading_frame = true,
     .high_dpi = false,
     .shot_scale = 1,
-    .shaders = &.{ e.gfx.Program.of(shd_water, "water"), e.gfx.Program.of(shd_water, "water_depth"), e.gfx.Program.of(shd_water, "water_velocity"), e.gfx.Program.of(shd_worldpos, "worldpos"), e.gfx.Program.of(shd_depthresolve, "depthresolve"), e.gfx.Program.of(shd_depthresolve_water, "depthresolve_water"), e.gfx.Program.of(shd_textures, "textures"), e.gfx.Program.of(shd_textures, "textures_quad") },
+    .shaders = &.{ e.gfx.Program.of(shd_water, "water"), e.gfx.Program.of(shd_water, "water_depth"), e.gfx.Program.of(shd_water, "water_velocity"), e.gfx.Program.of(shd_worldpos, "worldpos"), e.gfx.Program.of(shd_depthresolve, "depthresolve"), e.gfx.Program.of(shd_depthresolve_water, "depthresolve_water"), e.gfx.Program.of(shd_textures, "textures"), e.gfx.Program.of(shd_textures, "textures_quad"), e.gfx.Program.of(shd_bend, "bend"), e.gfx.Program.of(shd_bend, "bend_depth"), e.gfx.Program.of(shd_bend, "bend_velocity") },
 };
 
 pub fn main(init: std.process.Init) void {

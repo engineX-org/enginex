@@ -183,7 +183,16 @@ const Item = struct {
     skin: u32 = no_morph,
     terrain: u16 = no_terrain,
     first_vertex: u32 = 0,
+    look: Look = .{},
 };
+
+/// The second per-instance stream of a mesh draw, vertex buffer `look_slot`: the entity's `Mesh3D.tint` (linear) and
+/// `Mesh3D.params`, at the shader inputs `inst_tint` (location 9) and `inst_params` (location 10).
+const Look = extern struct {
+    tint: m.Color = .white,
+    params: [4]f32 = .{ 0, 0, 0, 0 },
+};
+const look_slot = 5;
 
 const no_terrain = terrain_draw.no_terrain;
 
@@ -268,6 +277,7 @@ const EntityDraw = struct {
     morph: ?*const morph.MorphWeights = null,
     terrain: u16 = no_terrain,
     first_vertex: u32 = 0,
+    look: Look = .{},
 };
 
 pub const Sun = struct {
@@ -634,6 +644,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, pr
         .lod = levels[0],
         .shadow_lod = levels[1],
         .morph = mw,
+        .look = .{ .tint = mr.tint.toLinear(), .params = mr.params },
     };
 }
 
@@ -851,6 +862,7 @@ const Gpu = struct {
     ready: bool = false,
     // One set per view the editor draws in a frame: a transient resource is written once per frame.
     inst_buf: [view_sets]sg.Buffer = @splat(.{}),
+    look_buf: [view_sets]sg.Buffer = @splat(.{}),
     /// Last frame's instance rows of the camera's opaque list; made when temporal antialiasing first needs them.
     prev_buf: [view_sets]sg.Buffer = @splat(.{}),
     light_img: [view_sets]sg.Image = @splat(.{}),
@@ -973,6 +985,9 @@ fn meshLayout(o: struct { skinned: bool, full: bool }) sg.VertexLayoutState {
         l.attrs[7] = .{ .format = .FLOAT2, .offset = @offsetOf(assets.Vertex, "uv1"), .buffer_index = if (o.skinned) 2 else 0 };
         l.attrs[8] = .{ .format = .USHORT4N, .offset = @offsetOf(assets.Vertex, "color"), .buffer_index = if (o.skinned) 2 else 0 };
         if (o.skinned) l.buffers[2].stride = @sizeOf(assets.Vertex);
+        l.buffers[look_slot] = .{ .stride = @sizeOf(Look), .step_func = .PER_INSTANCE };
+        l.attrs[9] = .{ .format = .FLOAT4, .offset = @offsetOf(Look, "tint"), .buffer_index = look_slot };
+        l.attrs[10] = .{ .format = .FLOAT4, .offset = @offsetOf(Look, "params"), .buffer_index = look_slot };
         inst = 4;
     }
     l.attrs[inst] = .{ .format = .FLOAT4, .offset = 0, .buffer_index = 1 };
@@ -985,8 +1000,8 @@ fn velocityMeshLayout(skinned: bool) sg.VertexLayoutState {
     var l = meshLayout(.{ .skinned = skinned, .full = true });
     l.buffers[3] = .{ .stride = 48, .step_func = .PER_INSTANCE };
     l.buffers[4].stride = if (skinned) skin_prev_stride else @sizeOf(assets.Vertex);
-    inline for (0..3) |k| l.attrs[9 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 3 };
-    l.attrs[12] = .{ .format = .FLOAT3, .offset = 0, .buffer_index = 4 };
+    inline for (0..3) |k| l.attrs[11 + k] = .{ .format = .FLOAT4, .offset = @intCast(16 * k), .buffer_index = 3 };
+    l.attrs[14] = .{ .format = .FLOAT3, .offset = 0, .buffer_index = 4 };
     return l;
 }
 
@@ -1161,6 +1176,7 @@ pub const Render3d = struct {
     point_tile: u32 = 512,
     sun_tile: u32 = 2048,
     inst_rows: std.ArrayList([12]f32) = .empty,
+    inst_looks: std.ArrayList(Look) = .empty,
     prev_inst_rows: std.ArrayList([12]f32) = .empty,
     prev_pool: std.ArrayList([12]f32) = .empty,
     cluster_view: cluster.View = undefined,
@@ -1420,6 +1436,7 @@ pub const Render3d = struct {
                     .skin = skin,
                     .terrain = e.terrain,
                     .first_vertex = e.first_vertex,
+                    .look = e.look,
                 }) catch @panic("oom");
             }
         }
@@ -1429,9 +1446,11 @@ pub const Render3d = struct {
         if (o.list.items.items.len == 0) return;
         if (o.transparent) std.sort.pdq(Item, o.list.items.items, {}, itemBackToFront) else std.sort.pdq(Item, o.list.items.items, {}, itemLess);
         var inst_rows = self.inst_rows;
+        var inst_looks = self.inst_looks;
         var prev_inst_rows = self.prev_inst_rows;
         defer {
             self.inst_rows = inst_rows;
+            self.inst_looks = inst_looks;
             self.prev_inst_rows = prev_inst_rows;
         }
         const prev_pool = self.prev_pool.items;
@@ -1454,6 +1473,7 @@ pub const Render3d = struct {
             const first_prev: u32 = @intCast(prev_inst_rows.items.len);
             for (items[i..j]) |x| {
                 inst_rows.append(alloc, x.rows) catch @panic("oom");
+                inst_looks.append(alloc, x.look) catch @panic("oom");
                 if (o.with_prev) prev_inst_rows.append(alloc, prev_pool[x.prev]) catch @panic("oom");
             }
             batches.append(alloc, .{ .item = i, .count = j - i, .first_inst = first, .first_prev = first_prev }) catch @panic("oom");
@@ -2095,6 +2115,7 @@ pub const Render3d = struct {
         const ctx_drawn: u32 = if (ctx) |cw| self.extract(.{ .gfx = gx, .w = cw, .buf = &self.context_ents, .view = view, .alpha = alpha }).drawn else 0;
 
         self.inst_rows.clearRetainingCapacity();
+        self.inst_looks.clearRetainingCapacity();
         self.prev_inst_rows.clearRetainingCapacity();
         self.prev_pool.clearRetainingCapacity();
         self.morphBegin(set);
@@ -2617,6 +2638,7 @@ pub const Render3d = struct {
         self.gpu.ready = true;
         for (0..view_sets) |i| {
             self.gpu.inst_buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
+            self.gpu.look_buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * @sizeOf(Look) });
             self.gpu.light_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = light_rows, .pixel_format = .RGBA32F });
             self.gpu.light_view[i] = sg.makeView(.{ .texture = .{ .image = self.gpu.light_img[i] } });
         }
@@ -2947,6 +2969,8 @@ pub const Render3d = struct {
         if (self.inst_rows.items.len > 0) {
             const bytes = self.inst_rows.items.len * 48;
             sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = self.inst_rows.items.ptr, .size = bytes } }, .dst = .{ .buffer = self.gpu.inst_buf[self.view_set] }, .size = bytes });
+            const look_bytes = self.inst_looks.items.len * @sizeOf(Look);
+            sg.writeBufferTransient(.{ .src = .{ .data = .{ .ptr = self.inst_looks.items.ptr, .size = look_bytes } }, .dst = .{ .buffer = self.gpu.look_buf[self.view_set] }, .size = look_bytes });
         }
         self.uploadPalettes();
         self.runMorph(gx);
@@ -2996,6 +3020,13 @@ pub const Render3d = struct {
                 .size = .{ .width = light_tex_w, .height = @intCast(rows), .num_slices = 1 },
             });
         }
+    }
+
+    fn bindInstances(self: *Render3d, bind: *sg.Bindings, first: u32) void {
+        bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
+        bind.vertex_buffer_offsets[1] = @intCast(first * 48);
+        bind.vertex_buffers[look_slot] = self.gpu.look_buf[self.view_set];
+        bind.vertex_buffer_offsets[look_slot] = @intCast(first * @sizeOf(Look));
     }
 
     fn depthKey(self: *Render3d, gx: *gfx.Gfx, it: *const Item, key: PipeKey) PipeKey {
@@ -3059,8 +3090,7 @@ pub const Render3d = struct {
             self.applyDepthUniforms(.{ .gfx = o.gfx, .key = key, .vp = o.vp, .fade = it.fade, .new_pipe = new_pipe, .terrain = it.terrain });
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
-            bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
-            bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+            self.bindInstances(&bind, b.first_inst);
             bind.index_buffer = mesh.ib;
             sg.applyBindings(bind);
             const rg = prim.range(it.lod);
@@ -3326,8 +3356,7 @@ pub const Render3d = struct {
             self.applyDepthUniforms(.{ .gfx = gx, .key = key, .vp = vp, .fade = it.fade, .new_pipe = new_pipe, .terrain = it.terrain });
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
-            bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
-            bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+            self.bindInstances(&bind, b.first_inst);
             bind.index_buffer = mesh.ib;
             sg.applyBindings(bind);
             const rg = prim.range(it.lod);
@@ -3656,8 +3685,7 @@ pub const Render3d = struct {
         self.applyTerrainVs(.{ .index = it.terrain });
         var bind = sg.Bindings{};
         self.bindVb(&bind, mesh.vb, it);
-        bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
-        bind.vertex_buffer_offsets[1] = @intCast(o.b.first_inst * 48);
+        self.bindInstances(&bind, o.b.first_inst);
         bind.index_buffer = mesh.ib;
         self.bindMeshSystem(.{ .gfx = o.gfx, .ss = o.ss, .views = o.views, .bind = &bind });
         self.applyTerrainLooks(.{ .index = it.terrain, .bind = &bind });
@@ -3726,8 +3754,7 @@ pub const Render3d = struct {
             }
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
-            bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
-            bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+            self.bindInstances(&bind, b.first_inst);
             bind.index_buffer = mesh.ib;
             for (ed.textures) |ts| if (!ts.engineBound()) if (fxm.modelTexture(ts.name)) |k| {
                 bind.views[ts.view] = if (k == 3 and it.effect == no_effect) prim.bare.emissive_view else prim.views[k];
@@ -3925,8 +3952,7 @@ pub const Render3d = struct {
                 var bind = sg.Bindings{};
                 self.bindVb(&bind, mesh.vb, it);
                 self.bindPrevVb(&bind, it);
-                bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
-                bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+                self.bindInstances(&bind, b.first_inst);
                 bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
                 bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
                 bind.index_buffer = mesh.ib;
@@ -3954,8 +3980,7 @@ pub const Render3d = struct {
                 var bind = sg.Bindings{};
                 self.bindVb(&bind, mesh.vb, it);
                 self.bindPrevVb(&bind, it);
-                bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
-                bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+                self.bindInstances(&bind, b.first_inst);
                 bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
                 bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
                 bind.index_buffer = mesh.ib;
@@ -3978,8 +4003,7 @@ pub const Render3d = struct {
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
             self.bindPrevVb(&bind, it);
-            bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
-            bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+            self.bindInstances(&bind, b.first_inst);
             bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
             bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
             bind.index_buffer = mesh.ib;
@@ -4100,8 +4124,7 @@ pub const Render3d = struct {
                 self.applyTerrainVs(.{ .index = it.terrain });
                 var bind = sg.Bindings{};
                 self.bindVb(&bind, mesh.vb, it);
-                bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
-                bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+                self.bindInstances(&bind, b.first_inst);
                 bind.index_buffer = mesh.ib;
                 self.applyTerrainLooks(.{ .index = it.terrain, .bind = &bind });
                 bind.views[shd_terrain.VIEW_g_brdf_tex] = self.ibl.lutView();
@@ -4126,8 +4149,7 @@ pub const Render3d = struct {
             }
             var bind = sg.Bindings{};
             self.bindVb(&bind, mesh.vb, it);
-            bind.vertex_buffers[1] = self.gpu.inst_buf[self.view_set];
-            bind.vertex_buffer_offsets[1] = @intCast(b.first_inst * 48);
+            self.bindInstances(&bind, b.first_inst);
             bind.index_buffer = mesh.ib;
             bind.views[shd_ssr.VIEW_base_tex] = prim.views[0];
             bind.views[shd_ssr.VIEW_normal_tex] = prim.views[1];
@@ -4434,6 +4456,7 @@ pub const Render3d = struct {
         for (&self.spot_lists) |*l| l.deinit();
         for (&self.point_lists) |*l| l.deinit();
         self.inst_rows.deinit(alloc);
+        self.inst_looks.deinit(alloc);
         self.prev_inst_rows.deinit(alloc);
         self.prev_pool.deinit(alloc);
         self.poses.deinit(alloc);

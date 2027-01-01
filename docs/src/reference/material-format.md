@@ -33,7 +33,7 @@ target, or on a mesh the model's image.
 | ------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
 | `fullscreen`  | any     | One triangle over the target. The shader has no vertex inputs.                                                    |
 | `quad`        | 2D      | A quad over a canvas, drawn with `Canvas.effect`. The shader has the vertex inputs `pos` and `uv0`. A material no pass names loads with `Gfx.ensureMaterial`. |
-| `static_mesh` | 3D      | The meshes of the 3D renderer, skinned ones too. The shader has `pos`, `normal`, `tangent`, `uv0`, `uv1`, `color` and `inst0` to `inst2`. |
+| `static_mesh` | 3D      | The meshes of the 3D renderer, skinned ones too. The shader has `pos`, `normal`, `tangent`, `uv0`, `uv1`, `color`, `inst0` to `inst2`, and the entity's `inst_tint` and `inst_params`. |
 
 A `static_mesh` material on a game's program is checked against the engine's
 bindings in `enginex/mesh.glsl`. Each of these is an error:
