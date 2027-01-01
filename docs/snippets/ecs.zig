@@ -64,6 +64,25 @@ fn buildLevel(world: *ecs.World) void {
 }
 // ANCHOR_END: exclusive
 
+// ANCHOR: script
+const Bumped = struct { at: f32 };
+
+const Bouncer = struct {
+    speed: f32 = 2,
+    wall: f32 = 10,
+
+    pub fn update(b: *Bouncer, go: ecs.GameObject) void {
+        const at = go.pos2D();
+        go.setPos2D(.{ .x = at.x + b.speed, .y = at.y });
+        if (at.x + b.speed < b.wall) return;
+        b.speed = -b.speed;
+        go.sendEvent(Bumped, .{ .at = at.x });
+        const dust = go.spawn(.{e.transform.Transform2D{ .pos = at }});
+        dust.add(Frozen{});
+    }
+};
+// ANCHOR_END: script
+
 // ANCHOR: events
 const Coin = struct { value: u32 = 5 };
 const Picked = struct { value: u32 };
@@ -155,6 +174,20 @@ test "ecs: an exclusive system spawns and adds directly" {
     world.addSystem(.update, buildLevel);
     world.update(1.0 / 60.0);
     try std.testing.expectEqual(@as(usize, 1), world.query(.{ Health, Frozen }).count());
+}
+
+test "ecs: a script moves its entity, sends an event and spawns through its GameObject" {
+    var world = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = null });
+    defer world.deinit();
+    world.addEvents(Bumped);
+    var cursor: ecs.Events(Bumped).Cursor = .{};
+    const ball = world.spawn(.{ e.transform.Transform2D{}, Bouncer{} });
+    for (0..5) |_| world.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(f32, 10), world.get(e.transform.Transform2D, ball).?.pos.x);
+    try std.testing.expectEqual(@as(usize, 1), world.resource(ecs.Events(Bumped)).?.read(&cursor).len);
+    try std.testing.expectEqual(@as(usize, 1), world.query(.{Frozen}).count());
+    world.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(f32, 8), world.get(e.transform.Transform2D, ball).?.pos.x);
 }
 
 test "ecs: a system reads the events a system before it sent in the same tick, each once" {

@@ -364,8 +364,9 @@ test "ecs: command buffers give the same world for 0, 1 and many workers, with p
 }
 
 fn family(q: Query(.{Health}), cmd: *Commands) void {
-    _ = q;
     const parent = cmd.spawn(.{Counter{ .n = 1 }});
+    var it = q.chunks();
+    while (it.next()) |ch| for (ch.entities()) |e| parent.adopt(e);
     parent.add(Marker{ .v = 7 });
     const child = parent.spawnChild(.{Counter{ .n = 2 }});
     _ = child.spawnChild(.{Counter{ .n = 3 }});
@@ -382,7 +383,7 @@ fn counterEntity(w: *World, n: u32) ?Entity {
     return null;
 }
 
-test "ecs: a system spawns a parent, its child and a grandchild in one run, and each ChildOf names the one before" {
+test "ecs: a system spawns a parent, its child and a grandchild in one run, adopts an entity that exists, and each ChildOf names its parent" {
     for ([_]u32{ 0, 3 }) |threads| {
         var w = try newWorld(threads);
         defer w.deinit();
@@ -398,6 +399,8 @@ test "ecs: a system spawns a parent, its child and a grandchild in one run, and 
         try std.testing.expectEqual(@as(u32, 7), w.get(Marker, parent).?.v);
         try std.testing.expectEqual(@as(u32, 8), w.get(Marker, child).?.v);
         try std.testing.expect(!w.has(Marker, counterEntity(&w, 4).?));
+        var hit = w.query(.{ Health, transform.ChildOf }).chunks();
+        try std.testing.expect(hit.next().?.slice(transform.ChildOf)[0].parent.eql(parent));
     }
 }
 
@@ -657,6 +660,46 @@ test "ecs: direct structural changes are refused while systems run" {
     try std.testing.expect(!w.structuralChangeAllowed());
     w.unlockIteration();
 }
+
+const Stepped = struct { from: Entity, x: f32 };
+
+const Stepper = struct {
+    pub fn update(_: *Stepper, go: GameObject) void {
+        const at = go.pos2D();
+        go.setPos2D(.{ .x = at.x + 1, .y = at.y });
+        go.sendEvent(Stepped, .{ .from = go.entity(), .x = at.x + 1 });
+        if (at.x + 1 != 2) return;
+        const tree = go.spawn(.{Counter{ .n = 20 }});
+        _ = tree.spawnChild(.{Counter{ .n = 21 }});
+    }
+};
+
+const Climber = struct {
+    pub fn update(_: *Climber, go: GameObject) void {
+        const at = go.pos3D();
+        go.setPos3D(.{ .x = at.x, .y = at.y + 0.5, .z = at.z });
+    }
+};
+
+test "ecs: a script reads and writes its position in 2D and 3D, sends an event and spawns a tree through its GameObject" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    w.addEvents(Stepped);
+    const flat = w.spawn(.{ transform.Transform2D{}, Stepper{} });
+    const tall = w.spawn(.{ transform.Transform3D{}, Climber{} });
+    var cursor: ecs.Events(Stepped).Cursor = .{};
+    w.update(1.0 / 60.0);
+    const first = w.resource(ecs.Events(Stepped)).?.read(&cursor);
+    try std.testing.expectEqual(@as(usize, 1), first.len);
+    try std.testing.expect(first[0].from.eql(flat));
+    w.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(f32, 2), w.get(transform.Transform2D, flat).?.pos.x);
+    try std.testing.expectEqual(@as(f32, 1), w.get(transform.Transform3D, tall).?.pos.y);
+    try std.testing.expectEqual(@as(f32, 2), w.resource(ecs.Events(Stepped)).?.read(&cursor)[0].x);
+    const root = counterEntity(&w, 20).?;
+    try std.testing.expect(w.get(transform.ChildOf, counterEntity(&w, 21).?).?.parent.eql(root));
+}
+
 // ---------------------------------------------------------------------------------- scripts
 
 const SpinnerTally = struct { starts: u32 = 0, updates: u32 = 0, destroyed: u32 = 0 };

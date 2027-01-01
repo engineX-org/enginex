@@ -419,7 +419,8 @@ const Walker = struct {
 
     pub fn update(w: *Walker, go: ecs.GameObject) void {
         const map = go.world().resource(input.ActionMap(Walk)).?;
-        go.get(transform.Transform2D).?.pos.x += map.axis(.left, .right) * w.speed;
+        const at = go.pos2D();
+        go.setPos2D(.{ .x = at.x + map.axis(.left, .right) * w.speed, .y = at.y });
     }
 };
 
@@ -1157,8 +1158,7 @@ const Dropper = struct {
     pub fn update(d: *Dropper, go: ecs.GameObject) void {
         if (d.dropped) return;
         d.dropped = true;
-        var cmd = go.world().commands();
-        const crate = cmd.instantiate("prefabs/crate.scene");
+        const crate = go.instantiate("prefabs/crate.scene");
         crate.add(Crate{ .n = 7 });
         crate.add(transform.Transform2D{ .pos = .{ .x = 70, .y = 0 } });
     }
@@ -1176,7 +1176,7 @@ const DropGame = struct {
     }
 };
 
-test "ecs: a script hook instantiates a prefab through the world's Commands" {
+test "ecs: a script hook instantiates a prefab through its GameObject" {
     var h = try app.Harness(DropGame).init(std.testing.allocator, spawn_options);
     defer h.deinit();
     h.tick(2);
@@ -1185,4 +1185,34 @@ test "ecs: a script hook instantiates a prefab through the world's Commands" {
     try std.testing.expectEqual(@as(usize, 1), got.len);
     try std.testing.expectEqual(@as(u32, 7), got[0].n);
     try std.testing.expectEqual(@as(f32, 70), got[0].x);
+}
+
+const NamedGame = struct {
+    one: ?ecs.Entity = null,
+    reloads: u32 = 0,
+
+    pub fn sceneLoaded(g: *NamedGame, ctx: *app.Ctx) void {
+        g.one = ctx.world.findByName("one");
+    }
+
+    pub fn tick(g: *NamedGame, ctx: *app.Ctx, _: f32) void {
+        if (g.reloads > 0) return;
+        g.reloads += 1;
+        ctx.reloadScene();
+    }
+};
+
+test "scene: world.findByName finds the entity the scene file named, again after ctx.reloadScene, and null for a name no entity has" {
+    var h = try app.Harness(NamedGame).init(std.testing.allocator, change_options);
+    defer h.deinit();
+    const w = h.ctx.world;
+    const before = h.game.one.?;
+    try std.testing.expectEqual(@as(f32, 1), w.get(transform.Transform2D, before).?.pos.x);
+    try std.testing.expect(w.findByName("two") == null);
+
+    h.tick(1);
+    const after = h.game.one.?;
+    try std.testing.expect(w.isAlive(after));
+    try std.testing.expect(w.findByName("one").?.eql(after));
+    try std.testing.expectEqual(@as(f32, 1), w.get(transform.Transform2D, after).?.pos.x);
 }

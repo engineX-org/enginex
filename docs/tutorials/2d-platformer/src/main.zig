@@ -67,7 +67,7 @@ pub const Crystal = struct {
 
     fn liftAway(go: e.ecs.GameObject) !void {
         const world = go.world();
-        const at = go.get(Transform2D).?.pos;
+        const at = go.pos2D();
         var cmd = world.commands();
         var all = world.resource(e.anim.Anim).?.parallel(&cmd);
         try all.tween(.{ .target = go.entity(), .path = "Transform2D.pos", .to = .of(at.add(m.v2(0, -160))), .seconds = 1.2, .ease = .out_cubic });

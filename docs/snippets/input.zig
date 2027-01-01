@@ -42,7 +42,8 @@ pub const Runner = struct {
 
     pub fn update(r: *Runner, go: e.ecs.GameObject) void {
         const map = go.world().resource(e.input.ActionMap(Act)).?;
-        go.get(Transform2D).?.pos.x += map.axis(.left, .right) * r.speed;
+        const at = go.pos2D();
+        go.setPos2D(.{ .x = at.x + map.axis(.left, .right) * r.speed, .y = at.y });
     }
 };
 
