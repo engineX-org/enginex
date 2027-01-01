@@ -354,7 +354,7 @@ pub const checks = [_]Check{
         .name = "modelload",
         .scene = "scenes/modelload.scene",
         .runs = &.{ .{ .name = default_run }, .{ .name = "smallpool", .buffer_pool_size = 256 } },
-        .about = "Rendered check of model loading: 160 meshes on 320 buffers all show, a skinned model with no Animator3D draws in its bind pose as one with an animator that plays no clip does, and with a pool of 256 buffers the 160 meshes fail with one line in the log and the rest draws (window and GPU)",
+        .about = "Rendered check of model loading: 160 meshes on 320 buffers all show, a skinned model with no Animator3D draws in its bind pose as one with an animator that plays no clip does, a skinned bar whose mesh node has scale 100 shows at the top edge of the view, and with a pool of 256 buffers the 160 meshes fail with one line in the log and the rest draws (window and GPU)",
     },
     .{
         .name = "twoskin",

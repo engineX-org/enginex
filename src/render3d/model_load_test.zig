@@ -1,16 +1,19 @@
+const anim = @import("anim.zig");
 const Assets = @import("../Assets.zig");
 const assets = @import("assets.zig");
 const cam3d = @import("../camera3d.zig");
 const comps = @import("components.zig");
 const ecs = @import("../ecs/ecs.zig");
+const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const log = @import("../log.zig");
+const m3 = @import("../math3d.zig");
 const render = @import("render.zig");
 const std = @import("std");
 const test_scratch = @import("../test_scratch.zig");
 const tr = @import("../transform.zig");
 
-const Vec3 = @import("../math3d.zig").Vec3;
+const Vec3 = m3.Vec3;
 const testing = std.testing;
 const alloc = testing.allocator;
 
@@ -152,4 +155,65 @@ test "render3d: model loading: a Mesh3D whose file was missing draws once the fi
     r.frame();
     try testing.expect(r.loaded.models.alive(r.w.get(comps.Mesh3D, ent).?.rt.asset));
     try testing.expectEqual(@as(u32, 1), r.gx.r3d.stats.visible);
+}
+
+fn expectNear(want: Vec3, got: Vec3, size: f32) !void {
+    if (want.approx(got, 0.01 * size)) return;
+    std.log.err("corner {any}, wanted {any} within 1% of {d}", .{ got, want, size });
+    return error.TestUnexpectedResult;
+}
+
+test "render3d: model loading: modelBounds of a skinned model takes in the scale of its mesh node and the turn and scale of its armature, with an Animator3D and an import file" {
+    var s = try test_scratch.Scratch.init();
+    defer s.deinit();
+    for ([_][:0]const u8{ "node_scaled.gltf", "node_unscaled.gltf", "bind_pose.gltf" }) |name| {
+        var pb: [64]u8 = undefined;
+        const bytes = fileio.readFile(try std.mem.printSentinel(&pb, "assets/3d/checks/{s}", .{name}, 0)) orelse return error.TestUnexpectedResult;
+        defer fileio.alloc.free(bytes);
+        try s.write(name, bytes);
+        if (std.mem.eql(u8, name, "node_scaled.gltf")) try s.write("node_doubled.gltf", bytes);
+    }
+    try s.write("node_doubled.gltf.import", ".{ .scale = .{ 2, 2, 2 } }");
+    var r: Rig = undefined;
+    try r.open(s.path());
+    defer r.deinit();
+    const unscaled = r.w.spawn(.{ tr.Transform3D{}, comps.Mesh3D{ .mesh = "node_unscaled.gltf" } });
+    const scaled = r.w.spawn(.{ tr.Transform3D{}, comps.Mesh3D{ .mesh = "node_scaled.gltf" } });
+    const posed = r.w.spawn(.{ tr.Transform3D{}, comps.Mesh3D{ .mesh = "node_scaled.gltf" }, anim.Animator3D{} });
+    const doubled = r.w.spawn(.{ tr.Transform3D{}, comps.Mesh3D{ .mesh = "node_doubled.gltf" } });
+    const turned = r.w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(1, 2, 3) }, comps.Mesh3D{ .mesh = "bind_pose.gltf" } });
+
+    const small = (render.modelBounds(.{ .w = &r.w, .e = unscaled }) orelse return error.TestUnexpectedResult).local;
+    try expectNear(Vec3.v(0, -0.002, -0.002), small.min, 0.03);
+    try expectNear(Vec3.v(0.03, 0.002, 0.002), small.max, 0.03);
+    for ([_]ecs.Entity{ scaled, posed }) |en| {
+        const b = (render.modelBounds(.{ .w = &r.w, .e = en }) orelse return error.TestUnexpectedResult).local;
+        try expectNear(small.min.scale(100), b.min, 3);
+        try expectNear(small.max.scale(100), b.max, 3);
+    }
+    const db = (render.modelBounds(.{ .w = &r.w, .e = doubled }) orelse return error.TestUnexpectedResult).local;
+    try expectNear(small.min.scale(200), db.min, 6);
+    try expectNear(small.max.scale(200), db.max, 6);
+    const bar = render.modelBounds(.{ .w = &r.w, .e = turned }) orelse return error.TestUnexpectedResult;
+    try expectNear(Vec3.v(-3, -0.15, -0.15), bar.local.min, 3);
+    try expectNear(Vec3.v(0, 0.15, 0.15), bar.local.max, 3);
+    try expectNear(Vec3.v(-2, 1.85, 2.85), bar.world.min, 3);
+    try expectNear(Vec3.v(1, 2.15, 3.15), bar.world.max, 3);
+    const md = &r.loaded.models.get(r.w.get(comps.Mesh3D, scaled).?.rt.asset).model;
+    try expectNear(md.bounds.min, md.animBounds(null).min, 3);
+    try expectNear(md.bounds.max, md.animBounds(null).max, 3);
+}
+
+test "render3d: model loading: a skinned model whose mesh node has scale 100 is not culled while the far end of its bar is in view" {
+    var r: Rig = undefined;
+    try r.open("assets/3d/checks");
+    defer r.deinit();
+    const edge = 10 * @tan(std.math.degreesToRadians(30.0));
+    const down = m3.Quat.axisAngle(Vec3.v(0, 0, 1), -std.math.pi / 2.0);
+    const at = tr.Transform3D{ .pos = Vec3.v(0, edge + 0.5, -10), .rot = down };
+    _ = r.w.spawn(.{ at, comps.Mesh3D{ .mesh = "node_scaled.gltf" } });
+    _ = r.w.spawn(.{ at, comps.Mesh3D{ .mesh = "node_scaled.gltf" }, anim.Animator3D{} });
+    r.frame();
+    r.frame();
+    try testing.expectEqual(@as(u32, 2), r.gx.r3d.stats.visible);
 }

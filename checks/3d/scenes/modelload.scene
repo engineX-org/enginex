@@ -49,5 +49,13 @@
                 .Animator3D = .{},
             },
         },
+        .{
+            .id = 7,
+            .name = "scaled bar",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 8.3, 0 }, .rot_deg = .{ 0, 0, -90 } },
+                .Mesh3D = .{ .mesh = "checks/node_scaled.gltf", .cast_shadows = false },
+            },
+        },
     },
 }

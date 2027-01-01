@@ -117,8 +117,11 @@ loads as the file has it.
 
 `e.render3d.modelBounds` gives the box of an entity's model in its bind pose,
 after the import settings, in the model's space (`local`) and where the
-entity's world transform puts it (`world`). It loads the model when the
-renderer has not loaded it yet:
+entity's world transform puts it (`world`). The box of a skinned model is the
+one its skeleton draws with no `Animator3D`, so it takes in the transforms of
+the armature and of the mesh node, such as a scale of 100 from a file made in
+centimetres. Culling starts from the same box. `modelBounds` loads the model
+when the renderer has not loaded it yet:
 
 ```zig
 {{#include ../../../snippets/models.zig:bounds}}
