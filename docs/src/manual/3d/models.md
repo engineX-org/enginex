@@ -151,14 +151,14 @@ own, which the standard material ignores and a game's mesh shader reads
 ([Materials and shaders](../materials-and-shaders.md#mesh-shaders)). Both
 change from frame to frame without a new model or pipeline, and meshes of one
 model and material still draw in one instanced draw whatever their values.
-This flash turns a mesh red and fades it back to white in 0.2 s:
+The tint also colours the light the mesh bounces in SDFGI. Its alpha scales
+the alpha that a masked material tests against its cutoff, in the colour pass
+and in the motion of temporal antialiasing alike. This flash turns a mesh red
+and fades it back to white in 0.2 s:
 
 ```zig
 {{#include ../../../snippets/models.zig:look}}
 ```
-
-The voxels of SDFGI take the colour of the material without the tint, so the
-light a tinted mesh bounces has the material's colour.
 
 ## Meshes made by the game
 

@@ -278,6 +278,20 @@ pub const checks = [_]Check{
         .about = "Rendered check of screen space indirect lighting (window and GPU)",
     },
     .{
+        .name = "tintgi",
+        .scene = "scenes/tintgi.scene",
+        .features = &.{"sdfgi"},
+        .runs = &.{ .{ .name = default_run }, .{ .name = "off", .features = &.{}, .fails = true } },
+        .about = "Rendered check of a Mesh3D's tint in SDFGI: a wall tinted red bounces red light onto the floor before it (window and GPU)",
+    },
+    .{
+        .name = "tintmask",
+        .scene = "scenes/tintmask.scene",
+        .features = &.{ "taa", "velocity_view" },
+        .msaa = false,
+        .about = "Rendered check of a Mesh3D's tint alpha on a masked material: below the cutoff the mesh is gone from the colour and from the velocity of TAA alike (window and GPU)",
+    },
+    .{
         .name = "sdfgi",
         .scene = "scenes/sdfgi.scene",
         .features = &.{"sdfgi"},

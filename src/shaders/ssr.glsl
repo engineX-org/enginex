@@ -28,6 +28,7 @@ layout(location=5) in vec4 inst1;
 layout(location=6) in vec4 inst2;
 layout(location=7) in vec2 uv1;
 layout(location=8) in vec4 color;
+layout(location=9) in vec4 inst_tint;
 out vec3 v_pos;
 out vec3 v_nor;
 out vec4 v_tan;
@@ -42,7 +43,7 @@ void main() {
     v_tan = vec4(dot(inst0.xyz, tangent.xyz), dot(inst1.xyz, tangent.xyz), dot(inst2.xyz, tangent.xyz), tangent.w);
     v_uv = uv0;
     v_uv1 = uv1;
-    v_color = color;
+    v_color = color * inst_tint;
     gl_Position = view_proj * vec4(wp, 1.0);
 }
 @end
