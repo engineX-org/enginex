@@ -106,7 +106,13 @@ frame, with the frame number from 0:
 `e.editor.Session` has, among others, `select`, `selectAndFrame`, `idNamed`,
 `screenshot`, `openTab`, `switchTab`, `scrollInspectorTo`, `setContext`,
 `openRowMenu`, `selectGraphTarget`, `selectGraphPass`, `setMaterialParam`,
-`hideGraphPanel`, `quit` and the document through `session.doc()`. The
+`hideGraphPanel`, `quit` and the document through `session.doc()`.
+`mouse`, `wheel`, `key` and `text` send window events: a mouse button pressed
+or let go at a pixel of the window, wheel steps, a key with its modifiers, and
+typed characters. They go to the editor or the running game as the events of
+the window do, see
+[The keyboard while the game plays](editor.md#the-keyboard-while-the-game-plays).
+`focusedWidget` tells whether the keyboard focus of the editor moved. The
 Render Graph panel starts floating in a scripted session, so a script that
 photographs other panels calls `hideGraphPanel` first. Courier's script is
 `examples/courier/editor_script.zig` in the engine repository.

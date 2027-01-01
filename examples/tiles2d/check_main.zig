@@ -1,6 +1,8 @@
 //! The rendered check of tiles2d (`--check`, `zig build test-tiles2d`, needs a window and a GPU). Each case
 //! is shown for a few frames and saved as a PNG, which is then measured against the atlas file. Colours are
 //! 0 to 255; a map cell is 8 texels at scale 4, 32 pixels in a window of the view's base size.
+//! With `--editor` it runs the editor check of the keyboard during Play instead (`editor_check.zig`,
+//! `zig build test-tiles2d-editor`).
 //!
 //! - level: every cell of the level shows its tile: three texels of each cell are the texels of its rect in
 //!   the atlas (margin and gaps skipped), and an empty cell shows nothing; the hero's sprite is left out. The map is one draw command with
@@ -13,6 +15,7 @@
 //! - lit: with an ambient of 0.25, a lit map is brighter under a point light than away from it, where it
 //!   shows albedo * 0.25, and a map with `lit = false` shows albedo * 0.25 under its own light.
 const e = @import("enginex");
+const editor_check = @import("editor_check.zig");
 const game = @import("main.zig");
 const std = @import("std");
 
@@ -55,6 +58,8 @@ const Game = struct {
     stats: [std.enums.values(Case).len]Stats = @splat(.{}),
     cam: [std.enums.values(Case).len]struct { at: Vec2, zoom: f32 } = @splat(.{ .at = .{}, .zoom = 1 }),
     gpa: std.mem.Allocator,
+    in_editor: bool,
+    editor_keys: editor_check.Check = .{},
 
     pub fn configure(cfg: *e.app.Config, _: Flags) void {
         cfg.title = "tiles2d";
@@ -70,13 +75,29 @@ const Game = struct {
     }
 
     pub fn create(o: struct { gpa: std.mem.Allocator, ctx: *e.app.Ctx, flags: Flags }) !*Game {
-        if (!o.flags.check) {
-            log.err("tiles2d-check: needs --check\n", .{});
+        const in_editor = o.ctx.mode == .editor;
+        if (!o.flags.check and !in_editor) {
+            log.err("tiles2d-check: needs --check or --editor\n", .{});
             std.process.exit(2);
         }
         const g = try o.gpa.create(Game);
-        g.* = .{ .gpa = o.gpa };
+        g.* = .{ .gpa = o.gpa, .in_editor = in_editor };
         return g;
+    }
+
+    pub fn configureEditor(o: *e.editor.Options, _: Flags) void {
+        o.script = .from_game;
+    }
+
+    pub fn editorScript(g: *Game) ?e.editor.ScriptHook {
+        return g.editor_keys.hook();
+    }
+
+    pub fn tick(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        if (!g.in_editor) return;
+        g.map.update(ctx.input);
+        game.walk(ctx.world, m.v2(g.map.axis(.left, .right), g.map.axis(.up, .down)));
+        g.editor_keys.tick(ctx.input);
     }
 
     pub fn destroy(g: *Game) void {
@@ -84,6 +105,7 @@ const Game = struct {
     }
 
     pub fn render(g: *Game, ctx: *e.app.Ctx, _: f32) void {
+        if (g.in_editor) return;
         defer g.frame += 1;
         const n = std.enums.values(Case).len;
         if (g.frame >= n * per_case + 4) return ctx.quit(evaluate(g));

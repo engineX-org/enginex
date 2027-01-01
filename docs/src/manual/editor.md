@@ -500,7 +500,24 @@ editor closes.
 - Play saves the scene to memory, builds the game from it and runs its normal
   tick.
 - Stop builds the scene again from that copy, so nothing the game did stays.
-- Edits and saving are off while the game runs.
+- Edits and saving are off while the game runs. The tool buttons of the
+  toolbar and the Tile Palette are greyed out, and the tool keys do nothing,
+  so the tool that was on at Play is on after Stop.
+
+### The keyboard while the game plays
+
+One side has the keyboard at a time, and the toolbar says which: "playing,
+keys to the game" or "playing, keys to the editor".
+
+- Play and Resume give the keyboard to the game. The editor then sees no key:
+  no shortcut runs, and the keyboard focus of its panels does not move.
+- A click outside the picture of the Game view gives the keyboard to the
+  editor. The game then sees no key, and a text field takes typing. Stop and
+  Pause are buttons, so they work whichever side has the keyboard.
+- A click on the picture of the Game view gives the keyboard back to the
+  game.
+- While the game is paused the editor has the keyboard.
+- The side that loses the keyboard sees every held key let go.
 
 ## Undo and saving
 

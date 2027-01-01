@@ -689,6 +689,16 @@ pub fn add(b: *std.Build, o: Options) void {
         r.expectExitCode(0);
         test_tiles2d.dependOn(&r.step);
     }
+    const test_tiles2d_editor = b.step("test-tiles2d-editor", "Editor check of the keyboard during Play on tiles2d: the running game gets the keys and no tool or keyboard focus of the editor changes, a click outside the Game view gives the keys to the editor and a click in it gives them back, and after Stop the tool keys work (window and GPU)");
+    if (opt_editor) {
+        const r = b.addRunArtifact(o.tiles2d_check.exe);
+        r.setCwd(b.path("."));
+        r.addArg("--editor");
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        r.step.dependOn(test_tiles2d);
+        test_tiles2d_editor.dependOn(&r.step);
+    }
 
     const hud_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("examples/hud/main.zig"),
@@ -1441,7 +1451,7 @@ pub fn add(b: *std.Build, o: Options) void {
         test_hero3d_render.dependOn(&drawn.step);
     }
     const test_rendered = b.step("test-rendered", "The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl)");
-    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_sprite2d_editor, test_tiles2d, test_hud, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
+    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_sprite2d_editor, test_tiles2d, test_tiles2d_editor, test_hud, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
         test_rendered.dependOn(step);
     }
     requireRenderedChecksInTestRendered(b, test_rendered);

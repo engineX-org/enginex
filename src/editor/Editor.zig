@@ -152,6 +152,8 @@ run_assets: *RunAssets,
 /// The run this editor hosts, from `run` on. A script or the editor check ends the run through it.
 app_run: ?*app.Run = null,
 game_input: ?*input.State = null,
+keys_to_editor: bool = false,
+game_keys: bool = false,
 game_high_dpi: bool = true,
 /// The editor check of this session, from the first frame to shutdown; null when `Check.enabled` is false.
 check: ?*Check = null,
@@ -555,23 +557,39 @@ pub fn hookPace(ctx: *anyopaque) loop.Pace {
     return .{ .running = e.doc.mode == .playing, .scale = e.time_scale, .step = step };
 }
 
+/// Decides which side has the keyboard. The game has it while it plays, until a click outside the Game
+/// view gives it to the editor. A click in the Game view, Play and Resume give it back. A text field of
+/// the editor that has the focus keeps the keyboard. On a change the side that loses the keyboard sees
+/// every held key let go.
+pub fn syncKeyboard(e: *Editor) void {
+    if (e.doc.mode != .playing) e.keys_to_editor = false;
+    const to_game = e.doc.mode == .playing and !e.keys_to_editor and !ig.io().*.WantTextInput;
+    if (to_game == e.game_keys) return;
+    e.game_keys = to_game;
+    if (to_game) return c.ImGuiIO_ClearInputKeys(ig.io());
+    const in = e.game_input orelse return;
+    for (in.keys_down, 0..) |down, i| {
+        if (down) in.release(.{ .key = @fromBackingInt(@as(i32, @intCast(i))) });
+    }
+}
+
+/// Takes one window event. While the game has the keyboard (`syncKeyboard`), the editor sees no key and
+/// no typed character, so no shortcut runs and the keyboard focus of its panels does not move; otherwise
+/// the game sees none. Returns true when the game must not get the event.
 pub fn hookEvent(ctx: *anyopaque, ev: *const sapp.Event) bool {
     const e = self(ctx);
-    _ = sokol.imgui.handleEvent(ev.*);
     const t = ev.type;
-    const is_key = t == .KEY_DOWN or t == .KEY_UP;
-    const is_pointer = t == .MOUSE_DOWN or t == .MOUSE_UP or t == .MOUSE_MOVE or t == .MOUSE_SCROLL or t == .MOUSE_ENTER or t == .MOUSE_LEAVE;
+    if (t == .MOUSE_DOWN and e.doc.mode == .playing) e.keys_to_editor = !e.viewport.game.hovered;
+    e.syncKeyboard();
+    const is_key = t == .KEY_DOWN or t == .KEY_UP or t == .CHAR or t == .CLIPBOARD_PASTED;
+    if (is_key and e.game_keys) return false;
+    _ = sokol.imgui.handleEvent(ev.*);
     if (t == .QUIT_REQUESTED and !e.unsaved.proceed(e, .quit)) sapp.cancelQuit();
-    if (t == .CHAR) return true;
-    if (is_pointer) {
-        if (e.doc.mode != .playing) return true;
-        return (t == .MOUSE_DOWN or t == .MOUSE_SCROLL) and !e.viewport.game.hovered;
-    }
-    if (is_key) {
-        if (e.doc.mode == .playing and !ig.io().*.WantTextInput) return false;
-        return true;
-    }
-    return false;
+    if (is_key) return true;
+    const is_pointer = t == .MOUSE_DOWN or t == .MOUSE_UP or t == .MOUSE_MOVE or t == .MOUSE_SCROLL or t == .MOUSE_ENTER or t == .MOUSE_LEAVE;
+    if (!is_pointer) return false;
+    if (e.doc.mode != .playing) return true;
+    return (t == .MOUSE_DOWN or t == .MOUSE_SCROLL) and !e.viewport.game.hovered;
 }
 
 fn hookAfterRender(ctx: *anyopaque) void {
@@ -601,6 +619,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     if (e.check) |ck| ck.step(e);
     e.runScript();
     e.runScript3();
+    e.syncKeyboard();
     if (e.freeze_preview) e.gx.frame_dt = 0;
     if (!c.igIsAnyItemActive() and e.viewport.drag == null and !e.view3d.gz.active) e.report("edit", e.doc.closeEdit());
     e.doc.forgetShapes();
@@ -742,8 +761,8 @@ pub fn shortcuts(e: *Editor) void {
     if (keys.Shortcut.restart.pressed()) e.restart.request(e);
     if (keys.Shortcut.frame.pressed()) e.viewport.frameSelected(e);
     if (keys.Shortcut.frame_all.pressed()) e.viewport.frameAll(e);
-    if (keys.Shortcut.select_tool.pressed()) e.endPainting();
-    if (!e.view3d.flying and !io.*.KeyCtrl and !io.*.KeySuper and !io.*.KeyAlt) {
+    if (d.editable() and keys.Shortcut.select_tool.pressed()) e.endPainting();
+    if (d.editable() and !e.view3d.flying and !io.*.KeyCtrl and !io.*.KeySuper and !io.*.KeyAlt) {
         inline for (.{ keys.Shortcut.move_tool, keys.Shortcut.rotate_tool, keys.Shortcut.scale_tool }, .{ .translate, .rotate, .scale }) |key, op| {
             if (key.pressed()) {
                 e.scene_tool = op;
@@ -996,6 +1015,7 @@ pub fn toolbar(e: *Editor) void {
         .{ .op = .rotate, .key = .rotate_tool, .label = "Rotate##gizmo_rotate", .name = "Rotate", .tip2d = std.fmt.comptimePrint(". Drag the ring. Snap turns in steps of {d} degrees.", .{handles2d.snap_rotate_deg}) },
         .{ .op = .scale, .key = .scale_tool, .label = "Scale##gizmo_scale", .name = "Scale", .tip2d = std.fmt.comptimePrint(". Drag a bar to scale along one axis, or the centre square to scale both. Snap scales in steps of {d}.", .{handles2d.snap_scale_step}) },
     };
+    c.igBeginDisabled(!d.editable());
     for (tools) |t| {
         const on = e.scene_tool == t.op and !painting;
         if (on) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
@@ -1011,6 +1031,7 @@ pub fn toolbar(e: *Editor) void {
         }
         c.igSameLine();
     }
+    c.igEndDisabled();
     if (profile.has3d and e.is3d) {
         const space_label = if (e.view3d.gizmo_world) "Global##gizmo_space" else "Local##gizmo_space";
         if (c.igButton(space_label)) e.view3d.gizmo_world = !e.view3d.gizmo_world;
@@ -1066,6 +1087,7 @@ pub fn toolbar(e: *Editor) void {
     c.igSameLine();
     var kb: [32]u8 = undefined;
     const select_key = keys.Shortcut.select_tool.label(&kb);
+    c.igBeginDisabled(!d.editable());
     if (!painting) c.igPushStyleColor(c.ImGuiCol_Button, c.igGetColorU32(c.ImGuiCol_ButtonActive));
     if (c.igButton("Select##tool_select")) e.endPainting();
     if (!painting) c.igPopStyleColor();
@@ -1097,6 +1119,7 @@ pub fn toolbar(e: *Editor) void {
         c.igSameLine();
         e.tile_paint.toolbar(e);
     }
+    c.igEndDisabled();
     c.igSameLine();
     c.igTextUnformatted("|");
     const cands = d.contextCandidates(d.active_tab);
@@ -1143,10 +1166,11 @@ pub fn toolbar(e: *Editor) void {
     c.igSameLine();
     const state_text: []const u8 = switch (d.mode) {
         .edit => "editing",
-        .playing => "playing",
+        .playing => if (e.game_keys) "playing, keys to the game" else "playing, keys to the editor",
         .paused => "paused",
     };
     ig.textColoredf(ig.v4(0.7, 0.7, 0.75, 1), "{s}{s}  {s}", .{ d.activePath(), if (d.dirty or d.anyDataDirty()) "*" else "", state_text });
+    if (d.mode == .playing and c.igIsItemHovered(0)) c.igSetTooltip("A click outside the Game view gives the keyboard to the editor. A click in the Game view, or Resume, gives it to the game.");
     const st = std.mem.sliceTo(&e.status, 0);
     if (st.len > 0) {
         c.igSameLine();

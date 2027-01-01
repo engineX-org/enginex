@@ -327,6 +327,34 @@ test "editor: the Tile Palette shows the data of the hovered tile, its tool butt
     try expect(marks.rect("tile:0") == null and marks.rect("tool:brush") != null);
 }
 
+test "editor: while the game plays no key, toolbar button or Tile Palette click changes the tool, and after Stop they do again" {
+    const r = try open();
+    defer r.close();
+    const ed = r.ed;
+    try pickTile(r, 1);
+    try expectEqual(@as(?TilePaint.Tool, .brush), ed.tile_paint.tool);
+
+    try ed.doc.play();
+    r.settle();
+    inline for (.{ c.ImGuiKey_D, c.ImGuiKey_W, c.ImGuiKey_E, c.ImGuiKey_R, c.ImGuiKey_L, c.ImGuiKey_U, c.ImGuiKey_G, c.ImGuiKey_I, c.ImGuiKey_Escape }) |key| r.press(key);
+    const fill = ed.tile_paint.marks.rect("tool:fill").?;
+    r.click(.{ .x = fill[0] + fill[2] * 0.5, .y = fill[1] + fill[3] * 0.5 });
+    const tile = ed.tile_paint.marks.rect("tile:2").?;
+    r.click(.{ .x = tile[0] + tile[2] * 0.5, .y = tile[1] + tile[3] * 0.5 });
+    try expectEqual(@as(?TilePaint.Tool, .brush), ed.tile_paint.tool);
+    try expectEqual(@as(u16, 1), ed.tile_paint.tile);
+    try expectEqual(.translate, ed.scene_tool);
+
+    ed.doc.stop();
+    r.settle();
+    try expectEqual(@as(?TilePaint.Tool, .brush), ed.tile_paint.tool);
+    r.press(c.ImGuiKey_D);
+    try expectEqual(@as(?TilePaint.Tool, .erase), ed.tile_paint.tool);
+    r.press(c.ImGuiKey_E);
+    try expectEqual(.rotate, ed.scene_tool);
+    try expect(ed.tile_paint.tool == null);
+}
+
 test "editor: a click on a TileMap2D in the Scene view selects it, and F frames its whole grid" {
     const r = try open();
     defer r.close();
