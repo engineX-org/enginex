@@ -6,7 +6,7 @@
 // material parameters (`fs_material`, multiplied into what the glTF file gives) and the material's
 // textures (base_tex is sRGB, the others are linear: normal_tex in OpenGL convention, orm_tex has
 // occlusion in R, roughness in G, metalness in B), each with its sampler, which the model's file gives. The
-// vertex colour multiplies the base colour.
+// vertex colour and the entity's tint (`v_tint`) multiply the base colour.
 //
 // The detail textures are the material file's: detail_tex (linear, 0.5 grey changes nothing) and detail_normal_tex
 // (OpenGL convention), tiled `detail_scale` times per unit of the coordinates `detail_uv` picks (0 uv0, 1 uv1),
@@ -45,7 +45,7 @@ out vec4 frag_color;
 
 void main() {
     enginex_fade();
-    vec4 bc = texture(sampler2D(base_tex, base_smp), enginex_uv(0)) * base_color * v_color;
+    vec4 bc = texture(sampler2D(base_tex, base_smp), enginex_uv(0)) * base_color * v_color * v_tint;
     if (draw.x >= 0.0 && bc.a < draw.x) discard;
     vec2 detail_at = vec2(0.0);
     float detail_w = 0.0;

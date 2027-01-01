@@ -263,6 +263,52 @@ test "render3d: decals load with their defaults, mesh layers load, and both roun
     try std.testing.expectEqualStrings(first, second);
 }
 
+const look_text =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "plain", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" } } },
+    \\        .{ .id = 2, .name = "reed", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube", .tint = "4a8c2a", .params = .{ 0.5, 2, 0, -1 } } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "render3d: a mesh's tint and params load, are white and zeros by default, and round trip" {
+    const reg = registry();
+    var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w.deinit();
+    var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs.deinit();
+    var diag: scene.Diag = .{};
+    var loaded = scene.loadBytes(&w, &prefabs, "t.scene", look_text, .{ .diag = &diag }) catch |e| {
+        log.err("{s}\n", .{diag.message()});
+        return e;
+    };
+    defer loaded.deinit();
+    const plain = w.get(comps.Mesh3D, byName(&w, "plain").?).?;
+    try std.testing.expect(plain.tint.r == 1 and plain.tint.g == 1 and plain.tint.b == 1 and plain.tint.a == 1);
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, plain.params);
+    const reed = w.get(comps.Mesh3D, byName(&w, "reed").?).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 0x8c) / 255, reed.tint.g, 1e-6);
+    try std.testing.expectEqual([4]f32{ 0.5, 2, 0, -1 }, reed.params);
+    const first = try saveToString(&w, &prefabs);
+    defer alloc.free(first);
+    try std.testing.expect(std.mem.find(u8, first, ".params = .{ 0.5, 2, 0, -1 }") != null);
+    try std.testing.expect(std.mem.find(u8, first, ".tint") != null);
+    const first0 = try alloc.dupeSentinel(u8, first, 0);
+    defer alloc.free(first0);
+    var w2 = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
+    defer w2.deinit();
+    var prefabs2 = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
+    defer prefabs2.deinit();
+    var loaded2 = try scene.loadBytes(&w2, &prefabs2, "t.scene", first0, .{ .diag = &diag });
+    defer loaded2.deinit();
+    const second = try saveToString(&w2, &prefabs2);
+    defer alloc.free(second);
+    try std.testing.expectEqualStrings(first, second);
+}
+
 const probe_text =
     \\.{
     \\    .version = 1,

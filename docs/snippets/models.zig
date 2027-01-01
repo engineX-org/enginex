@@ -204,3 +204,19 @@ test "models: a game with a larger buffer pool runs" {
     h.tick(2);
     try std.testing.expect(h.ctx.world.entityCount() > 0);
 }
+
+// ANCHOR: look
+fn hitFlash(mesh: *e.render3d.Mesh3D, since_hit: f32) void {
+    const k = std.math.clamp(1 - since_hit / 0.2, 0, 1);
+    mesh.tint = e.math.Color.white.lerp(.rgb(1, 0.2, 0.2), k);
+    mesh.params[0] = k;
+}
+// ANCHOR_END: look
+
+test "models: a hit flash tints the mesh red and fades back to white in 0.2 s" {
+    var mesh: e.render3d.Mesh3D = .{ .mesh = "builtin:cube" };
+    hitFlash(&mesh, 0);
+    try std.testing.expect(mesh.tint.g < 0.25 and mesh.params[0] == 1);
+    hitFlash(&mesh, 0.3);
+    try std.testing.expect(mesh.tint.g == 1 and mesh.params[0] == 0);
+}

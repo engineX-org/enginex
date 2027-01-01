@@ -88,6 +88,11 @@ pub const checks = [_]Check{
         .about = "Rendered check of materials on the builtin meshes (window and GPU)",
     },
     .{
+        .name = "meshlook",
+        .scene = "scenes/meshlook.scene",
+        .about = "Rendered check of a Mesh3D's tint and params: 100 tints in one batch, a game's shader that leans and glows by params, no new pipeline when they change (window and GPU)",
+    },
+    .{
         .name = "water",
         .scene = "scenes/water.scene",
         .graph = "water.zon",

@@ -34,6 +34,8 @@ Only in 3D games.
 | --- | --- | --- | --- |
 | `mesh` | string | `""` | The `.glb` or `.gltf` file, relative to the asset root. |
 | `material` | string | `""` | A `.material` file that replaces the material of the render graph pass for this entity (relative to the graph's folder). Empty uses the pass's. The glTF file still supplies the textures and factors the material multiplies. A material whose `blend` is not `.none` draws the mesh in the transparent pass, without a shadow. |
+| `tint` | Color | `.{ 1, 1, 1 }` | A colour (sRGB) that multiplies the base colour of the standard material, alpha included. A mesh shader reads it as `inst_tint` in its vertex stage and `v_tint` in its fragment stage (`enginex/mesh.glsl`), in linear values. Meshes of one model and material with different tints still draw as one instanced draw. |
+| `params` | [4]f32 | `.{ 0, 0, 0, 0 }` | Four numbers of the entity's own for a mesh shader: `inst_params` in its vertex stage, `v_params` in its fragment stage. The standard material ignores them. Like `tint`, they change from frame to frame without a new model or pipeline, and meshes with different values still draw as one instanced draw. |
 | `visible` | bool | `true` | False hides the mesh from the camera. It still casts a shadow while `cast_shadows` is true. |
 | `cast_shadows` | bool | `true` |  |
 | `gi_mode` | GiMode (`.static`, `.dynamic`, `.disabled`) | `.static` | How the mesh takes part in SDFGI: `.static` is baked into the field and bounces, occludes and receives light; `.dynamic` receives light but is not in the field, so it is free to move; `.disabled` is lit as if SDFGI were off. |

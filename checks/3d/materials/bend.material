@@ -1,0 +1,7 @@
+.{
+    .shader = "bend",
+    .note = "The mesh of the meshlook check: it leans by the entity's params.x, glows green by params.y and takes its colour from the tint.",
+    .layout = .static_mesh,
+    .depth_shader = "bend_depth",
+    .velocity_shader = "bend_velocity",
+}

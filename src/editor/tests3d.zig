@@ -3163,6 +3163,48 @@ test "editor: the points of a Line3D are a list in the Inspector that grows and 
     try std.testing.expect(std.mem.find(u8, saved, ".points = .{ .{ 0, 1, 0 }, .{ 1, 0.5, 0 }, .{ 2, 1, 0 } }") != null);
 }
 
+const look_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "reed", .components = .{ .Transform3D = .{}, .Mesh3D = .{ .mesh = "builtin:cube" } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: the Inspector shows a Mesh3D's tint and edits its params, one undo step, and Save writes them" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var h = try Harness.create(.{ .gpa = alloc, .text = look_scene });
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Mesh3D");
+    _ = try markCentre(h, "label:Mesh3D.tint");
+    h.click(try markCentre(h, "list:Mesh3D.params"));
+    const key = "num:Mesh3D.params[1]";
+    const at = try markCentre(h, key);
+    h.mouseTo(at);
+    h.button(.{ .b = 0, .down = true });
+    h.dragTo(at, .{ .x = at.x + 60, .y = at.y }, 6);
+    h.button(.{ .b = 0, .down = false });
+    h.settle();
+    const p = doc.world().get(render3d_comps.Mesh3D, doc.entity(1).?).?.params;
+    try std.testing.expect(p[0] == 0 and p[1] > 0 and p[2] == 0 and p[3] == 0);
+    const saved = try doc.sceneBytes();
+    defer alloc.free(saved);
+    var pb: [64]u8 = undefined;
+    const want = try std.mem.print(&pb, ".params = .{{ 0, {d}, 0, 0 }}", .{p[1]});
+    std.testing.expect(std.mem.find(u8, saved, want) != null) catch |err| {
+        log.err("no '{s}' in:\n{s}\n", .{ want, saved });
+        return err;
+    };
+    try doc.undo();
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, doc.world().get(render3d_comps.Mesh3D, doc.entity(1).?).?.params);
+}
+
 const terrain_scene =
     \\.{
     \\    .version = 1,

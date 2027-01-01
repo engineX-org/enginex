@@ -12,11 +12,6 @@
 @include enginex/mesh.glsl
 @include ssr_gbuf.glsl
 
-@block terrain_proto
-vec3 enginex_displace(vec3 world_pos, vec3 world_normal, float time);
-vec3 enginex_displace_prev(vec3 world_pos, vec3 world_normal, float time);
-@end
-
 @block terrain_morph
 layout(binding=1) uniform terrain_vs {
     vec4 lod;              // xyz: the eye the levels of detail follow, w: where level 0 ends, in metres (below 0: no sliding)
@@ -41,7 +36,6 @@ vec3 enginex_displace_prev(vec3 world_pos, vec3 world_normal, float time) {
 
 @vs vs
 @glsl_options fixup_clipspace
-@include_block terrain_proto
 @include_block enginex_vs
 @include_block terrain_morph
 void main() {
@@ -53,7 +47,6 @@ void main() {
 @vs vs_depth
 @glsl_options fixup_clipspace
 #define ENGINEX_DEPTH 1
-@include_block terrain_proto
 @include_block enginex_vs
 @include_block terrain_morph
 @end
@@ -62,7 +55,6 @@ void main() {
 @glsl_options fixup_clipspace
 #define ENGINEX_VELOCITY 1
 #define ENGINEX_DISPLACE_PREV 1
-@include_block terrain_proto
 @include_block enginex_vs
 @include_block terrain_morph
 @end
@@ -170,6 +162,8 @@ in vec4 v_tan;
 in vec2 v_uv;
 in vec2 v_uv1;
 in vec4 v_color;
+flat in vec4 v_tint;
+flat in vec4 v_params;
 @include_block ssr_gbuf
 @include_block terrain_surface
 
