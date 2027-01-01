@@ -314,7 +314,7 @@ pub const Model = struct {
     /// with, the same as an animator that plays no clip. Empty without a skeleton.
     rest_palette: []const anim_pose.Rows = &.{},
     clips: []Clip,
-    /// Union of all instances in model space (bind pose).
+    /// Union of all instances in model space, in the bind pose: a skinned mesh as `rest_palette` draws it.
     bounds: Aabb,
     /// For a skinned model: a box around every pose any of its clips makes, bind pose included, with any root
     /// joint locked or none (see `buildAnimBounds`). The bind-pose `bounds` when the model has no clips.
@@ -825,9 +825,26 @@ pub const Model = struct {
             }
             const off = if (skinned) Mat4.identity else world[ni];
             try insts.append(args.a, .{ .mesh = @intCast(nd.mesh), .node = @intCast(ni), .offset = off });
-            const bb = mesh.bounds.transformed(off);
-            md.bounds.grow(bb.min);
-            md.bounds.grow(bb.max);
+            if (!skinned) {
+                const bb = mesh.bounds.transformed(off);
+                md.bounds.grow(bb.min);
+                md.bounds.grow(bb.max);
+                continue;
+            }
+            const pal = md.rest_palette;
+            for (mesh.vertices, 0..) |v, vi| {
+                var acc: [3]f32 = @splat(0);
+                for ([_][]const SkinVertex{ mesh.skin_vertices, mesh.skin_vertices1 }) |set| {
+                    if (set.len == 0) continue;
+                    for (set[vi].joints, set[vi].weights) |j, wt| {
+                        if (wt == 0 or j >= pal.len) continue;
+                        const r = pal[j];
+                        const k = @as(f32, @floatFromInt(wt)) / 255.0;
+                        for (0..3) |row| acc[row] += k * (r[row * 4] * v.pos[0] + r[row * 4 + 1] * v.pos[1] + r[row * 4 + 2] * v.pos[2] + r[row * 4 + 3]);
+                    }
+                }
+                md.bounds.grow(.{ .x = acc[0], .y = acc[1], .z = acc[2] });
+            }
         }
         md.instances = insts.items;
 

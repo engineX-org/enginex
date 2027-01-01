@@ -8,6 +8,10 @@
   bind_pose.gltf  a bar 2 m long up +y of its mesh, skinned to one joint. The armature above the joint and the mesh
       node turns it 90 degrees about z and scales it by 1.5, and the inverse bind matrix keeps that, so the bind pose
       lays the bar 3 m long along -x. The file has no clip.
+  node_scaled.gltf  a bar 0.03 m long along +x of its mesh, skinned to one joint under an armature. The mesh node has
+      scale 100 and the inverse bind matrix keeps it, as in files exported from centimetres, so the bind pose draws
+      the bar 3 m long. The file has no clip.
+  node_unscaled.gltf  the same bar with the mesh node at scale 1, which draws it 0.03 m long.
   many_meshes.gltf  160 cubes of 0.3 m on a grid of 16 x 10, 0.5 m apart in x and y, each its own mesh on its own
       node: 320 GPU buffers, more than the 128 of sokol's default pool.
 
@@ -118,6 +122,28 @@ def bind_pose(path):
     g.write(path, doc)
 
 
+def node_scale(path, k):
+    g = Gltf()
+    p, n, i, count = g.box((0, -0.002, -0.002), (0.03, 0.002, 0.002))
+    joints = g.add(struct.pack("<4B", 0, 0, 0, 0) * count, 5121, count, "VEC4")
+    weights = g.add(struct.pack("<4f", 1, 0, 0, 0) * count, 5126, count, "VEC4")
+    ibm = g.add(struct.pack("<16f", k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1), 5126, 1, "MAT4")
+    doc = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [
+            {"name": "armature", "children": [1, 2]},
+            {"name": "bone"},
+            {"name": "bar", "mesh": 0, "skin": 0, "scale": [k, k, k]},
+        ],
+        "skins": [{"name": "bar skin", "joints": [1], "skeleton": 1, "inverseBindMatrices": ibm}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": p, "NORMAL": n, "JOINTS_0": joints, "WEIGHTS_0": weights}, "indices": i, "material": 0}]}],
+        "materials": [material((0.2, 0.7, 0.9))],
+    }
+    g.write(path, doc)
+
+
 def many_meshes(path):
     g = Gltf()
     p, n, i, _ = g.box((-0.15, -0.15, -0.15), (0.15, 0.15, 0.15))
@@ -144,9 +170,11 @@ def main():
     scene_child(os.path.join(out, "scene_child.gltf"), [1, 0, 2])
     scene_child(os.path.join(out, "scene_child_fixed.gltf"), [0])
     bind_pose(os.path.join(out, "bind_pose.gltf"))
+    node_scale(os.path.join(out, "node_scaled.gltf"), 100)
+    node_scale(os.path.join(out, "node_unscaled.gltf"), 1)
     many_meshes(os.path.join(out, "many_meshes.gltf"))
     if os.environ.get("ENGINEX_VERBOSITY") == "debug":
-        print("make_model_limits: wrote 4 files to " + out)
+        print("make_model_limits: wrote 6 files to " + out)
 
 
 if __name__ == "__main__":

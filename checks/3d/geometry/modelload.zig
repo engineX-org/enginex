@@ -6,6 +6,8 @@
 //! - bind_pose.gltf: a skinned bar whose armature turns it 90 degrees about z and scales it by 1.5. With no
 //!   `Animator3D` it draws in its bind pose, along -x from its origin and not up its mesh's +y, and the shot is the one
 //!   an `Animator3D` that plays no clip gives.
+//! - node_scaled.gltf: a skinned bar 0.03 m long in its mesh, whose mesh node has scale 100. Its origin is above the
+//!   top edge of the view and the bar points down 3 m into it. The bar shows: culling takes in the node's scale.
 //! - The run `smallpool` has a pool of 256 buffers. many_meshes.gltf does not fit: the log has one line for it, it
 //!   draws nothing, and the bar still draws.
 const e = @import("enginex");
@@ -24,11 +26,12 @@ const png = struct {
     const bare = "zig-out/modelload_bare.png";
     const animated = "zig-out/modelload_animated.png";
 };
-const names = [_][]const u8{ "cubes", "bar", "animated bar" };
+const names = [_][]const u8{ "cubes", "bar", "animated bar", "scaled bar" };
 const cubes_at = Vec3.v(-3, 0, 0);
 const cols = 16;
 const rows = 10;
 const bar_at = Vec3.v(5, 1, 0);
+const scaled_at = Vec3.v(0, 8.3, 0);
 const diff_min: i32 = 30;
 const same_max: f32 = 0.0005;
 
@@ -58,17 +61,20 @@ pub const Check = struct {
         const cubes = world.get(render3d.Mesh3D, common.byName(world, "cubes").?).?;
         const bar = world.get(render3d.Mesh3D, common.byName(world, "bar").?).?;
         const animated = world.get(render3d.Mesh3D, common.byName(world, "animated bar").?).?;
+        const scaled = world.get(render3d.Mesh3D, common.byName(world, "scaled bar").?).?;
         switch (k) {
             0 => {
                 const md = &e.Assets.of(world).?.models.get(cubes.rt.asset).model;
                 if (md.meshes.len != cols * rows) return self.bail("many_meshes.gltf has another number of meshes than the file was made with");
                 cubes.visible = false;
                 bar.visible = false;
+                scaled.visible = false;
             },
             4 => gx.requestScreenshot(png.bg),
             6 => {
                 cubes.visible = true;
                 bar.visible = true;
+                scaled.visible = true;
             },
             12 => {
                 self.vp = gx.r3d.frame.vp;
@@ -163,6 +169,14 @@ pub const Check = struct {
         log.debug("checks3d: modelload check: the bar without an animator covers {d} of {d} points along -x, and the point above its origin {s}\n", .{ along, samples, if (up) "too" else "not" });
         if (along != samples) self.fail("the bar without an animator covers {d} of {d} points of its bind pose along -x", .{ along, samples });
         if (up) self.fail("the bar without an animator shows above its origin, where its mesh space puts it", .{});
+
+        var down: u32 = 0;
+        for (0..samples) |i| {
+            const t = 1.2 + 1.6 * @as(f32, @floatFromInt(i)) / @as(f32, samples - 1);
+            down += @intFromBool(differs(bare, bg, common.pixelOf(self.vp, scaled_at.add(Vec3.v(0, -t, 0.2)), bg)));
+        }
+        log.debug("checks3d: modelload check: the bar whose mesh node has scale 100 covers {d} of {d} points inside the top edge\n", .{ down, samples });
+        if (down != samples) self.fail("the bar whose mesh node has scale 100 covers {d} of {d} points inside the top edge of the view: culled by a box without the node's scale", .{ down, samples });
 
         var apart: usize = 0;
         for (0..bg.h) |y| for (0..bg.w) |x| {
