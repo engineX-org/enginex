@@ -1,6 +1,6 @@
 //! What the editor keeps from one run on a project to the next: the open tabs in order, the active
-//! tab, each tab's selection and Scene view cameras, the panels the user closed and the window the
-//! Game view shows the game in. `save` writes it to `file_name` below the source folder and
+//! tab, each tab's selection and Scene view cameras, the Hierarchy rows the user closed in each scene
+//! file, the panels the user closed and the window the Game view shows the game in. `save` writes it to `file_name` below the source folder and
 //! `restore` reads it. Dear ImGui's ini file holds the place of every panel, so this file does not.
 const cam3 = @import("cam3.zig");
 const fileio = @import("../fileio.zig");
@@ -25,12 +25,15 @@ const TabState = struct {
     cam3: ?Cam3 = null,
 };
 
+const Folded = struct { path: []const u8, closed: []const u32 };
+
 const File = struct {
     version: u32,
     active: []const u8 = "",
     closed_panels: []const []const u8 = &.{},
     game_size: state.GameSize = .window,
     tabs: []const TabState = &.{},
+    hierarchy: []const Folded = &.{},
 };
 
 path: ?[1024:0]u8 = null,
@@ -71,8 +74,19 @@ pub fn save(ws: *Workspace, ed: *Editor) void {
     for (std.enums.values(Editor.Panel)) |p| {
         if (!ed.panels.contains(p)) closed.append(arena, @tagName(p)) catch return ed.console.err("session: out of memory, not saved", .{});
     }
+    var folded: std.ArrayList(Folded) = .empty;
+    for (d.closed_rows.items) |rows| {
+        var sids: std.ArrayList(u32) = .empty;
+        const here = d.editable() and std.mem.eql(u8, rows.path, d.activePath());
+        for (rows.sids.items) |sid| {
+            if (here and d.entity(sid) == null) continue;
+            sids.append(arena, sid) catch return ed.console.err("session: out of memory, not saved", .{});
+        }
+        std.mem.sort(u32, sids.items, {}, std.sort.asc(u32));
+        if (sids.items.len > 0) folded.append(arena, .{ .path = rows.path, .closed = sids.items }) catch return ed.console.err("session: out of memory, not saved", .{});
+    }
     var out: std.Io.Writer.Allocating = .init(arena);
-    const file: File = .{ .version = version, .active = d.activePath(), .closed_panels = closed.items, .game_size = ed.viewport.game_size, .tabs = tabs };
+    const file: File = .{ .version = version, .active = d.activePath(), .closed_panels = closed.items, .game_size = ed.viewport.game_size, .tabs = tabs, .hierarchy = folded.items };
     std.zon.stringify.serialize(file, .{}, &out.writer) catch return ed.console.err("session: out of memory, not saved", .{});
     out.writer.writeByte('\n') catch return ed.console.err("session: out of memory, not saved", .{});
     const text = out.written();
@@ -94,7 +108,7 @@ pub fn autosave(ws: *Workspace, ed: *Editor, dt: f64) void {
 }
 
 /// Opens the tabs of the saved session after the ones that are open, and gives each its selection and
-/// cameras. The Console names a tab whose file is gone and an entity that no longer exists, and both
+/// cameras. Each scene file gets its closed Hierarchy rows back, whether a tab holds it or not. The Console names a tab whose file is gone and an entity that no longer exists, and both
 /// are skipped. A file that does not parse is named there too and changes nothing.
 pub fn restore(ws: *Workspace, ed: *Editor) void {
     const path = ws.path orelse return;
@@ -111,6 +125,7 @@ pub fn restore(ws: *Workspace, ed: *Editor) void {
     };
     if (saved.version != version) return ed.console.warn("session: {s} has version {d}, this editor reads {d}, so the editor opens without it", .{ file_name, saved.version, version });
     const d = &ed.doc;
+    for (saved.hierarchy) |rows| ed.report("session", d.setClosedRows(.{ .path = rows.path, .sids = rows.closed }));
     for (saved.tabs) |t| {
         var open = false;
         for (0..d.tabCount()) |i| open = open or std.mem.eql(u8, d.tabPath(i), t.path);

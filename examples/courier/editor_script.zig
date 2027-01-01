@@ -4,7 +4,9 @@
 //!
 //! The session is a check too (`zig build test-courier-editor`): every edit it makes must show in the
 //! document, every picture must be written, and the pictures it takes in pairs must differ or be equal
-//! as the pair says. It ends with exit code 1 when one of these fails.
+//! as the pair says. At the end it presses Play: the Hierarchy must list the entities the game spawns in code
+//! under Runtime, one of them must select into the Inspector, and Stop must empty the section. It ends with
+//! exit code 1 when one of these fails.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
@@ -24,6 +26,7 @@ const shot_names = [_][]const u8{
     "editor_subscene_context",
     "editor_game_context_on",
     "editor_game_context_off",
+    "editor_runtime",
 };
 
 const min_changed_pixels = 200;
@@ -149,6 +152,13 @@ pub const Script = struct {
         d.setField(id, "Solid", "tiles", tiles) catch |err| return sc.fail("cannot set the tiles of the floor {d}: {s}", .{ id, @errorName(err) });
         const now = d.getField(m.Rect, id, "Solid", "tiles") catch |err| return sc.fail("the floor {d} lost its Solid.tiles: {s}", .{ id, @errorName(err) });
         if (now.size.y != tiles.size.y) sc.fail("the floor {d} is {d} tiles high after the edit, want {d}", .{ id, now.size.y, tiles.size.y });
+    }
+
+    fn selectSpawned(sc: *Script, s: *e.editor.Session) void {
+        const h = &s.ed.hierarchy;
+        log.debug("courier: editor session: the Runtime section lists {d} entities and draws {d} rows\n", .{ h.runtime_total, h.runtime_drawn });
+        if (h.runtime_total == 0 or h.runtime_rows_len == 0) return sc.fail("the Hierarchy lists {d} entities under Runtime during Play and draws {d} rows, want the ones the game spawns in code", .{ h.runtime_total, h.runtime_drawn });
+        s.doc().selectRuntime(h.runtime_rows[0].e);
     }
 
     fn read(sc: *Script, name: []const u8) ?e.gfx.Rgba {
@@ -279,7 +289,16 @@ fn step(ctx: ?*anyopaque, s: *e.editor.Session, frame: u32) void {
             s.focusWindow("Scene");
         },
         505 => s.switchTab(0),
-        530 => s.quit(sc.finish(s)),
+        510 => s.report("play", s.doc().play()),
+        540 => sc.selectSpawned(s),
+        560 => {
+            if (s.doc().runtimeSelected() == null) sc.fail("no entity of the Runtime section is selected during Play", .{});
+            if (s.ed.inspector.marks.rect("runtime") == null) sc.fail("the Inspector does not show the selected entity of the Runtime section", .{});
+            sc.shot(s, "editor_runtime");
+        },
+        565 => s.doc().stop(),
+        585 => if (s.ed.hierarchy.runtime_total != 0) sc.fail("the Hierarchy still lists {d} entities under Runtime after Stop", .{s.ed.hierarchy.runtime_total}),
+        590 => s.quit(sc.finish(s)),
         else => {},
     }
 }

@@ -85,6 +85,7 @@ const Game = struct {
     loaded: scene.LoadResult,
     styles: scene.Store(Style),
     data_sets: [1]scene.DataSet,
+    spawn: ?*const fn (w: *ecs.World) void,
 
     pub fn editorData(g: *Game) []const scene.DataSet {
         return &g.data_sets;
@@ -101,6 +102,7 @@ const Game = struct {
             log.err("{s}\n", .{diag.message()});
             return err;
         };
+        if (g.spawn) |spawn| spawn(&g.world);
     }
 
     pub fn editorWorld(g: *Game) *ecs.World {
@@ -137,7 +139,7 @@ pub const Rig = struct {
         return openWith(.{});
     }
 
-    pub fn openWith(o: struct { text: []const u8 = scene_text, files: []const [2][]const u8 = &.{}, textures_without_file: []const struct { path: []const u8, image: gfx.Texture } = &.{} }) !*Rig {
+    pub fn openWith(o: struct { text: []const u8 = scene_text, files: []const [2][]const u8 = &.{}, textures_without_file: []const struct { path: []const u8, image: gfx.Texture } = &.{}, spawn: ?*const fn (w: *ecs.World) void = null }) !*Rig {
         const r = try alloc.create(Rig);
         errdefer alloc.destroy(r);
         r.scratch = try test_scratch.Scratch.init();
@@ -150,6 +152,7 @@ pub const Rig = struct {
         r.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         r.game = try alloc.create(Game);
         r.game.shapes = .{};
+        r.game.spawn = o.spawn;
         r.game.reg = scene.Registry.init(.{ tr.Transform2D, tr.ChildOf, Lamp, Wire, Door, sprite2d.Sprite2D, tilemap2d.TileMap2D, ui.UiNode, ui.Label, ui.Container, ui.Button, physics2d.Layers(Layer).Collider2D });
         r.game.link = .{ .gpa = alloc, .gfx = r.gx, .assets = r.run_assets };
         r.game.disk = .{ .root = r.scratch.path() };

@@ -601,6 +601,23 @@ test "editor: a click picks the model under the cursor, a light, and a collider 
     try std.testing.expectEqual(@as(?u32, null), h.ed.doc.primary());
 }
 
+test "editor: during Play a click in the 3D Scene view selects a spawned entity, and one behind a scene entity is not picked" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
+    defer h.deinit();
+    h.wideCamera();
+    try h.ed.doc.play();
+    h.settle();
+    const open_air = Vec3.v(2, 4, -3);
+    const free = h.ed.doc.world().spawn(.{tr.Transform3D{ .pos = open_air }});
+    h.click3(open_air);
+    try std.testing.expect(h.ed.doc.runtimeSelected().?.eql(free));
+    try std.testing.expectEqual(@as(?u32, null), h.ed.doc.primary());
+
+    h.click3(Vec3.v(0, 0.5, 0.5));
+    try std.testing.expect(h.ed.doc.runtimeSelected() == null);
+    try std.testing.expectEqual(@as(?u32, h.sid("box a")), h.ed.doc.primary());
+}
+
 test "editor: clicking the same spot again cycles through what lies behind it" {
     var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();

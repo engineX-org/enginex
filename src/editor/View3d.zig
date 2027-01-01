@@ -294,6 +294,9 @@ const Painter = struct {
         }
         if (ed.viewport.hovered_sid) |hs| pt.drawBounds(ed, hs, col_hover, 1);
         for (ed.doc.selection.items) |s| pt.drawBounds(ed, s, col_select, if (s == ed.doc.primary()) 2 else 1);
+        const spawned = ed.doc.runtimeSelected() orelse return;
+        if (scene3.boxOf(w, spawned)) |b| return pt.box(b.world, b.local, col_select, 2);
+        if (scene3.ownBounds(&ed.doc, spawned)) |b| pt.box(Mat4.identity, b, col_select, 2);
     }
 
     fn drawGrid(pt: Painter, cam: cam3.Cam) void {
@@ -452,33 +455,10 @@ pub fn pickAll(v: *View3d, o: struct { ed: *Editor, p: Proj, mouse: ImVec2, lock
     const p = o.p;
     const mouse = o.mouse;
     v.hits.clearRetainingCapacity();
-    const ray = p.ray(mouse.x, mouse.y);
-    const w = ed.doc.world();
     for (ed.items.items) |it| {
         if (!o.locked and ed.doc.locked(it.e)) continue;
-        const g = scene3.worldOf(w, it.e) orelse continue;
-        var best: ?f32 = null;
-        var surface = false;
-        if (scene3.modelOf(w, it.e) != null or w.has(terrain.Terrain3D, it.e)) {
-            if (scene3.rayHit(w, it.e, ray)) |hit| {
-                best = hit.t;
-                surface = true;
-            }
-        } else if (scene3.colliderOf(&ed.doc, it.e)) |co| {
-            best = rayCollider(ray, co);
-        }
-        const icon_like = scene3.lightKind(w, it.e) != null or w.has(camera3d.Camera3D, it.e) or scene3.isPoint(&ed.doc, it.e);
-        if (icon_like) {
-            if (p.project(g.pos)) |sp| {
-                const dx = sp.x - mouse.x;
-                const dy = sp.y - mouse.y;
-                if (dx * dx + dy * dy <= icon_pick_px * icon_pick_px) {
-                    const t = g.pos.sub(ray.o).dot(ray.d);
-                    if (best == null or t < best.?) best = t;
-                }
-            }
-        }
-        if (best) |t| v.hits.append(ed.gpa, .{ .sid = it.sid, .t = t, .surface = surface }) catch return;
+        const hit = rayEntity(.{ .doc = &ed.doc, .p = p, .mouse = mouse, .e = it.e }) orelse continue;
+        v.hits.append(ed.gpa, .{ .sid = it.sid, .t = hit.t, .surface = hit.surface }) catch return;
     }
     std.mem.sort(state.Hit3, v.hits.items, {}, struct {
         fn before(_: void, a: state.Hit3, b: state.Hit3) bool {
@@ -486,6 +466,54 @@ pub fn pickAll(v: *View3d, o: struct { ed: *Editor, p: Proj, mouse: ImVec2, lock
             return a.sid < b.sid;
         }
     }.before);
+}
+
+const RayHit = struct { t: f32, surface: bool };
+
+fn rayEntity(o: struct { doc: *doc_mod.Doc, p: Proj, mouse: ImVec2, e: ecs.Entity }) ?RayHit {
+    const w = o.doc.world();
+    const ray = o.p.ray(o.mouse.x, o.mouse.y);
+    const g = scene3.worldOf(w, o.e) orelse return null;
+    var best: ?f32 = null;
+    var surface = false;
+    if (scene3.modelOf(w, o.e) != null or w.has(terrain.Terrain3D, o.e)) {
+        if (scene3.rayHit(w, o.e, ray)) |hit| {
+            best = hit.t;
+            surface = true;
+        }
+    } else if (scene3.colliderOf(o.doc, o.e)) |co| {
+        best = rayCollider(ray, co);
+    }
+    const icon_like = scene3.lightKind(w, o.e) != null or w.has(camera3d.Camera3D, o.e) or scene3.isPoint(o.doc, o.e);
+    if (icon_like) {
+        if (o.p.project(g.pos)) |sp| {
+            const dx = sp.x - o.mouse.x;
+            const dy = sp.y - o.mouse.y;
+            if (dx * dx + dy * dy <= icon_pick_px * icon_pick_px) {
+                const t = g.pos.sub(ray.o).dot(ray.d);
+                if (best == null or t < best.?) best = t;
+            }
+        }
+    }
+    return .{ .t = best orelse return null, .surface = surface };
+}
+
+fn pickRuntime(o: struct { ed: *Editor, p: Proj, mouse: ImVec2, scene_t: ?f32 }) ?ecs.Entity {
+    var all: std.ArrayList(ecs.Entity) = .empty;
+    defer all.deinit(o.ed.gpa);
+    o.ed.doc.listRuntime(&all) catch |err| {
+        o.ed.report("pick", err);
+        return null;
+    };
+    var nearest: ?f32 = o.scene_t;
+    var found: ?ecs.Entity = null;
+    for (all.items) |e| {
+        const hit = rayEntity(.{ .doc = &o.ed.doc, .p = o.p, .mouse = o.mouse, .e = e }) orelse continue;
+        if (nearest != null and hit.t >= nearest.?) continue;
+        nearest = hit.t;
+        found = e;
+    }
+    return found;
 }
 
 fn rayCollider(ray: pick3.Ray, co: scene3.Collider) ?f32 {
@@ -920,7 +948,10 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
             if (close) ed.viewport.cycle += 1 else ed.viewport.cycle = 0;
             under = v.hits.items[ed.viewport.cycle % v.hits.items.len].sid;
         }
-        if (io.*.KeyShift) {
+        const spawned = if (ed.doc.editable() or io.*.KeyShift) null else pickRuntime(.{ .ed = ed, .p = pt.p, .mouse = mp, .scene_t = if (v.hits.items.len > 0) v.hits.items[0].t else null });
+        if (spawned) |e| {
+            ed.doc.selectRuntime(e);
+        } else if (io.*.KeyShift) {
             ed.viewport.box = .{ .start = mp, .extend = true, .toggle = under };
         } else {
             ed.doc.select(under);

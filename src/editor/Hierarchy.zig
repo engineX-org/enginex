@@ -19,6 +19,73 @@ const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 const prefab_col = ig.v4(0.5, 0.75, 1.0, 1.0);
 const unread_col = Inspector.unread_col;
 const none: usize = std.math.maxInt(usize);
+const icon_side: f32 = 12;
+const runtime_share: f32 = 0.4;
+
+/// What the icon of a row stands for: the first of these kinds that the entity has a component of.
+/// The root of an instance with none of them has `prefab`.
+pub const Icon = enum {
+    none,
+    camera,
+    light,
+    tile_map,
+    ui,
+    sprite,
+    mesh,
+    prefab,
+
+    fn draw(icon: Icon, mid: c.ImVec2) void {
+        const dl = c.igGetWindowDrawList();
+        const x = mid.x;
+        const y = mid.y;
+        switch (icon) {
+            .none => {},
+            .camera => {
+                const col = ig.col32(170, 190, 220, 255);
+                c.ImDrawList_AddRectFilled(dl, ig.v2(x - 6, y - 3), ig.v2(x + 1, y + 4), col);
+                c.ImDrawList_AddTriangleFilled(dl, ig.v2(x + 1, y + 0.5), ig.v2(x + 6, y - 3), ig.v2(x + 6, y + 4), col);
+            },
+            .light => {
+                const col = ig.col32(255, 214, 80, 255);
+                c.ImDrawList_AddCircleFilled(dl, mid, 2.5, col, 12);
+                c.ImDrawList_AddCircle(dl, mid, 5.5, col);
+            },
+            .tile_map => {
+                const col = ig.col32(120, 200, 130, 255);
+                c.ImDrawList_AddRect(dl, ig.v2(x - 5, y - 5), ig.v2(x + 6, y + 6), col);
+                c.ImDrawList_AddLineH(dl, x - 5, x + 5, y, col);
+                c.ImDrawList_AddLineV(dl, x, y - 5, y + 5, col);
+            },
+            .ui => {
+                const col = ig.col32(200, 150, 240, 255);
+                c.ImDrawList_AddRect(dl, ig.v2(x - 6, y - 4), ig.v2(x + 6, y + 5), col);
+                c.ImDrawList_AddRectFilled(dl, ig.v2(x - 6, y - 4), ig.v2(x + 6, y - 1), col);
+            },
+            .sprite => {
+                const col = ig.col32(240, 160, 90, 255);
+                c.ImDrawList_AddRect(dl, ig.v2(x - 5, y - 5), ig.v2(x + 6, y + 6), col);
+                c.ImDrawList_AddTriangleFilled(dl, ig.v2(x - 3, y + 4), ig.v2(x, y - 1), ig.v2(x + 4, y + 4), col);
+            },
+            .mesh => c.ImDrawList_AddNgonEx(dl, mid, 5.5, ig.col32(110, 210, 220, 255), 6, 1.5),
+            .prefab => c.ImDrawList_AddQuadFilled(dl, ig.v2(x, y - 5), ig.v2(x + 5, y), ig.v2(x, y + 5), ig.v2(x - 5, y), c.igColorConvertFloat4ToU32(prefab_col)),
+        }
+    }
+};
+
+const icon_components = [_]struct { name: []const u8, icon: Icon }{
+    .{ .name = "Camera2D", .icon = .camera },
+    .{ .name = "Camera3D", .icon = .camera },
+    .{ .name = "PointLight2D", .icon = .light },
+    .{ .name = "DirectionalLight2D", .icon = .light },
+    .{ .name = "PointLight3D", .icon = .light },
+    .{ .name = "SpotLight3D", .icon = .light },
+    .{ .name = "DirectionalLight3D", .icon = .light },
+    .{ .name = "TileMap2D", .icon = .tile_map },
+    .{ .name = "UiNode", .icon = .ui },
+    .{ .name = "Sprite2D", .icon = .sprite },
+    .{ .name = "Mesh2D", .icon = .mesh },
+    .{ .name = "Mesh3D", .icon = .mesh },
+};
 
 /// Where the last frame drew the Hierarchy's buttons and rows, as points inside them, for tests that
 /// click and drag them. Zero when not drawn.
@@ -27,6 +94,15 @@ duplicate: c.ImVec2 = .{ .x = 0, .y = 0 },
 delete: c.ImVec2 = .{ .x = 0, .y = 0 },
 rows: [96]Row = undefined,
 rows_len: usize = 0,
+/// The rows of the Runtime section that the last frame drew, the first `runtime_rows.len` of them.
+runtime_rows: [64]RuntimeRow = undefined,
+runtime_rows_len: usize = 0,
+/// How many entities the Runtime section lists, and how many rows of it the last frame drew. The
+/// section draws the rows in view only, so the second stays small however many the game spawns.
+runtime_total: usize = 0,
+runtime_drawn: usize = 0,
+runtime_open: bool = true,
+icon_ids: [icon_components.len]?u16 = @splat(null),
 scroll_to: ?u32 = null,
 renaming: ?u32 = null,
 rename_buf: [128:0]u8 = @splat(0),
@@ -38,9 +114,49 @@ range: ?Range = null,
 
 const Range = struct { from: u32, to: u32, started: bool = false, inside: bool = false, ends: u8 = 0 };
 
-pub const Row = struct { sid: u32, at: c.ImVec2, lock_centre: c.ImVec2 = .{ .x = 0, .y = 0 } };
+pub const Row = struct { sid: u32, at: c.ImVec2, arrow: c.ImVec2, icon: Icon, lock_centre: c.ImVec2 = .{ .x = 0, .y = 0 } };
 
 const lock_col = ig.v4(1.0, 0.82, 0.3, 1.0);
+
+pub const RuntimeRow = struct { e: Entity, at: c.ImVec2, arrow: c.ImVec2, icon: Icon, depth: usize };
+
+/// The row of `e` in the Runtime section, or null when the last frame did not draw it.
+pub fn runtimeRowOf(h: *const Hierarchy, e: Entity) ?RuntimeRow {
+    for (h.runtime_rows[0..h.runtime_rows_len]) |r| if (r.e.eql(e)) return r;
+    return null;
+}
+
+const Links = struct {
+    first: []usize,
+    next: []usize,
+    parent: []usize,
+
+    fn init(o: struct { gpa: std.mem.Allocator, doc: *doc_mod.Doc, entities: []const Entity }) std.mem.Allocator.Error!Links {
+        const n = o.entities.len;
+        const all = try o.gpa.alloc(usize, 3 * n);
+        errdefer o.gpa.free(all);
+        @memset(all, none);
+        const l: Links = .{ .first = all[0..n], .next = all[n .. 2 * n], .parent = all[2 * n ..] };
+        var index: std.AutoHashMapUnmanaged(Entity.Bits, usize) = .empty;
+        defer index.deinit(o.gpa);
+        try index.ensureTotalCapacity(o.gpa, @intCast(n));
+        for (o.entities, 0..) |e, i| index.putAssumeCapacity(e.toBits(), i);
+        var i = n;
+        while (i > 0) {
+            i -= 1;
+            const p = o.doc.parentOf(o.entities[i]) orelse continue;
+            const pi = index.get(p.toBits()) orelse continue;
+            l.parent[i] = pi;
+            l.next[i] = l.first[pi];
+            l.first[pi] = i;
+        }
+        return l;
+    }
+
+    fn deinit(l: Links, gpa: std.mem.Allocator) void {
+        gpa.free(l.first.ptr[0 .. 3 * l.first.len]);
+    }
+};
 
 /// The point of the row of entity `sid`, or null when it is not drawn.
 pub fn rowOf(h: *const Hierarchy, sid: u32) ?c.ImVec2 {
@@ -53,6 +169,9 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
     h.duplicate = .{ .x = 0, .y = 0 };
     h.delete = .{ .x = 0, .y = 0 };
     h.rows_len = 0;
+    h.runtime_rows_len = 0;
+    h.runtime_total = 0;
+    h.runtime_drawn = 0;
     if (!ed.beginPanel(.{ .panel = .hierarchy })) return;
     defer c.igEnd();
     const doc = &ed.doc;
@@ -93,7 +212,15 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
     _ = c.igInputTextWithHint("##filter", "filter by name or id", &h.filter_buf, h.filter_buf.len, 0);
     c.igSeparator();
 
-    if (c.igBeginChild("##tree", ig.v2(0, 0), 0, 0)) {
+    for (icon_components, &h.icon_ids) |ic, *id| id.* = if (doc.reg.find(ic.name)) |entry| doc.reg.ids[entry] else null;
+    var runtime: std.ArrayList(Entity) = .empty;
+    defer runtime.deinit(ed.gpa);
+    ed.report("list the runtime entities", doc.listRuntime(&runtime));
+    h.runtime_total = runtime.items.len;
+    if (runtime.items.len > 0 and ed.items.items.len == 0) return h.drawRuntime(ed, runtime.items);
+    const header = c.igGetFrameHeightWithSpacing();
+    const below: f32 = if (runtime.items.len == 0) 0 else if (h.runtime_open) @max(runtime_share * c.igGetContentRegionAvail().y, header) else header;
+    if (c.igBeginChild("##tree", ig.v2(0, -below), 0, 0)) {
         const lock_room = c.igGetTextLineHeight() + 2;
         c.igIndentEx(lock_room);
         h.drawTree(ed);
@@ -122,6 +249,7 @@ pub fn draw(h: *Hierarchy, ed: *Editor) void {
         }
         c.igEndDragDropTarget();
     }
+    if (runtime.items.len > 0 and doc.reloads == reloads) h.drawRuntime(ed, runtime.items);
 }
 
 fn drawTree(h: *Hierarchy, ed: *Editor) void {
@@ -129,34 +257,15 @@ fn drawTree(h: *Hierarchy, ed: *Editor) void {
     const items = ed.items.items;
     const n = items.len;
     if (n == 0) {
-        ig.textColoredf(dim, "No entities with a scene id.", .{});
+        if (doc.mode == .edit) ig.textColoredf(dim, "No entities with a scene id. Play lists the entities the game spawns.", .{});
         return;
     }
     const gpa = ed.gpa;
-    const first = gpa.alloc(usize, n) catch return;
-    defer gpa.free(first);
-    const next = gpa.alloc(usize, n) catch return;
-    defer gpa.free(next);
-    const parent = gpa.alloc(usize, n) catch return;
-    defer gpa.free(parent);
-    @memset(first, none);
-    @memset(next, none);
-    @memset(parent, none);
-    var index: std.AutoHashMapUnmanaged(Entity.Bits, usize) = .empty;
-    defer index.deinit(gpa);
-    index.ensureTotalCapacity(gpa, @intCast(n)) catch return;
-    for (items, 0..) |it, i| index.putAssumeCapacity(it.e.toBits(), i);
-    var i = n;
-    while (i > 0) {
-        i -= 1;
-        if (doc.parentOf(items[i].e)) |p| {
-            if (index.get(p.toBits())) |pi| {
-                parent[i] = pi;
-                next[i] = first[pi];
-                first[pi] = i;
-            }
-        }
-    }
+    const entities = gpa.alloc(Entity, n) catch return;
+    defer gpa.free(entities);
+    for (items, entities) |it, *e| e.* = it.e;
+    const links = Links.init(.{ .gpa = gpa, .doc = doc, .entities = entities }) catch return;
+    defer links.deinit(gpa);
 
     const reloads = doc.reloads;
     const ranging = h.range != null;
@@ -182,8 +291,8 @@ fn drawTree(h: *Hierarchy, ed: *Editor) void {
     }
     var any_cycle_guard: u32 = 0;
     for (0..n) |k| {
-        if (parent[k] != none) continue;
-        h.drawNode(.{ .ed = ed, .k = k, .first = first, .next = next, .guard = &any_cycle_guard, .reloads = reloads });
+        if (links.parent[k] != none) continue;
+        h.drawNode(.{ .ed = ed, .k = k, .first = links.first, .next = links.next, .guard = &any_cycle_guard, .reloads = reloads });
         if (doc.reloads != reloads) return;
     }
 }
@@ -236,7 +345,7 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
     const reloads = doc.reloads;
     var lb: [160]u8 = undefined;
     const text = doc.labelOf(&lb, it.e);
-    var flags: c.ImGuiTreeNodeFlags = c.ImGuiTreeNodeFlags_OpenOnArrow | c.ImGuiTreeNodeFlags_SpanFullWidth | c.ImGuiTreeNodeFlags_DefaultOpen;
+    var flags: c.ImGuiTreeNodeFlags = c.ImGuiTreeNodeFlags_OpenOnArrow | c.ImGuiTreeNodeFlags_SpanFullWidth;
     if (o.leaf) flags |= c.ImGuiTreeNodeFlags_Leaf | c.ImGuiTreeNodeFlags_NoTreePushOnOpen;
     h.rangeRow(o.ed, it.sid);
     const selected = doc.isSelected(it.sid);
@@ -258,7 +367,7 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
     const is_prefab = w.has(scene.PrefabLink, it.e);
     const is_node = w.has(scene.PrefabChild, it.e);
     var shown: [192]u8 = undefined;
-    const label = ig.labelf(&shown, "{s}", .{text});
+    const label = ig.labelf(&shown, "{s}{s}", .{ iconRoom(), text });
     if (h.scroll_to == it.sid) {
         c.igSetScrollHereY(0.5);
         h.scroll_to = null;
@@ -270,13 +379,18 @@ fn row(h: *Hierarchy, o: struct { ed: *Editor, k: usize, leaf: bool }) bool {
     const over_lock = ig.io().*.MousePos.x < c.igGetWindowPos().x - c.igGetScrollX() + lock_x + lock_side;
     c.igSetNextItemAllowOverlap();
     if (unread or is_prefab or is_node) c.igPushStyleColorImVec4(c.ImGuiCol_Text, if (unread) unread_col else prefab_col);
+    const arrow_x = c.igGetCursorScreenPos().x + 0.5 * c.igGetTreeNodeToLabelSpacing();
+    if (!o.leaf) c.igSetNextItemOpen(doc.rowOpen(it.sid), c.ImGuiCond_Always);
     const open = c.igTreeNodeEx(label.ptr, flags);
     if (unread or is_prefab or is_node) c.igPopStyleColor();
     const drawn: ?usize = if (h.rows_len < h.rows.len) h.rows_len else null;
+    if (!o.leaf and c.igIsItemToggledOpen()) o.ed.report("fold", doc.setRowOpen(.{ .sid = it.sid, .open = open }));
+    const lo = c.igGetItemRectMin();
+    const mid_y = 0.5 * (lo.y + c.igGetItemRectMax().y);
+    const icon = h.iconOf(w, it.e);
+    icon.draw(ig.v2(arrow_x + 0.5 * (c.igGetTreeNodeToLabelSpacing() + icon_side), mid_y));
     if (h.rows_len < h.rows.len) {
-        const lo = c.igGetItemRectMin();
-        const hi = c.igGetItemRectMax();
-        h.rows[h.rows_len] = .{ .sid = it.sid, .at = .{ .x = lo.x + 70, .y = 0.5 * (lo.y + hi.y) } };
+        h.rows[h.rows_len] = .{ .sid = it.sid, .at = .{ .x = lo.x + 70, .y = mid_y }, .arrow = ig.v2(arrow_x, mid_y), .icon = icon };
         h.rows_len += 1;
     }
     var menu_clicked = c.igIsItemClickedEx(c.ImGuiMouseButton_Right);
@@ -404,4 +518,110 @@ fn openSceneMenu(h: *Hierarchy, ed: *Editor, sid: u32) void {
         if (c.igMenuItemEx(label.ptr, null, false, doc.editable())) picked = i;
     }
     if (picked) |i| ed.tabs.request(ed, files.slice()[i]);
+}
+
+fn iconRoom() []const u8 {
+    const spaces = "        ";
+    const n: usize = @intFromFloat(@ceil((icon_side + 4) / c.igCalcTextSize(" ").x));
+    return spaces[0..@min(n, spaces.len)];
+}
+
+fn iconOf(h: *const Hierarchy, w: *ecs.World, e: Entity) Icon {
+    for (icon_components, h.icon_ids) |ic, id| {
+        if (w.hasId(e, id orelse continue)) return ic.icon;
+    }
+    return if (w.has(scene.PrefabLink, e)) .prefab else .none;
+}
+
+const Shown = struct { k: usize, depth: usize };
+
+fn drawRuntime(h: *Hierarchy, ed: *Editor, entities: []const Entity) void {
+    const doc = &ed.doc;
+    const gpa = ed.gpa;
+    var hb: [48]u8 = undefined;
+    h.runtime_open = c.igCollapsingHeader(ig.labelf(&hb, "Runtime ({d})###runtime", .{entities.len}).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
+    if (c.igIsItemHovered(0)) c.igSetTooltip("The entities the game made that the scene does not hold. They are read-only and never saved.");
+    if (!h.runtime_open) return;
+    defer c.igEndChild();
+    if (!c.igBeginChild("##runtime", ig.v2(0, 0), 0, 0)) return;
+    const links = Links.init(.{ .gpa = gpa, .doc = doc, .entities = entities }) catch return;
+    defer links.deinit(gpa);
+    const shown = gpa.alloc(Shown, entities.len) catch return;
+    defer gpa.free(shown);
+    var count: usize = 0;
+    const filter = std.mem.sliceTo(&h.filter_buf, 0);
+    for (entities, 0..) |e, root| {
+        if (filter.len > 0) {
+            var nb: [32]u8 = undefined;
+            if (ig.indexOfIgnoreCase(doc.runtimeLabel(&nb, e), filter) == null) continue;
+            shown[count] = .{ .k = root, .depth = 0 };
+            count += 1;
+            continue;
+        }
+        if (links.parent[root] != none) continue;
+        var k = root;
+        var depth: usize = 0;
+        walk: while (true) {
+            shown[count] = .{ .k = k, .depth = depth };
+            count += 1;
+            if (links.first[k] != none and doc.runtimeRowOpen(entities[k])) {
+                k = links.first[k];
+                depth += 1;
+                continue;
+            }
+            while (links.next[k] == none) {
+                if (k == root) break :walk;
+                k = links.parent[k];
+                depth -= 1;
+            }
+            if (k == root) break;
+            k = links.next[k];
+        }
+    }
+    var clip = std.mem.zeroes(c.ImGuiListClipper);
+    c.ImGuiListClipper_Begin(&clip, @intCast(count), -1);
+    defer c.ImGuiListClipper_End(&clip);
+    while (c.ImGuiListClipper_Step(&clip)) {
+        for (shown[@intCast(clip.DisplayStart)..@intCast(clip.DisplayEnd)]) |line| {
+            h.runtimeRow(.{ .ed = ed, .e = entities[line.k], .depth = line.depth, .leaf = filter.len > 0 or links.first[line.k] == none });
+        }
+    }
+}
+
+fn runtimeRow(h: *Hierarchy, o: struct { ed: *Editor, e: Entity, depth: usize, leaf: bool }) void {
+    const doc = &o.ed.doc;
+    const w = doc.world();
+    var nb: [32]u8 = undefined;
+    var lb: [192]u8 = undefined;
+    const label = ig.labelf(&lb, "{s}{s}", .{ iconRoom(), doc.runtimeLabel(&nb, o.e) });
+    var flags: c.ImGuiTreeNodeFlags = c.ImGuiTreeNodeFlags_OpenOnArrow | c.ImGuiTreeNodeFlags_SpanFullWidth | c.ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (o.leaf) flags |= c.ImGuiTreeNodeFlags_Leaf;
+    if (doc.runtimeSelected()) |sel| {
+        if (sel.eql(o.e)) flags |= c.ImGuiTreeNodeFlags_Selected;
+    }
+    c.igPushIDInt(@bitCast(o.e.toBits()));
+    defer c.igPopID();
+    const indent = @as(f32, @floatFromInt(o.depth)) * c.igGetStyle().*.IndentSpacing;
+    if (o.depth > 0) c.igIndentEx(indent);
+    defer if (o.depth > 0) c.igUnindentEx(indent);
+    const arrow_x = c.igGetCursorScreenPos().x + 0.5 * c.igGetTreeNodeToLabelSpacing();
+    if (!o.leaf) c.igSetNextItemOpen(doc.runtimeRowOpen(o.e), c.ImGuiCond_Always);
+    const open = c.igTreeNodeEx(label.ptr, flags);
+    if (!o.leaf and c.igIsItemToggledOpen()) {
+        o.ed.report("fold", doc.setRuntimeRowOpen(.{ .e = o.e, .open = open }));
+    } else if (c.igIsItemClicked()) doc.selectRuntime(o.e);
+    const lo = c.igGetItemRectMin();
+    const mid_y = 0.5 * (lo.y + c.igGetItemRectMax().y);
+    const icon = h.iconOf(w, o.e);
+    icon.draw(ig.v2(arrow_x + 0.5 * (c.igGetTreeNodeToLabelSpacing() + icon_side), mid_y));
+    h.runtime_drawn += 1;
+    if (h.runtime_rows_len < h.runtime_rows.len) {
+        h.runtime_rows[h.runtime_rows_len] = .{ .e = o.e, .at = .{ .x = lo.x + 70, .y = mid_y }, .arrow = ig.v2(arrow_x, mid_y), .icon = icon, .depth = o.depth };
+        h.runtime_rows_len += 1;
+    }
+    const parent = doc.parentOf(o.e) orelse return;
+    if (doc.sidOf(parent) == null) return;
+    c.igSameLine();
+    var pb: [128]u8 = undefined;
+    ig.textColoredf(dim, "under {s}", .{doc.labelOf(&pb, parent)});
 }
