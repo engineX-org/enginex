@@ -279,6 +279,26 @@ const Rig = struct {
         r.settle();
     }
 
+    fn assetsWindow(r: *Rig) !struct { left: f32, top: f32, height: f32, docked: bool } {
+        r.settle();
+        const text = std.mem.span(c.igSaveIniSettingsToMemory(null));
+        const start = std.mem.find(u8, text, "[Window][Assets]\n") orelse return error.TestUnexpectedResult;
+        const section = text[start .. std.mem.findPos(u8, text, start, "\n\n") orelse text.len];
+        var left: f32 = 0;
+        var top: f32 = 0;
+        var height: f32 = 0;
+        var lines = std.mem.splitScalar(u8, section, '\n');
+        while (lines.next()) |line| {
+            const comma = std.mem.findScalar(u8, line, ',') orelse continue;
+            if (std.mem.startsWith(u8, line, "Pos=")) {
+                left = try std.fmt.parseFloat(f32, line["Pos=".len..comma]);
+                top = try std.fmt.parseFloat(f32, line[comma + 1 ..]);
+            }
+            if (std.mem.startsWith(u8, line, "Size=")) height = try std.fmt.parseFloat(f32, line[comma + 1 ..]);
+        }
+        return .{ .left = left, .top = top, .height = height, .docked = std.mem.find(u8, section, "\nDockId=") != null };
+    }
+
     fn typeInto(r: *Rig, text: []const u8) void {
         @memset(&r.ed.path_buf, 0);
         @memcpy(r.ed.path_buf[0..text.len], text);
@@ -485,6 +505,32 @@ test "editor: the bottom dock opens on Assets, not on the Animation Graph Editor
     const drawn = r.ed.anim_editor.shown.draws;
     r.frame();
     try expectEqual(drawn, r.ed.anim_editor.shown.draws);
+}
+
+test "editor: a drag that starts 4 px below the bottom dock's line resizes the dock and tears no tab out" {
+    const r = try Rig.open(scene_text);
+    defer r.close();
+    Editor.styleUp();
+    r.docked = true;
+    for (0..12) |_| r.frame();
+    const before = try r.assetsWindow();
+    try expect(before.docked);
+    const line_width = 2;
+    const x = before.left + 30;
+    const y = before.top - c.igGetStyle().*.DockingSeparatorSize + line_width + 4;
+    c.ImGuiIO_AddMousePosEvent(ig.io(), x, y);
+    r.settle();
+    c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, true);
+    r.settle();
+    for (1..11) |step| {
+        c.ImGuiIO_AddMousePosEvent(ig.io(), x, y + 6 * @as(f32, @floatFromInt(step)));
+        r.frame();
+    }
+    c.ImGuiIO_AddMouseButtonEvent(ig.io(), 0, false);
+    const after = try r.assetsWindow();
+    try expect(after.docked);
+    try expectEqual(before.top + 60, after.top);
+    try expectEqual(before.height - 60, after.height);
 }
 
 test "editor: Save as lists folders, warns before overwriting and says when it changes a name" {
