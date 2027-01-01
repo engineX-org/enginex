@@ -2,6 +2,7 @@
 //! shown in an ImGui panel, with the editor camera, grid, outlines, picking and moving on top.
 const debug = @import("../debug.zig");
 const doc_mod = @import("doc.zig");
+const ecs = @import("../ecs/ecs.zig");
 const ig = @import("ig.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
@@ -206,7 +207,13 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
             if (close) v.cycle += 1 else v.cycle = 0;
             under = hits.items[v.cycle % hits.items.len].sid;
         }
-        if (io.*.KeyShift) {
+        const spawned = if (ed.doc.editable() or io.*.KeyShift) null else ed.doc.pickRuntime(.{ .at = world_mouse, .slack = 4 / v.cam.zoom, .scene_hit = if (hits.items.len > 0) hits.items[0] else null }) catch |err| blk: {
+            ed.report("pick", err);
+            break :blk null;
+        };
+        if (spawned) |e| {
+            ed.doc.selectRuntime(e);
+        } else if (io.*.KeyShift) {
             v.box = .{ .start = mp, .extend = true, .toggle = under };
         } else if (under) |sid| {
             const selects_alone = ed.doc.editable() and ed.doc.isSelected(sid) and ed.doc.selection.items.len > 1;
@@ -690,16 +697,20 @@ fn drawSelection(v: *const Viewport, ed: *Editor, dl: *c.ImDrawList) void {
     }
     for (ed.doc.selection.items) |sid| {
         const e = ed.doc.entity(sid) orelse continue;
-        const list = ed.doc.shapesOf(e);
-        for (list.slice()) |s| {
-            v.outline(dl, s, col_select, 2.0);
-            if (sid != ed.doc.primary()) continue;
-            const b = s.bounds();
-            const corners: [4]Vec2 = if (s.geom == .quad) s.geom.quad else .{ b.pos, .{ .x = b.end().x, .y = b.pos.y }, b.end(), .{ .x = b.pos.x, .y = b.end().y } };
-            for (corners) |q| {
-                const sp = v.toScreen(q);
-                c.ImDrawList_AddRectFilled(dl, ig.v2(sp.x - 2.5, sp.y - 2.5), ig.v2(sp.x + 2.5, sp.y + 2.5), col_select);
-            }
+        v.outlineSelected(.{ .ed = ed, .dl = dl, .e = e, .primary = sid == ed.doc.primary() });
+    }
+    if (ed.doc.runtimeSelected()) |e| v.outlineSelected(.{ .ed = ed, .dl = dl, .e = e, .primary = true });
+}
+
+fn outlineSelected(v: *const Viewport, o: struct { ed: *Editor, dl: *c.ImDrawList, e: ecs.Entity, primary: bool }) void {
+    for (o.ed.doc.shapesOf(o.e).slice()) |s| {
+        v.outline(o.dl, s, col_select, 2.0);
+        if (!o.primary) continue;
+        const b = s.bounds();
+        const corners: [4]Vec2 = if (s.geom == .quad) s.geom.quad else .{ b.pos, .{ .x = b.end().x, .y = b.pos.y }, b.end(), .{ .x = b.pos.x, .y = b.end().y } };
+        for (corners) |q| {
+            const sp = v.toScreen(q);
+            c.ImDrawList_AddRectFilled(o.dl, ig.v2(sp.x - 2.5, sp.y - 2.5), ig.v2(sp.x + 2.5, sp.y + 2.5), col_select);
         }
     }
 }

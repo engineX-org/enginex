@@ -430,19 +430,19 @@ test "editor: Step runs one tick of a paused game and the speed box scales the t
     try expect(pace.running);
     try expectEqual(@as(f64, 1), pace.scale);
 
-    try r.click("step");
+    try r.clickIn(&r.ed.menu_marks, "step");
     try expect(!Editor.hookPace(ed).step);
 
     ed.time_scale = 0.5;
     pace = Editor.hookPace(ed);
     try expectEqual(@as(f64, 0.5), pace.scale);
-    try expect(r.has("time_scale"));
+    try expect(r.ed.menu_marks.rect("time_scale") != null);
 
     ed.doc.setPaused(.{ .paused = true });
     r.settle();
     pace = Editor.hookPace(ed);
     try expect(!pace.running and !pace.step);
-    try r.click("step");
+    try r.clickIn(&r.ed.menu_marks, "step");
     pace = Editor.hookPace(ed);
     try expect(!pace.running and pace.step);
     pace = Editor.hookPace(ed);
@@ -450,7 +450,7 @@ test "editor: Step runs one tick of a paused game and the speed box scales the t
 
     ed.doc.stop();
     r.settle();
-    try r.click("step");
+    try expect(r.ed.menu_marks.rect("step") == null);
     try expect(!Editor.hookPace(ed).step);
 }
 

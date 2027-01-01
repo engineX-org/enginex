@@ -1194,14 +1194,14 @@ test "editor: the toolbar's Ambient swatch edits the modulate of the composite p
         defer r.close();
         r.toolbar = true;
         r.settle();
-        try expect(!r.has("ambient") and !r.has("unlit"));
+        try expect(r.ed.menu_marks.rect("ambient") == null and r.ed.menu_marks.rect("unlit") == null);
         try expect(r.game.gx.setupHeadless(.{ .name = "render.zon", .path = graph_path }));
         r.settle();
-        try expect(r.has("ambient"));
+        try expect(r.ed.menu_marks.rect("ambient") != null);
         try std.testing.expectEqualSlices(f32, &.{ 1, 1, 1, 1 }, &compositeModulate(r.game.gx).?);
 
         r.frame();
-        const q = r.ed.inspector.marks.rect("ambient").?;
+        const q = r.ed.menu_marks.rect("ambient").?;
         r.clickAt(q[0] + 8, q[1] + q[3] * 0.5);
         try expect(c.igIsPopupOpen("", c.ImGuiPopupFlags_AnyPopupId | c.ImGuiPopupFlags_AnyPopupLevel));
         r.clickAt(q[0] - 100, q[1] + q[3] + 60);
@@ -1218,7 +1218,7 @@ test "editor: the toolbar's Ambient swatch edits the modulate of the composite p
         r.toolbar = true;
         try expect(r.game.gx.setupHeadless(.{ .name = "render.zon", .path = unlit_graph_path }));
         r.settle();
-        try expect(!r.has("ambient") and !r.has("unlit"));
+        try expect(r.ed.menu_marks.rect("ambient") == null and r.ed.menu_marks.rect("unlit") == null);
     }
 }
 
@@ -1241,7 +1241,7 @@ test "editor: an Ambient edit is one undo step and leaves the graph file unsaved
     try expect(ed.unsaved.proceed(ed, .quit));
 
     r.frame();
-    const swatch = ed.inspector.marks.rect("ambient").?;
+    const swatch = ed.menu_marks.rect("ambient").?;
     r.clickAt(swatch[0] + 8, swatch[1] + swatch[3] * 0.5);
     r.clickAt(swatch[0] - 100, swatch[1] + swatch[3] + 60);
     r.press(c.ImGuiKey_Escape);
@@ -1288,14 +1288,14 @@ test "editor: the Unlit switch draws only the Scene view unlit, changes no graph
     r.settle();
     try expect(!gx.viewRequest(1).unlit and !gx.viewRequest(0).unlit);
 
-    try r.click("unlit");
+    try r.clickIn(&r.ed.menu_marks, "unlit");
     try expect(gx.viewRequest(1).unlit);
     try expect(!gx.viewRequest(0).unlit);
     try std.testing.expectEqualSlices(f32, &.{ 1, 1, 1, 1 }, &compositeModulate(gx).?);
     try expect(!gx.graphHost().?.dirty);
     try expect(!r.ed.doc.dirty and !r.ed.doc.anyDataDirty() and !r.ed.doc.canUndo());
 
-    try r.click("unlit");
+    try r.clickIn(&r.ed.menu_marks, "unlit");
     try expect(!gx.viewRequest(1).unlit);
 
     r.ed.tabs.open(r.ed, "prefabs/box.scene");

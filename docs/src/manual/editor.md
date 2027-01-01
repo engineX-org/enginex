@@ -60,7 +60,7 @@ The project keeps the rest of a session. See
 | --- | --- |
 | Scene | The world through the game's render graph, with the editor camera, a grid, outlines of colliders and triggers, picking and moving. See below. |
 | Game | What the game's camera shows, with its HUD, in a window of the size its selector names. See [The Game view](#the-game-view). |
-| Hierarchy | The entities that have a scene id, as a tree by `ChildOf`. See below. |
+| Hierarchy | The entities that have a scene id, as a tree by `ChildOf`, and during Play the entities the game spawned in code. See below. |
 | Inspector | Every registered component of the selection. See below. |
 | Assets | The scenes, data files, images, sounds, fonts and models of the project, with file commands. Stamp paints the selected scene onto the grid, see [Stamping a prefab](#stamping-a-prefab). See [The Assets panel](#the-assets-panel). |
 | Style | The data file picked in Assets: its fields, Save and Revert. |
@@ -362,6 +362,13 @@ on, G begins a [keyboard move](#keyboard-transforms).
 
 ## The Hierarchy
 
+- A row starts with an icon for the first of these kinds that the entity has
+  a component of: camera, light, tile map, UI, sprite, mesh. The root of an
+  instance with none of them has the prefab icon, and any other entity has
+  no icon.
+- The arrow of a row closes and opens its children. The editor keeps the
+  closed rows of each scene file in the session file, so a scene opens with
+  the rows as they were left. See [Session restore](#session-restore).
 - An entity the editor could not read in full is red. See
   [A scene the game cannot read](#a-scene-the-game-cannot-read).
 - Instances of scene files are marked `instance`. An instance nested in
@@ -394,6 +401,39 @@ on, G begins a [keyboard move](#keyboard-transforms).
 - Right click a row for its menu. Open scene has one entry per file behind the
   row: the file that defines it, the files that hold or layer on it, then the
   tab's file. Each opens in its own tab.
+
+### Runtime entities
+
+While the game plays or is paused, the Hierarchy has a Runtime section below
+the rows of the scene, with a scroll bar of its own. It takes the lower 40%
+of the panel, the header alone while it is closed, and the whole panel when
+the scene has no entity. It lists every entity of the game's world that the
+open scene does not hold: the entities that code spawned, which have no scene
+id, and the entities of another scene that the game loaded beside this one.
+
+- The section is a tree by `ChildOf`. A row shows the entity's `Name`, or
+  `entity` and its index when it has none. An entity spawned below an entity
+  of the scene is at the top of the section, marked `under` with the name of
+  its parent.
+- A click on a row selects the entity in place of the scene selection. So
+  does a click on the entity in the 2D or the 3D Scene view, when no entity
+  of the scene is in front of it there. The Scene view outlines it as it
+  outlines a selected scene entity. It has no gizmo, a drag does not move it,
+  and G, R and S are off, as for every entity during Play.
+- The Inspector shows every registered component of the selected entity,
+  with the values the running game gives them. The fields are greyed out and
+  nothing edits them.
+- When the game destroys the selected entity, nothing is selected. The
+  selection never moves to an entity that takes its slot.
+- The filter box applies to the section too.
+- The section draws only the rows in view, so it stays fast with thousands of
+  spawned entities.
+- Save never writes these entities. Stop builds the scene again, so the
+  section and its selection are gone after Stop. A rebuild of the scene
+  during Play clears the selection and opens every row of the section again.
+
+In edit mode the Hierarchy has no Runtime section. A game that makes all of
+its entities in code shows a hint to press Play there.
 
 ## The Assets panel
 
@@ -605,6 +645,8 @@ editor closes.
 - Play saves the scene to memory, builds the game from it and runs its normal
   tick.
 - Stop builds the scene again from that copy, so nothing the game did stays.
+- The Hierarchy lists the entities the game spawns in code. See
+  [Runtime entities](#runtime-entities).
 - Edits and saving are off while the game runs. The tool buttons of the
   toolbar and the Tile Palette are greyed out, and the tool keys do nothing,
   so the tool that was on at Play is on after Stop.
@@ -684,6 +726,9 @@ seconds while the session changes. The file holds:
 
 - the open tabs in order, and which one is active;
 - the selection of each tab, by scene id;
+- the closed Hierarchy rows of each scene file, by scene id, also for a file
+  whose tab is closed. A file moved or renamed in Assets keeps its closed
+  rows, and Save as gives them to the new file too;
 - the Scene view cameras of each tab: the centre and zoom of the 2D view, and
   the eye, direction, orbit distance and fly speed of the 3D view;
 - the panels closed with their close button;

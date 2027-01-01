@@ -113,19 +113,21 @@ MIT.
 - Screenshots. `ctx.gfx.requestScreenshot` of an editor frame captures the
   whole window, on Metal and GL. `zig build courier-check --
   --editor-shots=<dir>` plays Courier's scripted session,
-  `examples/courier/editor_script.zig`, and saves thirteen pictures: two of
-  the Render Graph panel, then default, selected, moved
-  (`--editor-select=<id>`), a floor with its style (`--editor-floor=<id>`), a
-  prefab tab (`--editor-prefab=<path>`), the Inspector on a capsule collider
+  `examples/courier/editor_script.zig`, and saves fourteen pictures: two of the
+  Render Graph panel, then default, selected, moved (`--editor-select=<id>`), a
+  floor with its style (`--editor-floor=<id>`), a prefab tab
+  (`--editor-prefab=<path>`), the Inspector on a capsule collider
   (`--editor-capsule=<id>`), the row menu of that entity with Open scene open,
   a sub-scene tab (`--editor-subscene=<file>`, centred with
-  `--editor-subfocus=<id>`) without and with its context, and the Game view
-  with the context on and off. Without the id flags the session finds its
-  entities by name, so it keeps working when the scene's ids change. The
+  `--editor-subfocus=<id>`) without and with its context, the Game view with
+  the context on and off, and the Hierarchy's Runtime section during Play with
+  one of its entities in the Inspector. Without the id flags the session finds
+  its entities by name, so it keeps working when the scene's ids change. The
   session checks itself and exits with 1 when an edit does not show in the
-  document, a picture is missing, or a pair of pictures that must differ or
-  be equal is not. It runs with seed 1 unless `--seed` says otherwise, so two
-  offscreen runs save the same bytes.
+  document, a picture is missing, a pair of pictures that must differ or be
+  equal is not, or Play lists no spawned entity under Runtime. It runs with
+  seed 1 unless `--seed` says otherwise, so two offscreen runs save the same
+  bytes.
 - Tabs. A panel never opens, switches or closes a tab while it draws, since
   the change rebuilds the world and the entity list the panel is walking.
   `ed.tabs.request(ed, path)` and `ed.tabs.requestNew()` queue it, and

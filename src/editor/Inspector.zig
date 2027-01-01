@@ -91,9 +91,15 @@ pub const IdProbe = struct {
 };
 
 pub fn draw(ui: *Inspector, ed: *Editor) void {
+    ui.add_button = .{ .x = 0, .y = 0 };
+    ui.apply_button = .{ .x = 0, .y = 0 };
+    ui.revert_button = .{ .x = 0, .y = 0 };
+    ui.add_option = @splat(.{ .x = 0, .y = 0 });
+    ui.marks.begin();
     if (!ed.beginPanel(.{ .panel = .inspector })) return;
     defer c.igEnd();
     const doc = &ed.doc;
+    if (doc.runtimeSelected()) |runtime| return ui.drawRuntime(ed, runtime);
     const sid = doc.primary() orelse {
         ig.textColoredf(dim, "Nothing selected", .{});
         return;
@@ -105,11 +111,6 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
     const w = doc.world();
     const editable = doc.editable();
     const reloads = doc.reloads;
-    ui.add_button = .{ .x = 0, .y = 0 };
-    ui.apply_button = .{ .x = 0, .y = 0 };
-    ui.revert_button = .{ .x = 0, .y = 0 };
-    ui.add_option = @splat(.{ .x = 0, .y = 0 });
-    ui.marks.begin();
 
     var name_buf: [128:0]u8 = @splat(0);
     if (w.get(scene.Name, e)) |n| {
@@ -274,6 +275,40 @@ pub fn draw(ui: *Inspector, ed: *Editor) void {
         if (c.igSmallButton(ig.labelf(&lb, "Restore##{s}", .{en.name}).ptr)) ed.report("restore", doc.restoreComponent(sid, en.name));
         if (!editable) c.igEndDisabled();
         if (doc.reloads != reloads) return;
+    }
+}
+
+fn drawRuntime(ui: *Inspector, ed: *Editor, e: Entity) void {
+    const doc = &ed.doc;
+    const w = doc.world();
+    var nb: [32]u8 = undefined;
+    ig.textf("{s}", .{doc.runtimeLabel(&nb, e)});
+    ui.marks.mark("runtime", .{});
+    if (w.has(scene.Name, e)) {
+        c.igSameLine();
+        ig.textColoredf(dim, "entity {d}", .{e.index});
+    }
+    c.igPushTextWrapPos(0);
+    ig.textColoredf(dim, "The game made this entity and the scene does not hold it: values are live, edits are off, and Save does not write it.", .{});
+    c.igPopTextWrapPos();
+    c.igSeparator();
+    for (doc.reg.entries, 0..) |*en, i| {
+        const live = w.componentBytes(e, doc.reg.ids[i]) orelse continue;
+        c.igPushIDInt(@intCast(i));
+        defer c.igPopID();
+        var hb: [128]u8 = undefined;
+        const open = c.igCollapsingHeader(ig.labelf(&hb, "{s}###hdr", .{en.name}).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
+        ui.marks.mark("header:{s}", .{en.name});
+        if (!open) continue;
+        if (en.fields.fields.len == 0) {
+            ig.textColoredf(dim, "(no fields)", .{});
+            continue;
+        }
+        var ctx: FieldRows = .{ .ed = ed, .sid = 0, .e = e, .entry = i, .prefab = false, .readonly = true, .parent = &en.fields, .parent_bytes = live, .component = live };
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        c.igBeginDisabled(true);
+        ctx.drawFieldTable(en, live);
+        c.igEndDisabled();
     }
 }
 

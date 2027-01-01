@@ -259,6 +259,11 @@ pub const Tab = struct {
     signals_of: ?u64 = null,
 };
 
+/// The Hierarchy rows of one scene file that the user closed, by scene id. A row not listed is open.
+pub const ClosedRows = struct { path: []const u8, sids: std.ArrayList(u32) = .empty };
+
+const RuntimeSelection = struct { e: Entity, order: u32 };
+
 /// A short list of file paths.
 pub const FileList = struct {
     items: [16][]const u8 = undefined,
@@ -338,6 +343,14 @@ pub const Doc = struct {
     /// The scene ids of the selected entities, in the order they were selected. The last one is the
     /// primary: the gizmo and the Inspector's header follow it.
     selection: std.ArrayList(u32) = .empty,
+    /// The entity selected in the Runtime section of the Hierarchy (`selectRuntime`). It has no scene
+    /// id, so `selection` cannot hold it, and the two are never set together.
+    runtime_selection: ?RuntimeSelection = null,
+    /// The rows of the Runtime section that the user closed. A rebuild of the scene empties it.
+    runtime_closed: std.AutoHashMapUnmanaged(Entity.Bits, void) = .empty,
+    /// One entry per scene file with closed Hierarchy rows, for every file of the session and not only
+    /// the open tabs. The session file keeps it (`Workspace`).
+    closed_rows: std.ArrayList(ClosedRows) = .empty,
     mode: Mode = .edit,
     /// The scene as it was when Play was pressed; Stop builds it again.
     snapshot: ?[]u8 = null,
@@ -430,6 +443,9 @@ pub const Doc = struct {
         if (d.open) |*c| d.freeCommand(c);
         if (d.snapshot) |s| d.gpa.free(s);
         d.selection.deinit(d.gpa);
+        d.runtime_closed.deinit(d.gpa);
+        for (d.closed_rows.items) |*rows| rows.sids.deinit(d.gpa);
+        d.closed_rows.deinit(d.gpa);
         if (d.clip_text) |text| d.gpa.free(text);
         if (d.clip_component) |held| held.copy.deinit(d.gpa);
         for (d.tabs.items) |*t| {
@@ -496,17 +512,20 @@ pub const Doc = struct {
     }
 
     pub fn select(d: *Doc, sid: ?u32) void {
+        d.runtime_selection = null;
         d.selection.clearRetainingCapacity();
         if (sid) |s| d.selection.append(d.gpa, s) catch return;
     }
 
     /// Adds `sid` to the selection and makes it the primary.
     pub fn selectAlso(d: *Doc, sid: u32) Error!void {
+        d.runtime_selection = null;
         if (std.mem.findScalar(u32, d.selection.items, sid)) |i| _ = d.selection.orderedRemove(i);
         try d.selection.append(d.gpa, sid);
     }
 
     pub fn toggleSelected(d: *Doc, sid: u32) Error!void {
+        d.runtime_selection = null;
         if (std.mem.findScalar(u32, d.selection.items, sid)) |i| {
             _ = d.selection.orderedRemove(i);
         } else try d.selection.append(d.gpa, sid);
@@ -529,6 +548,7 @@ pub const Doc = struct {
         try d.list(&all);
         const root: ?u32 = if (d.isPrefabTab()) prefab_root_id else null;
         const keep = if (d.primary() == root) null else d.primary();
+        d.runtime_selection = null;
         d.selection.clearRetainingCapacity();
         try d.selection.ensureUnusedCapacity(d.gpa, all.items.len);
         for (all.items) |it| {
@@ -537,6 +557,115 @@ pub const Doc = struct {
         if (keep) |sid| {
             if (d.entity(sid) != null) d.selection.appendAssumeCapacity(sid);
         }
+    }
+
+    /// The entities of the game's world that the open scene does not hold, ascending by entity index:
+    /// those with no `SceneId`, which code spawned, and those of another scene loaded beside this one.
+    /// Empty in edit mode. They are read-only, and `save` never writes them.
+    pub fn listRuntime(d: *Doc, out: *std.ArrayList(Entity)) Error!void {
+        out.clearRetainingCapacity();
+        if (d.mode == .edit) return;
+        const w = d.world();
+        var unnumbered = w.query(.{ecs.Without(scene.SceneId)}).chunks();
+        while (unnumbered.next()) |ch| try out.appendSlice(d.gpa, ch.entities());
+        const scope = d.refs().loaded.scope;
+        var numbered = w.query(.{scene.SceneId}).chunks();
+        while (numbered.next()) |ch| {
+            for (ch.entities(), ch.slice(scene.SceneId)) |e, sid| {
+                if (sid.scope != scope) try out.append(d.gpa, e);
+            }
+        }
+        std.mem.sort(Entity, out.items, {}, struct {
+            fn lt(_: void, a: Entity, b: Entity) bool {
+                return a.index < b.index;
+            }
+        }.lt);
+    }
+
+    /// Selects an entity of `listRuntime` in place of the scene selection, or none with null. The
+    /// Inspector shows its components with live values and edits nothing.
+    pub fn selectRuntime(d: *Doc, e: ?Entity) void {
+        d.selection.clearRetainingCapacity();
+        d.runtime_selection = if (e) |live| .{ .e = live, .order = d.world().spawnOrder(live) } else null;
+    }
+
+    /// The entity `selectRuntime` selected, while the game runs and that entity lives. Once the game
+    /// destroyed it, nothing is selected, also after the world gave its slot to another entity.
+    pub fn runtimeSelected(d: *Doc) ?Entity {
+        const held = d.runtime_selection orelse return null;
+        const w = d.world();
+        if (d.mode != .edit and w.isAlive(held.e) and w.spawnOrder(held.e) == held.order) return held.e;
+        d.runtime_selection = null;
+        return null;
+    }
+
+    /// The runtime entity a click at world point `at` selects: the one of `listRuntime` drawn on top
+    /// there, as `pick` orders them, or null when none is there or `scene_hit` is in front of it.
+    pub fn pickRuntime(d: *Doc, o: struct { at: m.Vec2, slack: f32, scene_hit: ?Hit = null }) Error!?Entity {
+        var all: std.ArrayList(Entity) = .empty;
+        defer all.deinit(d.gpa);
+        try d.listRuntime(&all);
+        var best: ?Hit = null;
+        var found: ?Entity = null;
+        for (all.items) |e| {
+            for (d.shapesOf(e).slice()) |s| {
+                if (!s.hit(o.at, o.slack)) continue;
+                const h = Hit.of(0, s);
+                if (best != null and !Hit.before({}, h, best.?)) continue;
+                best = h;
+                found = e;
+            }
+        }
+        const front = best orelse return null;
+        if (o.scene_hit) |behind| if (Hit.before({}, behind, front)) return null;
+        return found;
+    }
+
+    /// The label of an entity of `listRuntime`: its `Name`, else "entity" and its index.
+    pub fn runtimeLabel(d: *const Doc, buf: []u8, e: Entity) []const u8 {
+        if (d.world().get(scene.Name, e)) |n| return n.str;
+        return std.mem.print(buf, "entity {d}", .{e.index}) catch "entity";
+    }
+
+    pub fn runtimeRowOpen(d: *const Doc, e: Entity) bool {
+        return !d.runtime_closed.contains(e.toBits());
+    }
+
+    pub fn setRuntimeRowOpen(d: *Doc, o: struct { e: Entity, open: bool }) Error!void {
+        if (o.open) _ = d.runtime_closed.remove(o.e.toBits()) else try d.runtime_closed.put(d.gpa, o.e.toBits(), {});
+    }
+
+    fn closedRowsOf(d: *const Doc, path: []const u8) ?*ClosedRows {
+        for (d.closed_rows.items) |*rows| if (std.mem.eql(u8, rows.path, path)) return rows;
+        return null;
+    }
+
+    /// Whether the Hierarchy row of `sid` shows its children in the active tab. A row starts open.
+    pub fn rowOpen(d: *const Doc, sid: u32) bool {
+        const rows = d.closedRowsOf(d.activePath()) orelse return true;
+        return std.mem.findScalar(u32, rows.sids.items, sid) == null;
+    }
+
+    pub fn setRowOpen(d: *Doc, o: struct { sid: u32, open: bool }) Error!void {
+        const path = d.activePath();
+        const at = if (d.closedRowsOf(path)) |rows| std.mem.findScalar(u32, rows.sids.items, o.sid) else null;
+        if (o.open == (at == null)) return;
+        if (at) |i| {
+            _ = d.closedRowsOf(path).?.sids.swapRemove(i);
+            return;
+        }
+        try d.setClosedRows(.{ .path = path, .sids = &.{o.sid}, .extend = true });
+    }
+
+    /// Makes `sids` the closed rows of the scene file `path`, open in a tab or not. With `extend` they
+    /// join the rows that are closed already.
+    pub fn setClosedRows(d: *Doc, o: struct { path: []const u8, sids: []const u32, extend: bool = false }) Error!void {
+        const rows = d.closedRowsOf(o.path) orelse blk: {
+            try d.closed_rows.append(d.gpa, .{ .path = try d.keptText(o.path) });
+            break :blk &d.closed_rows.items[d.closed_rows.items.len - 1];
+        };
+        if (!o.extend) rows.sids.clearRetainingCapacity();
+        try rows.sids.appendSlice(d.gpa, o.sids);
     }
 
     /// What a command given on the entity `one[0]` acts on: the whole selection when the entity is in
@@ -945,6 +1074,8 @@ pub const Doc = struct {
         d.host.reload(d.host.ctx, .{ .bytes = o.bytes, .path = d.activePath(), .prefab = d.isPrefabTab(), .restore = d.mode != .edit, .starts_play = o.starts_play });
         d.reloads +%= 1;
         d.revision +%= 1;
+        d.runtime_selection = null;
+        d.runtime_closed.clearRetainingCapacity();
         if (refresh) {
             d.refs().prefabs.releaseRetired();
             d.files_changed = false;
@@ -2477,6 +2608,7 @@ pub const Doc = struct {
                 for (t.candidates.items[0..t.candidates.len]) |*c| c.* = try mv.moved(pool, c.*);
             }
             for (d.written.items) |*f| f.path = try mv.moved(pool, f.path);
+            for (d.closed_rows.items) |*rows| rows.path = try mv.moved(pool, rows.path);
             d.syncEditorFiles();
         }
     }
@@ -4355,6 +4487,10 @@ pub const Doc = struct {
         try d.writeSceneFile(path, bytes);
         try d.overlay(path, bytes);
         const owned = try d.pool.allocator().dupe(u8, path);
+        if (!std.mem.eql(u8, owned, d.activePath())) {
+            const closed = if (d.closedRowsOf(d.activePath())) |rows| rows.sids.items else &.{};
+            try d.setClosedRows(.{ .path = owned, .sids = closed });
+        }
         if (d.tabs.items.len == 0) {
             d.opts.scene_path = owned;
         } else {

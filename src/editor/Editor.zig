@@ -113,7 +113,8 @@ recent: Recent = .{},
 recent_path: [512:0]u8 = @splat(0),
 /// The panels the user has not closed. A panel is drawn when it is here and `panelAvailable`.
 panels: std.EnumSet(Panel) = Panel.open_at_first_run,
-/// Where the last frame drew each menu, menu entry and Open scene dialog file, for tests that click them.
+/// Where the last frame drew each menu, menu entry, marked toolbar widget and Open scene dialog file, for
+/// tests that click them.
 menu_marks: widgets.State = .{},
 
 last_load_id: usize = 0,
@@ -1038,7 +1039,7 @@ pub fn toolbar(e: *Editor) void {
             if (c.igButton(toggle_label)) d.setPaused(.{ .paused = d.mode == .playing });
             c.igSameLine();
             c.igBeginDisabled(d.mode != .paused);
-            if (e.inspector.marks.button("step", .{}, " Step ")) e.step_request = true;
+            if (e.menu_marks.button("step", .{}, " Step ")) e.step_request = true;
             c.igEndDisabled();
             if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) c.igSetTooltip("Pause, then run exactly one tick of the game per press.");
         },
@@ -1046,7 +1047,7 @@ pub fn toolbar(e: *Editor) void {
     c.igSameLine();
     c.igSetNextItemWidth(64);
     _ = c.igDragFloatEx("##time_scale", &e.time_scale, 0.01, 0.05, 8, "%.2fx", c.ImGuiSliderFlags_AlwaysClamp);
-    e.inspector.marks.mark("time_scale", .{});
+    e.menu_marks.mark("time_scale", .{});
     if (c.igIsItemHovered(0)) c.igSetTooltip("Speed of the game while it plays, as a multiple of real time. 1 is normal.");
     c.igSameLine();
     c.igTextUnformatted("|");
@@ -1084,7 +1085,7 @@ pub fn toolbar(e: *Editor) void {
         c.igSameLine();
         c.igSetNextItemWidth(70);
         _ = c.igDragFloatEx("##grid3_step", &e.view3d.grid, 0.05, View3d.grid_min, View3d.grid_max, "%.2f m", c.ImGuiSliderFlags_AlwaysClamp);
-        e.inspector.marks.mark("grid3_step", .{});
+        e.menu_marks.mark("grid3_step", .{});
         if (c.igIsItemHovered(0)) c.igSetTooltip("Grid step in metres. The gizmo moves by it while it snaps, and a stamp cell is rounded to it when a prefab is picked.");
         c.igSameLine();
         _ = c.igCheckbox("Surface##snap_surface", &e.view3d.surface_snap);
@@ -1114,7 +1115,7 @@ pub fn toolbar(e: *Editor) void {
         if (got.len != 4) break :ambient;
         c.igSameLine();
         const changed = c.igColorEdit3("Ambient", &amb, c.ImGuiColorEditFlags_NoInputs);
-        e.inspector.marks.mark("ambient", .{});
+        e.menu_marks.mark("ambient", .{});
         if (changed) e.report("ambient", d.setGraphConstant(.{ .pass = i, .field = "modulate", .value = &amb, .merge = true, .label = "Edit ambient" }));
         if (c.igIsItemHovered(0)) {
             var kb: [32]u8 = undefined;
@@ -1125,7 +1126,7 @@ pub fn toolbar(e: *Editor) void {
     if (e.is3d or composite != null) {
         c.igSameLine();
         _ = c.igCheckbox("Unlit", e.unlit.getPtr(d.tabKind(d.active_tab)));
-        e.inspector.marks.mark("unlit", .{});
+        e.menu_marks.mark("unlit", .{});
         if (c.igIsItemHovered(0)) c.igSetTooltip("Draws the Scene view without lighting: sprites show their texture colours and meshes their base colour. The Game view keeps the lighting. Prefab tabs start with it on.");
     }
     if (comptime debug.compiled) {
@@ -1176,7 +1177,7 @@ pub fn toolbar(e: *Editor) void {
             c.igSetNextItemWidth(80);
             var metres = e.stamp.cell3;
             if (c.igDragFloatEx("##stamp_cell", &metres, 0.05, Stamp.cell_min, Stamp.cell_max, "%.2f m", c.ImGuiSliderFlags_AlwaysClamp)) e.stamp.setCell(metres);
-            e.inspector.marks.mark("stamp_cell", .{});
+            e.menu_marks.mark("stamp_cell", .{});
             if (c.igIsItemHovered(0)) {
                 var tb: [260]u8 = undefined;
                 var tk: [16]u8 = undefined;
@@ -1331,6 +1332,7 @@ test {
     _ = @import("pickers_tests.zig");
     _ = @import("polish_tests.zig");
     _ = @import("handles2d_tests.zig");
+    _ = @import("hierarchy_tests.zig");
     _ = @import("key_transform_tests.zig");
     _ = @import("selection_tests.zig");
     _ = @import("picking_tests.zig");
