@@ -428,17 +428,21 @@ pub fn world(ed: *Editor) *ecs.World {
     return ed.doc.world();
 }
 
-/// Adds the scene file `path` to the open scene as an instance, at `at` or where the Scene view looks.
+/// Adds the scene file `path` to the open scene as an instance. In a 2D scene it goes to `at`, or
+/// where the Scene view looks. In a 3D scene it goes to `View3d.addPoint`.
 pub fn addPrefab(ed: *Editor, path: []const u8, at: ?m.Vec2) void {
-    const added = if (profile.has3d and ed.is3d)
-        ed.doc.instantiatePrefab3(path, ed.view3d.cam.pivot())
-    else
-        ed.doc.instantiatePrefab(path, at orelse ed.viewport.cam.center);
-    if (added) |sid| {
-        if (profile.has3d and ed.is3d) ed.view3d.landSelection(.{ .ed = ed });
+    if (profile.has3d and ed.is3d) return ed.view3d.add(.{ .ed = ed, .what = .prefab, .path = path, .at = ed.view3d.addPoint(ed) });
+    if (ed.doc.instantiatePrefab(path, at orelse ed.viewport.cam.center)) |sid| {
         ed.hierarchy.scroll_to = sid;
         ed.console.info("added {s} as #{d}", .{ path, sid });
     } else |err| ed.report("add scene", err);
+}
+
+/// Adds an entity with a `Mesh3D` of the model file `path` (below the asset folder) to the open
+/// scene, at `View3d.addPoint`. A 2D scene takes no model: the Console says so and nothing changes.
+pub fn addModel(ed: *Editor, path: []const u8) void {
+    if (profile.has3d and ed.is3d) return ed.view3d.add(.{ .ed = ed, .what = .model, .path = path, .at = ed.view3d.addPoint(ed) });
+    ed.console.warn("{s}: a 2D scene takes no model, so nothing was added. Drop a model into a 3D scene", .{path});
 }
 
 /// Adds an entity with a `Sprite2D` of the image `path` (below the asset folder) to the open scene, at
@@ -1089,7 +1093,7 @@ pub fn toolbar(e: *Editor) void {
         if (c.igIsItemHovered(0)) c.igSetTooltip("Grid step in metres. The gizmo moves by it while it snaps, and a stamp cell is rounded to it when a prefab is picked.");
         c.igSameLine();
         _ = c.igCheckbox("Surface##snap_surface", &e.view3d.surface_snap);
-        if (c.igIsItemHovered(0)) c.igSetTooltip("A dropped, pasted, duplicated or moved entity goes onto the model below it.");
+        if (c.igIsItemHovered(0)) c.igSetTooltip("A dropped, added, pasted, duplicated or moved entity goes onto the model below it.");
         c.igSameLine();
         _ = c.igCheckbox("Align##snap_align", &e.view3d.surface_align);
         if (c.igIsItemHovered(0)) c.igSetTooltip("With Surface on, the up axis of the entity follows the slope it stands on.");

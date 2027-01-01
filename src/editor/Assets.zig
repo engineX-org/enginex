@@ -27,6 +27,7 @@ const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 const prefab_col = ig.v4(0.5, 0.75, 1.0, 1.0);
 const warn_col = ig.v4(1, 0.82, 0.35, 1);
 const row_h: f32 = 24;
+const no_model_in_2d = "A 2D scene takes no model. Open a 3D scene to add it.";
 const preview_side: f32 = 160;
 
 pub const Kind = enum {
@@ -341,6 +342,12 @@ fn menu(a: *Assets, o: struct { ed: *Editor, root: Root, path: []const u8, kind:
         if (a.menuItem(.{ .label = "Add to scene", .enabled = editable and !std.mem.eql(u8, o.path, ed.doc.activePath()) })) ed.addPrefab(o.path, null);
         c.igSeparator();
     }
+    if (o.kind == .model and o.root == .assets) {
+        const flat = !(profile.has3d and ed.is3d);
+        if (a.menuItem(.{ .label = "Add to scene", .enabled = editable and !flat })) ed.addModel(o.path);
+        if (flat and c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) c.igSetTooltip(no_model_in_2d);
+        c.igSeparator();
+    }
     if (o.kind) |kind| {
         if (a.menuItem(.{ .label = "Rename", .enabled = editable })) a.beginRename(ref);
         if (a.menuItem(.{ .label = "Delete", .enabled = editable })) a.askDelete(ed, ref, kind == .folder);
@@ -431,9 +438,10 @@ fn dragSource(en: Entry) void {
     if (en.path.len + 2 > pb.len) return;
     const instanced = en.kind == .scene and en.root == .source;
     const sprite = en.kind == .image and en.root == .assets;
-    if (instanced or sprite) {
+    const model = en.kind == .model and en.root == .assets;
+    if (instanced or sprite or model) {
         @memcpy(pb[0..en.path.len], en.path);
-        _ = c.igSetDragDropPayload(if (instanced) "PREFAB" else "IMAGE", &pb, en.path.len + 1, 0);
+        _ = c.igSetDragDropPayload(if (instanced) "PREFAB" else if (sprite) "IMAGE" else "MODEL", &pb, en.path.len + 1, 0);
     } else {
         pb[0] = @backingInt(en.root);
         @memcpy(pb[1..][0..en.path.len], en.path);
@@ -449,8 +457,8 @@ fn folderTarget(a: *Assets, root: Root, dir: []const u8) void {
     if (root == .source or a.source_is_assets) if (c.igAcceptDragDropPayload("PREFAB", 0)) |pl| {
         from = Ref.of(.source, ig.payloadPath(pl));
     };
-    if (root == .assets or a.source_is_assets) if (c.igAcceptDragDropPayload("IMAGE", 0)) |pl| {
-        from = Ref.of(.assets, ig.payloadPath(pl));
+    if (root == .assets or a.source_is_assets) inline for (.{ "IMAGE", "MODEL" }) |kind| {
+        if (c.igAcceptDragDropPayload(kind, 0)) |pl| from = Ref.of(.assets, ig.payloadPath(pl));
     };
     if (c.igAcceptDragDropPayload("ASSET", 0)) |pl| {
         const bytes: [*]const u8 = @ptrCast(pl.*.Data.?);
@@ -586,17 +594,29 @@ pub fn draw(a: *Assets, ed: *Editor) void {
     c.igSameLine();
     const sel: ?Entry = if (a.selected) |i| (if (i < a.entries.items.len) a.entries.items[i] else null) else null;
     const sel_scene: ?[]const u8 = if (sel) |en| (if (en.kind == .scene and en.root == .source) en.path else null) else null;
-    const can_add = sel_scene != null and !std.mem.eql(u8, sel_scene.?, ed.doc.activePath()) and ed.doc.editable();
+    const sel_model: ?[]const u8 = if (sel) |en| (if (en.kind == .model and en.root == .assets) en.path else null) else null;
+    const can_stamp = sel_scene != null and !std.mem.eql(u8, sel_scene.?, ed.doc.activePath()) and ed.doc.editable();
+    const flat = sel_model != null and !(profile.has3d and ed.is3d);
+    const can_add = can_stamp or (sel_model != null and !flat and ed.doc.editable());
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (!can_add) c.igBeginDisabled(true);
-    if (c.igButton("Add to scene")) ed.addPrefab(sel_scene.?, null);
+    if (a.marks.button("add_to_scene", .{}, "Add to scene")) {
+        if (sel_model) |file| ed.addModel(file) else ed.addPrefab(sel_scene.?, null);
+    }
+    if (!can_add) c.igEndDisabled();
+    if (flat and c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) {
+        c.igSetTooltip(no_model_in_2d);
+        a.marks.mark("add_to_scene:why", .{});
+    }
     c.igSameLine();
+    // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+    if (!can_stamp) c.igBeginDisabled(true);
     if (c.igButton("Stamp")) ed.stamp.pick(.{ .ed = ed, .file = sel_scene.? });
     if (c.igIsItemHovered(0)) {
         var tb: [200]u8 = undefined;
         c.igSetTooltip(ig.labelf(&tb, "Paint this scene onto the grid of the Scene view: click or drag across cells. Hold {s} to erase.", .{keys.Modifier.erase.name()}).ptr);
     }
-    if (!can_add) c.igEndDisabled();
+    if (!can_stamp) c.igEndDisabled();
     c.igSameLine();
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (sel_scene == null or !ed.doc.editable()) c.igBeginDisabled(true);

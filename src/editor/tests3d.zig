@@ -1089,6 +1089,127 @@ test "editor: a prefab file that does not load, dropped into the 3D view, adds n
     try expectHas(lastConsoleLine(h), "add scene");
 }
 
+fn modelHarness() !*Harness {
+    const glb = fileio.readFile("assets/3d/checks/uv1_quads.glb") orelse return error.TestUnexpectedResult;
+    defer fileio.alloc.free(glb);
+    const glb_z = try alloc.dupeSentinel(u8, glb, 0);
+    defer alloc.free(glb_z);
+    return Harness.create(.{ .gpa = alloc, .text = scene_text, .disk = true, .scratch_assets = true, .files = &.{.{ .path = "props/quads.glb", .bytes = glb_z }} });
+}
+
+test "editor: a model row dragged from Assets into the 3D view becomes one entity with a Mesh3D of the file on the surface under the cursor, else on the ground, as one undo step" {
+    var old_take: c.ImGuiMemAllocFunc = null;
+    var old_give: c.ImGuiMemFreeFunc = null;
+    var old_user: ?*anyopaque = null;
+    c.igGetAllocatorFunctions(&old_take, &old_give, &old_user);
+    c.igSetAllocatorFunctions(ImguiHeap.take, ImguiHeap.give, null);
+    defer c.igSetAllocatorFunctions(old_take, old_give, old_user);
+    var h = try modelHarness();
+    defer h.deinit();
+    h.wideCamera();
+    const before = h.ed.items.items.len;
+    for ([_]Vec3{ Vec3.v(0, 1.0, 0.1), Vec3.v(3, 0, 5) }) |want| {
+        try dragAssetRow(h, "props/quads.glb", h.screen(want));
+        try expectHas(lastConsoleLine(h), "added a model of props/quads.glb");
+        try std.testing.expectEqual(before + 1, h.ed.items.items.len);
+        const sid = h.ed.doc.primary().?;
+        try std.testing.expectEqual(@as(usize, 1), h.ed.doc.selection.items.len);
+        try std.testing.expectEqualStrings("props/quads.glb", try h.ed.doc.getString(sid, "Mesh3D", "mesh"));
+        try std.testing.expectEqualStrings("quads", h.game.world.get(scene.Name, h.ed.doc.entity(sid).?).?.str);
+        try expectVec(want, h.local(sid).pos, 0.05);
+        try h.ed.doc.undo();
+        h.settle();
+        try std.testing.expectEqual(before, h.ed.items.items.len);
+    }
+}
+
+test "editor: with Snap on a model dropped into the 3D view goes to the grid step and stays on the surface, and Surface leaves it there" {
+    var h = try modelHarness();
+    defer h.deinit();
+    h.wideCamera();
+    h.ed.snap_always = true;
+    h.ed.view3d.surface_snap = true;
+    try dragAssetRow(h, "props/quads.glb", h.screen(Vec3.v(0.12, 1.0, 0.1)));
+    try expectVec(Vec3.v(0, 1, 0), h.local(h.ed.doc.primary().?).pos, 0.02);
+    try dragAssetRow(h, "props/quads.glb", h.screen(Vec3.v(3.1, 0, 5.2)));
+    try expectVec(Vec3.v(3, 0, 5), h.local(h.ed.doc.primary().?).pos, 1e-3);
+    try h.ed.doc.undo();
+    try h.ed.doc.undo();
+    h.settle();
+    try std.testing.expect(!h.ed.doc.canUndo());
+}
+
+fn pressAddToScene(h: *Harness, path: []const u8) !void {
+    var key: [128]u8 = undefined;
+    const row = h.ed.assets.marks.rect(try std.mem.print(&key, "row:{s}", .{path})) orelse return error.NoRow;
+    h.click(.{ .x = row[0] + 20, .y = row[1] + row[3] / 2 });
+    h.settle();
+    const add = h.ed.assets.marks.rect("add_to_scene") orelse return error.NoButton;
+    h.click(.{ .x = add[0] + add[2] / 2, .y = add[1] + add[3] / 2 });
+    h.settle();
+}
+
+test "editor: Add to scene puts the instance under the middle of the 3D view, and where the pointer last stood still in the view once it has" {
+    var h = try Harness.createDisk(scene_text);
+    defer h.deinit();
+    h.wideCamera();
+    h.assets = true;
+    h.ed.assets.scan(h.ed);
+    h.settle();
+    const panel = h.ed.viewport.scene;
+    try pressAddToScene(h, "prefabs/cube.scene");
+    try expectHas(lastConsoleLine(h), "added prefabs/cube.scene");
+    const first = h.local(h.ed.doc.primary().?).pos;
+    const shown = h.screen(first);
+    try expectNear(panel.pos.x + panel.size.x / 2, shown.x, 1);
+    try expectNear(panel.pos.y + panel.size.y / 2, shown.y, 1);
+    try h.ed.doc.undo();
+    h.settle();
+
+    const rest = h.screen(Vec3.v(3, 0, 5));
+    h.mouseTo(rest);
+    for (0..20) |_| h.frame();
+    const row = h.ed.assets.marks.rect("row:prefabs/cube.scene") orelse return error.NoRow;
+    h.dragTo(rest, .{ .x = row[0] + 20, .y = row[1] + row[3] / 2 }, 8);
+    try pressAddToScene(h, "prefabs/cube.scene");
+    try expectVec(Vec3.v(3, 0, 5), h.local(h.ed.doc.primary().?).pos, 0.05);
+    try h.ed.doc.undo();
+    h.settle();
+    try std.testing.expect(!h.ed.doc.canUndo());
+}
+
+test "editor: Add to scene with a model row selected, from the button and from the menu of the row, adds an entity with a Mesh3D of the file under the middle of the 3D view" {
+    var h = try modelHarness();
+    defer h.deinit();
+    h.wideCamera();
+    h.assets = true;
+    h.ed.assets.scan(h.ed);
+    h.settle();
+    const panel = h.ed.viewport.scene;
+    const before = h.ed.items.items.len;
+    for ([_]bool{ false, true }) |from_menu| {
+        if (from_menu) {
+            const row = h.ed.assets.marks.rect("row:props/quads.glb") orelse return error.NoRow;
+            h.mouseTo(.{ .x = row[0] + 20, .y = row[1] + row[3] / 2 });
+            h.button(.{ .b = 1, .down = true });
+            h.button(.{ .b = 1, .down = false });
+            h.settle();
+            const entry = h.ed.assets.marks.rect("menu:Add to scene") orelse return error.NoMenuEntry;
+            h.click(.{ .x = entry[0] + entry[2] / 2, .y = entry[1] + entry[3] / 2 });
+            h.settle();
+        } else try pressAddToScene(h, "props/quads.glb");
+        try std.testing.expectEqual(before + 1, h.ed.items.items.len);
+        const sid = h.ed.doc.primary().?;
+        try std.testing.expectEqualStrings("props/quads.glb", try h.ed.doc.getString(sid, "Mesh3D", "mesh"));
+        const shown = h.screen(h.local(sid).pos);
+        try expectNear(panel.pos.x + panel.size.x / 2, shown.x, 1);
+        try expectNear(panel.pos.y + panel.size.y / 2, shown.y, 1);
+        try h.ed.doc.undo();
+        h.settle();
+        try std.testing.expectEqual(before, h.ed.items.items.len);
+    }
+}
+
 test "editor: the Game view asks for the same image whatever the Scene view overlays show" {
     var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
     defer h.deinit();

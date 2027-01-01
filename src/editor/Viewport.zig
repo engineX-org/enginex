@@ -145,6 +145,9 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
                 ed.addSprite(ig.payloadPath(pl), if (ed.snapping()) snapped(at, ed.grid) else at);
             }
         }
+        if (c.igAcceptDragDropPayload("MODEL", 0)) |pl| {
+            if (ed.doc.editable()) ed.addModel(ig.payloadPath(pl));
+        }
         c.igEndDragDropTarget();
     }
 
