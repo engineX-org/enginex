@@ -39,6 +39,7 @@
 //!         .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } } }, // picked from a list (`Pick`)
 //!         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
 //!         .light_mask = .{ .bits = "light2d" },            // a checkbox per named bit (`pick.Table.nameBits`)
+//!         .camera_mask = .{ .layers_of = "Collider3D" },   // a checkbox per layer of the game's collider type
 //!         .specular_color = .{ .group = "Lighting" },      // fields in a row with one group sit under a closed header
 //!         .pivot = .{ .pivot_of = .{ .rect = "region", .texture = "texture" } }, // buttons for the corners, edges and centre
 //!     };
@@ -89,6 +90,10 @@ pub const Hint = struct {
     /// An integer field that is a set of bits: the name of the group whose names the inspector puts
     /// on a checkbox per bit (`pick.Table.nameBits`). Bits without a name show their number.
     bits: ?[]const u8 = null,
+    /// An integer field that is a set of collision layers: the registered name of a collider type, such as
+    /// `"Collider3D"`. The inspector puts a checkbox on bit 0, 1, ... named by the tags of the collider's
+    /// layer enum (`Entry.collision_layers`).
+    layers_of: ?[]const u8 = null,
     /// The inspector lists consecutive fields of one component that share a group under a header of that
     /// name, closed until opened: `.normal_texture = .{ .group = "Lighting" }`.
     group: ?[]const u8 = null,
@@ -1385,6 +1390,7 @@ fn hintOf(Parent: type, comptime name: []const u8) Hint {
         if (@hasField(@TypeOf(h), "hidden")) out.hidden = h.hidden;
         if (@hasField(@TypeOf(h), "reported")) out.reported = h.reported;
         if (@hasField(@TypeOf(h), "bits")) out.bits = h.bits;
+        if (@hasField(@TypeOf(h), "layers_of")) out.layers_of = h.layers_of;
         if (@hasField(@TypeOf(h), "group")) out.group = h.group;
         if (@hasField(@TypeOf(h), "pivot_of")) {
             const p: Hint.PivotOf = fromLiteral(Hint.PivotOf, h.pivot_of);

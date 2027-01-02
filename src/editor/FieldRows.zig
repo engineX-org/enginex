@@ -505,7 +505,7 @@ fn widget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
     const ui = &ctx.ed.inspector;
     switch (f.kind) {
         .bool => return c.igCheckbox(ui.lbl("##v"), @ptrCast(bytes.ptr)),
-        .int => return if (f.hint.bits) |group| ctx.bitsWidget(f, bytes, group) else if (f.hint.pick) |p| ctx.pickWidget(f, bytes, p) else ctx.intWidget(f, bytes),
+        .int => return if (f.hint.bits != null or f.hint.layers_of != null) ctx.bitsWidget(f, bytes) else if (f.hint.pick) |p| ctx.pickWidget(f, bytes, p) else ctx.intWidget(f, bytes),
         .float => {
             if (f.size == 8) {
                 var v: f64 = fields.readFloat(f, bytes);
@@ -968,13 +968,18 @@ pub fn bitsSummary(names: []const []const u8, width: u16, mask: u64, buf: []u8) 
     return w.buffered();
 }
 
-fn bitsWidget(ctx: *FieldRows, f: *const Field, bytes: []u8, group: []const u8) bool {
+fn bitsWidget(ctx: *FieldRows, f: *const Field, bytes: []u8) bool {
     const ui = &ctx.ed.inspector;
     var bn: BitNames = .{};
-    _ = scene.pick.Table.bitNames(ctx.ed.doc.world(), group, .{ .ctx = &bn, .add = BitNames.add });
+    var width: u16 = @min(f.bits, 64);
+    if (f.hint.bits) |group| _ = scene.pick.Table.bitNames(ctx.ed.doc.world(), group, .{ .ctx = &bn, .add = BitNames.add });
+    if (f.hint.layers_of) |collider| if (ctx.ed.doc.reg.find(collider)) |i| {
+        const names = ctx.ed.doc.reg.entries[i].collision_layers;
+        for (names) |name| BitNames.add(&bn, .{ .name = name });
+        if (names.len > 0) width = @min(width, @as(u16, @intCast(names.len)));
+    };
     var slices: [64][]const u8 = undefined;
     for (0..bn.n) |i| slices[i] = bn.names[i][0..bn.lens[i]];
-    const width: u16 = @min(f.bits, 64);
     const all: u64 = if (width >= 64) ~@as(u64, 0) else (@as(u64, 1) << @intCast(width)) - 1;
     var mask: u64 = @as(u64, @bitCast(fields.readInt(f, bytes))) & all;
     var pb: [200]u8 = undefined;

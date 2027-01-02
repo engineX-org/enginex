@@ -328,9 +328,10 @@ it on the first tick:
 - The camera's transform is read-only in the Inspector, with "placed by the
   camera rig" in its header, and the camera has no gizmo or handles. Save
   writes the transform the scene holds.
-- A `ThirdPersonOrbit` stops at a wall as it does in the game. The colliders
-  of the scene have their physics bodies in edit mode, where the bodies follow
-  their entities and nothing is simulated.
+- A `ThirdPersonOrbit` stops at a wall as it does in the game, at the layers
+  its `collision_layers` box per layer names. The colliders of the scene have
+  their physics bodies in edit mode, where the bodies follow their entities
+  and nothing is simulated.
 - A `ThirdPersonOrbit` with no target places nothing. Its camera is shown at
   its `Transform3D`, which can be edited, and the Inspector says so under the
   rig. A `FirstPerson` with no target turns the camera where it stands.

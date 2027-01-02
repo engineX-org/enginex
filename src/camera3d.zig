@@ -17,12 +17,14 @@
 //!
 //! Cameras are roots: a rig writes the world transform into `Transform3D`.
 //!
-//! Collision: a third-person camera pulls in when something stands between the pivot and where it
-//! wants to be. The engine does not know the physics world, so it calls a plain function you give
-//! the brain (`CameraBrain3D.collision`), which the physics step implements with a ray or sphere
-//! cast. It returns how far along the segment the way is free (0..1), or null when it is clear.
+//! Collision: a third-person camera pulls in when something on its `collision_layers` stands between the
+//! pivot and where it wants to be. The engine does not know the physics world, so it calls a plain function
+//! you give the brain (`CameraBrain3D.collision`), which the physics step implements with a sphere cast
+//! (`physics3d.installCameraCollision`). It returns how far along the segment the way is free (0..1), or
+//! null when it is clear.
 const comps2d = @import("camera2d/components.zig");
 const ecs = @import("ecs/ecs.zig");
+const layers = @import("physics2d/layers.zig");
 const m = @import("math.zig");
 const m3 = @import("math3d.zig");
 const scene = @import("scene/scene.zig");
@@ -206,7 +208,10 @@ pub const Camera3D = struct {
 pub const ThirdPersonOrbit = struct {
     pub const scene_group = "Camera";
     pub const scene_dims = .@"3d";
-    pub const scene_hints = .{ .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } } };
+    pub const scene_hints = .{
+        .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } },
+        .collision_layers = .{ .layers_of = "Collider3D" },
+    };
     /// The entity to circle. With null, or a destroyed entity, the pivot stays where it last was; while there
     /// never was a target the camera is not placed at all.
     target: Entity = Entity.null_entity,
@@ -234,6 +239,10 @@ pub const ThirdPersonOrbit = struct {
     damping: Damping = .{ .exp_per_second = 12 },
     /// Radius of the sphere cast against the world; the camera stays this far from walls.
     collision_radius: f32 = 0.25,
+    /// The collision layers the camera pulls in for, one bit per layer of the game (`L.mask(&.{ .world, .water }).bits`),
+    /// every layer by default. Triggers, the target and the entities below the target never stop it. A change
+    /// counts from the next tick.
+    collision_layers: u64 = layers.LayerMask.everything.bits,
     /// How fast the camera moves back out after a collision pulled it in, metres per second.
     recover_speed: f32 = 6,
     rt: Runtime = .{},
@@ -308,9 +317,18 @@ pub const FirstPerson = struct {
 };
 
 /// What the brain calls to keep a camera out of walls: a sphere of `radius` swept from `from` to
-/// `to`. Return the fraction (0..1) of the way the sphere gets before it hits something, or null
-/// when the way is clear.
-pub const CollisionFn = *const fn (ctx: ?*anyopaque, from: Vec3, to: Vec3, radius: f32) ?f32;
+/// `to` that hits the colliders of `layers` (`ThirdPersonOrbit.collision_layers`) and passes over
+/// `target` and the entities below it. Return the fraction (0..1) of the way the sphere gets before it
+/// hits something, or null when the way is clear.
+pub const CollisionFn = *const fn (ctx: ?*anyopaque, probe: Probe) ?f32;
+
+pub const Probe = struct {
+    from: Vec3,
+    to: Vec3,
+    radius: f32,
+    layers: u64,
+    target: Entity,
+};
 
 pub const CollisionHook = struct {
     ctx: ?*anyopaque = null,
@@ -390,7 +408,7 @@ pub const CameraBrain3D = struct {
     fn reach(b: *const CameraBrain3D, o: *const ThirdPersonOrbit, pivot: Vec3) f32 {
         const hook = b.collision orelse return o.distance;
         const want = pivot.add(o.rotation().rotate(Vec3.v(o.shoulder, 0, o.distance)));
-        const f = hook.cast(hook.ctx, pivot, want, o.collision_radius) orelse return o.distance;
+        const f = hook.cast(hook.ctx, .{ .from = pivot, .to = want, .radius = o.collision_radius, .layers = o.collision_layers, .target = o.target }) orelse return o.distance;
         return std.math.clamp(o.distance * f, 0.05, o.distance);
     }
 
@@ -622,10 +640,10 @@ test "camera3d: the orbit rig keeps its distance, follows the target and clamps 
     try testing.expectApproxEqAbs(@as(f32, 9), current(&w).pos.x, 1e-4);
 }
 
-fn wallAt3(_: ?*anyopaque, from: Vec3, to: Vec3, _: f32) ?f32 {
+fn wallAt3(_: ?*anyopaque, p: Probe) ?f32 {
     // A wall at z = 7 (the camera sits behind the pivot at z = 5, wanting z = 9).
-    if (to.z <= 7 or from.z >= 7) return null;
-    return (7 - from.z) / (to.z - from.z);
+    if (p.to.z <= 7 or p.from.z >= 7) return null;
+    return (7 - p.from.z) / (p.to.z - p.from.z);
 }
 
 test "camera3d: the collision hook pulls the orbit camera in, and it eases back out" {

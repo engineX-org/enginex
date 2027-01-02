@@ -9,7 +9,7 @@
 //!     m.collide(.crate, .world);
 //!     m.collide(.player, .crate);
 //!     m.collide(.player, .trigger);
-//!     physics3d.install(&world, .{ .layers = m });         // also .gravity, .workers, .camera_layers
+//!     physics3d.install(&world, .{ .layers = m });
 //!
 //!     _ = world.spawn(.{
 //!         Transform3D{ .pos = .{ .y = -0.5 } },
@@ -126,7 +126,6 @@ pub fn Layers(E: type) type {
 ///         .layers = matrix,                 // required: a `physics3d.Layers(Enum).Matrix`
 ///         .gravity = .{ .y = -9.81 },       // meters per second squared; the default
 ///         .workers = null,                  // Jolt threads, the calling one included; null: all
-///         .camera_layers = mask,            // what `cameraProbe` hits; default everything but triggers
 ///         .max_bodies = 32768,
 ///     });
 ///
@@ -145,7 +144,6 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     inline for (.{ "gravity", "workers", "max_bodies", "max_body_pairs", "max_contacts", "collision_steps", "temp_bytes" }) |name| {
         if (@hasField(Cfg, name)) @field(pc, name) = @field(cfg, name);
     }
-    if (@hasField(Cfg, "camera_layers")) pc.camera_mask = cfg.camera_layers;
     w.insertCreate(Physics3D, .{ .pool = w.pool, .config = pc });
     w.addEvents(Event);
 
@@ -169,22 +167,23 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     w.addSystemIn(.post_update, .physics, "physics3d.propagateAfter", tr.propagateSystem3D);
 }
 
-fn cameraCast(ctx: ?*anyopaque, from: Vec3, to: Vec3, radius: f32) ?f32 {
+fn cameraCast(ctx: ?*anyopaque, probe: camera3d.Probe) ?f32 {
     const w: *ecs.World = @ptrCast(@alignCast(ctx.?));
-    const p = w.resource(Physics3D) orelse return null;
-    const motion = to.sub(from);
-    if (motion.lengthSq() < 1e-12) return null;
-    const hit = p.shapeCast(.{ .shape = .{ .sphere = radius }, .pos = from, .rot = .identity, .motion = motion, .mask = p.camera_mask }) orelse return null;
-    return hit.fraction;
+    if (w.resource(Physics3D) == null) return null;
+    const dist = probe.to.sub(probe.from).length();
+    if (dist < 1e-6) return null;
+    const free = cameraProbe(.{ .w = w, .from = probe.from, .to = probe.to, .radius = probe.radius, .mask = .{ .bits = probe.layers }, .target = probe.target });
+    return if (free < dist) free / dist else null;
 }
 
 /// Makes the third person cameras of the world keep out of walls and props: the orbit rig casts a
-/// sphere of `collision_radius` from its pivot towards where it wants to be (against the
-/// `.camera_layers` of `install`), pulls in at once when something is in the way and eases back out
-/// at `recover_speed` when the way clears. It installs `camera3d` if the world has not; `w` must not move in memory.
+/// sphere of `collision_radius` from its pivot towards where it wants to be, against the colliders of
+/// its `collision_layers` but not those of its target and the entities below the target, pulls in at
+/// once when something is in the way and eases back out at `recover_speed` when the way clears. It
+/// installs `camera3d` if the world has not; `w` must not move in memory.
 ///
-///     physics3d.install(&world, .{ .layers = m, .camera_layers = L.mask(&.{ .world, .prop }) });
 ///     physics3d.installCameraCollision(&world);
+///     world.get(camera3d.ThirdPersonOrbit, cam).?.collision_layers = L.mask(&.{ .world, .water }).bits;
 pub fn installCameraCollision(w: *ecs.World) void {
     camera3d.install(w);
     camera3d.brain(w).collision = .{ .ctx = w, .cast = cameraCast };
@@ -234,19 +233,29 @@ pub fn overlap(o: struct { w: *ecs.World, shape: Shape, pos: Vec3, rot: Quat, ma
     return physics(o.w).overlap(.{ .shape = o.shape, .pos = o.pos, .rot = o.rot, .mask = o.mask, .ignore = o.ignore, .out = o.out });
 }
 
-/// How far a camera can travel from `from` towards `to` before a sphere of `radius` meters touches the
-/// world: the distance from `from` to the sphere's center at the first hit, or the whole distance
-/// when nothing is in the way. Uses the layers of `.camera_layers`. The renderer's third person
-/// camera calls it through a callback, so that orbit cameras do not clip through walls:
+/// How far a camera can travel from `from` towards `to` before a sphere of `radius` meters touches a
+/// collider of `mask`: the distance from `from` to the sphere's center at the first hit, or the whole
+/// distance when nothing is in the way. It passes through `target` and the entities below it. The orbit
+/// cameras call it through `installCameraCollision`, so that they do not clip through walls:
 ///
-///     const d = physics3d.cameraProbe(&world, pivot, desired_eye, 0.2);
+///     const d = physics3d.cameraProbe(.{ .w = &world, .from = pivot, .to = desired_eye, .radius = 0.2, .mask = L.mask(&.{.world}), .target = hero });
 ///     eye = pivot + normalize(desired_eye - pivot) * d;
-pub fn cameraProbe(w: *ecs.World, from: Vec3, to: Vec3, radius: f32) f32 {
-    const p = physics(w);
-    const motion = to.sub(from);
+pub fn cameraProbe(o: struct { w: *ecs.World, from: Vec3, to: Vec3, radius: f32, mask: LayerMask, target: ecs.Entity = ecs.Entity.null_entity }) f32 {
+    const p = physics(o.w);
+    const motion = o.to.sub(o.from);
     const dist = motion.length();
     if (dist < 1e-6) return 0;
-    const hit = p.shapeCast(.{ .shape = .{ .sphere = radius }, .pos = from, .rot = .identity, .motion = motion, .mask = p.camera_mask }) orelse return dist;
+    const Below = struct {
+        w: *ecs.World,
+        root: ecs.Entity,
+        fn skips(ctx: *const anyopaque, e: ecs.Entity) bool {
+            const b: *const @This() = @ptrCast(@alignCast(ctx));
+            return tr.isDescendantOf(b.w, e, b.root);
+        }
+    };
+    const below: Below = .{ .w = o.w, .root = o.target };
+    const skip: ?world_mod.Skip = if (o.target.isNull()) null else .{ .ctx = &below, .skips = Below.skips };
+    const hit = p.shapeCast(.{ .shape = .{ .sphere = o.radius }, .pos = o.from, .rot = .identity, .motion = motion, .mask = o.mask, .skip = skip }) orelse return dist;
     return hit.fraction * dist;
 }
 

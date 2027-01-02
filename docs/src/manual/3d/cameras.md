@@ -86,7 +86,9 @@ teleport or a level start. The brain has no view before the first tick or
 An orbit camera pulls in when something stands between the pivot and the
 place it wants to be, and moves back out at `recover_speed` metres per second.
 The brain calls `CameraBrain3D.collision`, a function that casts a sphere of
-`collision_radius` along the way. It returns the fraction of the way, 0 to 1,
+`collision_radius` along the way. It gets a `camera3d.Probe` with the way, the
+radius, the camera's `collision_layers` and its target, which the sphere passes
+through with the entities below it. It returns the fraction of the way, 0 to 1,
 that the sphere travels before it hits something, or null when the way is
 clear.
 `physics3d.installCameraCollision(world)` sets it from the Jolt world, as
