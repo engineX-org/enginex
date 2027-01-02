@@ -411,6 +411,12 @@ pub const checks = [_]Check{
         .about = "Rendered check of model loading: 160 meshes on 320 buffers all show, a skinned model with no Animator3D draws in its bind pose as one with an animator that plays no clip does, a skinned bar whose mesh node has scale 100 shows at the top edge of the view, and with a pool of 256 buffers the 160 meshes fail with one line in the log and the rest draws (window and GPU)",
     },
     .{
+        .name = "modelsplit",
+        .scene = "scenes/modelsplit.scene",
+        .runs = &.{ .{ .name = default_run }, .{ .name = "lodchange" }, .{ .name = "toolarge" }, .{ .name = "skinned" } },
+        .about = "Rendered check of a model from a file too large for one GPU buffer: with the limit lowered below two of its four primitives, its mesh splits into four pairs of vertex and index buffers, at load or at a change of the level of detail settings, and every primitive shows in its colour; below one primitive, or below a skinned mesh's vertices, the model fails with one line in the log and the rest draws (window and GPU)",
+    },
+    .{
         .name = "twoskin",
         .scene = "scenes/twoskin.scene",
         .about = "Rendered check of a file with two skins on one armature: both meshes bend with the joints they share (window and GPU)",

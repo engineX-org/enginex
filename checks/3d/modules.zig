@@ -22,6 +22,7 @@ pub const lod = @import("geometry/lod.zig");
 pub const material = @import("lighting/material.zig");
 pub const meshlook = @import("lighting/meshlook.zig");
 pub const modelload = @import("geometry/modelload.zig");
+pub const modelsplit = @import("geometry/modelsplit.zig");
 pub const morph = @import("skin/morph.zig");
 pub const occlusion = @import("geometry/occlusion.zig");
 pub const particles = @import("particles/particles.zig");

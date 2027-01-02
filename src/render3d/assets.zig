@@ -12,6 +12,7 @@ const anim_graph = @import("anim_graph.zig");
 const Assets = @import("../Assets.zig");
 const c = @import("cdeps");
 const fileio = @import("../fileio.zig");
+const gfx = @import("../gfx.zig");
 const jobs = @import("../ecs/jobs.zig");
 const lod = @import("lod.zig");
 const m3 = @import("../math3d.zig");
@@ -80,6 +81,9 @@ pub const Prim = struct {
     alpha_cutoff: f32,
     double_sided: bool,
     blend: bool,
+    /// The part of the mesh (`MeshGpu.parts`) whose buffers the range draws from: `first_index`, `index_count` and
+    /// `lods` count in that part's index buffer.
+    part: u16 = 0,
     /// Textures: base colour (sRGB), normal, occlusion-roughness-metalness, emissive.
     views: [4]sg.View,
     /// What a draw without a material of its own uses instead of the factors and the emissive texture above.
@@ -110,16 +114,203 @@ pub const Bare = struct {
     emissive_view: sg.View,
 };
 
-pub const MeshGpu = struct {
+/// The vertex and index buffers of some primitives of a mesh, `prim_count` of them from `first_prim` on. A mesh takes
+/// one part, or several when its vertices or indices do not fit one buffer (`Models.max_buffer_bytes`).
+pub const Part = struct {
     vb: sg.Buffer = .{},
+    ib: sg.Buffer = .{},
+    ib_bytes: usize = 0,
+    /// The mesh vertex that is vertex 0 of `vb`.
+    first_vertex: u32 = 0,
+    vertex_count: u32 = 0,
+    first_prim: u32 = 0,
+    prim_count: u32 = 0,
+};
+
+pub const MeshGpu = struct {
+    parts: []Part = &.{},
+    /// Last frame's vertices of a model made by `Models.fromVertices`, whose mesh has one part.
     prev_vb: sg.Buffer = .{},
     skin_vb: sg.Buffer = .{},
     skin_vb1: sg.Buffer = .{},
-    ib: sg.Buffer = .{},
-    ib_bytes: usize = 0,
     prims: []Prim = &.{},
+    /// The ranges of `prims` in the index buffers of their parts when those buffers do not hold the mesh's indices as
+    /// they are: per primitive its first level, then one per level of `Primitive.lods`.
+    ranges: []model_mod.LodRange = &.{},
     morph: ?MorphGpu = null,
     skin: ?SkinGpu = null,
+
+    fn plan(g: *MeshGpu, o: struct { mesh: *const model_mod.Mesh, index: usize, path: []const u8, limits: gfx.BufferLimits, diag: *ModelDiag }) LoadError!void {
+        const mesh = o.mesh;
+        var label_buf: [64]u8 = undefined;
+        const label = if (mesh.name.len > 0) std.mem.print(&label_buf, "'{s}'", .{mesh.name}) catch mesh.name else std.mem.print(&label_buf, "{d}", .{o.index}) catch "?";
+        const vb_bytes = mesh.vertices.len * @sizeOf(Vertex);
+        const storage = mesh.skinned() or mesh.morph != null;
+        const buffer = o.limits.buffer;
+        if (storage or (vb_bytes <= buffer and mesh.indices.len * 4 <= buffer)) {
+            const sizes = [_]struct { what: []const u8, bytes: usize, storage: bool }{
+                .{ .what = "vertices", .bytes = vb_bytes, .storage = storage },
+                .{ .what = "indices", .bytes = mesh.indices.len * 4, .storage = false },
+                .{ .what = "joint weights", .bytes = mesh.skin_vertices.len * @sizeOf(SkinVertex), .storage = true },
+                .{ .what = "morph targets", .bytes = if (mesh.morph) |mt| mt.entries.len * @sizeOf(model_mod.MorphEntry) else 0, .storage = true },
+            };
+            for (sizes) |sz| {
+                const limit = if (sz.storage) o.limits.storage else o.limits.buffer;
+                if (sz.bytes <= limit) continue;
+                o.diag.print("model: {s}: the {s} of mesh {s} need more than the {d} bytes of one GPU {s}buffer: {d}, and a skinned mesh or one with morph targets does not split into several; the model does not load\n", .{ o.path, sz.what, label, limit, if (sz.storage) "storage " else "", sz.bytes });
+                return error.TooLarge;
+            }
+            g.parts = try alloc.alloc(Part, 1);
+            g.parts[0] = .{ .vertex_count = @intCast(mesh.vertices.len), .prim_count = @intCast(mesh.primitives.len) };
+            return;
+        }
+        var parts: std.ArrayList(Part) = .empty;
+        errdefer parts.deinit(alloc);
+        for (mesh.primitives, 0..) |p, pi| {
+            var lo: u32 = std.math.maxInt(u32);
+            var hi: u32 = 0;
+            var count: usize = 0;
+            var prev: model_mod.LodRange = .{ .first_index = 0, .index_count = 0 };
+            for (0..1 + p.lods.len) |l| {
+                const r = p.range(@intCast(l));
+                if (l > 0 and std.meta.eql(r, prev)) continue;
+                prev = r;
+                count += r.index_count;
+                for (mesh.indices[r.first_index..][0..r.index_count]) |x| {
+                    lo = @min(lo, x);
+                    hi = @max(hi, x + 1);
+                }
+            }
+            if (count == 0) lo = hi;
+            const bytes = @as(usize, hi - lo) * @sizeOf(Vertex);
+            if (bytes > buffer or count * 4 > buffer) {
+                o.diag.print("model: {s}: primitive {d} of mesh {s} needs more than the {d} bytes of one GPU buffer: {d} of vertices and {d} of indices; the model does not load\n", .{ o.path, pi, label, buffer, bytes, count * 4 });
+                return error.TooLarge;
+            }
+            if (parts.items.len > 0) {
+                const last = &parts.items[parts.items.len - 1];
+                const end = last.first_vertex + last.vertex_count;
+                const first = if (count == 0) last.first_vertex else if (last.vertex_count == 0) lo else @min(last.first_vertex, lo);
+                const past = if (count == 0) end else if (last.vertex_count == 0) hi else @max(end, hi);
+                if (@as(usize, past - first) * @sizeOf(Vertex) <= buffer and last.ib_bytes + count * 4 <= buffer) {
+                    last.first_vertex = first;
+                    last.vertex_count = past - first;
+                    last.prim_count += 1;
+                    last.ib_bytes += count * 4;
+                    continue;
+                }
+            }
+            try parts.append(alloc, .{ .first_vertex = lo, .vertex_count = hi - lo, .first_prim = @intCast(pi), .prim_count = 1, .ib_bytes = count * 4 });
+        }
+        g.parts = try parts.toOwnedSlice(alloc);
+    }
+
+    fn makeVertexBuffers(g: *MeshGpu, mesh: *const model_mod.Mesh) void {
+        for (g.parts) |*part| {
+            const vs = mesh.vertices[part.first_vertex..][0..part.vertex_count];
+            part.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = mesh.morph != null or mesh.skinned() }, .data = .{ .ptr = vs.ptr, .size = vs.len * @sizeOf(Vertex) } });
+        }
+    }
+
+    fn replan(g: *MeshGpu, o: struct { mesh: *const model_mod.Mesh, index: usize, path: []const u8, limits: gfx.BufferLimits }) void {
+        const old = g.parts;
+        var diag: ModelDiag = .{};
+        g.plan(.{ .mesh = o.mesh, .index = o.index, .path = o.path, .limits = o.limits, .diag = &diag }) catch |err| {
+            if (err == error.OutOfMemory) @panic("oom");
+            log.warn("render3d: {s}: the new levels of detail do not fit: {s}\n", .{ o.path, std.mem.trimEnd(u8, diag.message(), "\n") });
+        };
+        if (g.parts.ptr != old.ptr) {
+            const same = old.len == g.parts.len and for (old, g.parts) |x, y| {
+                if (x.first_vertex != y.first_vertex or x.vertex_count != y.vertex_count or x.first_prim != y.first_prim or x.prim_count != y.prim_count) break false;
+            } else true;
+            if (same) {
+                for (old, g.parts) |x, *y| {
+                    y.vb = x.vb;
+                    y.ib = x.ib;
+                }
+                alloc.free(old);
+            } else if (g.parts.len > old.len and !(PoolNeed{ .buffers = @intCast(2 * (g.parts.len - old.len)) }).fits(.{ .path = o.path, .diag = &diag })) {
+                log.warn("render3d: {s}: the new levels of detail do not split: {s}\n", .{ o.path, std.mem.trimEnd(u8, diag.message(), "\n") });
+                alloc.free(g.parts);
+                g.parts = old;
+            } else {
+                for (old) |x| {
+                    sg.destroyBuffer(x.vb);
+                    if (x.ib.id != 0) sg.destroyBuffer(x.ib);
+                }
+                alloc.free(old);
+                g.makeVertexBuffers(o.mesh);
+            }
+        }
+        g.layIndices(.{ .mesh = o.mesh, .path = o.path, .limit = o.limits.buffer }) catch @panic("oom");
+    }
+
+    fn layIndices(g: *MeshGpu, o: struct { mesh: *const model_mod.Mesh, path: []const u8, limit: usize }) error{OutOfMemory}!void {
+        const mesh = o.mesh;
+        alloc.free(g.ranges);
+        g.ranges = &.{};
+        for (g.parts) |*part| {
+            if (part.ib.id != 0) sg.destroyBuffer(part.ib);
+            part.ib = .{};
+        }
+        if (g.parts.len == 1 and mesh.indices.len * 4 <= o.limit) {
+            g.parts[0].ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true }, .data = .{ .ptr = mesh.indices.ptr, .size = mesh.indices.len * 4 } });
+            g.parts[0].ib_bytes = mesh.indices.len * 4;
+            return;
+        }
+        var levels: usize = 0;
+        for (mesh.primitives) |p| levels += 1 + p.lods.len;
+        g.ranges = try alloc.alloc(model_mod.LodRange, levels);
+        var data: std.ArrayList(u32) = .empty;
+        defer data.deinit(alloc);
+        var at: usize = 0;
+        for (g.parts, 0..) |*part, part_index| {
+            const start = at;
+            for ([_]bool{ false, true }) |first_only| {
+                data.clearRetainingCapacity();
+                at = start;
+                for (mesh.primitives[part.first_prim..][0..part.prim_count]) |p| {
+                    var prev: model_mod.LodRange = .{ .first_index = 0, .index_count = 0 };
+                    for (0..1 + p.lods.len) |l| {
+                        const r = p.range(@intCast(l));
+                        defer at += 1;
+                        if (l > 0 and (first_only or std.meta.eql(r, prev))) {
+                            g.ranges[at] = g.ranges[at - 1];
+                            continue;
+                        }
+                        prev = r;
+                        g.ranges[at] = .{ .first_index = @intCast(data.items.len), .index_count = r.index_count };
+                        try data.ensureUnusedCapacity(alloc, r.index_count);
+                        for (mesh.indices[r.first_index..][0..r.index_count]) |x| data.appendAssumeCapacity(x - part.first_vertex);
+                    }
+                }
+                if (data.items.len * 4 <= o.limit) break;
+                log.warn("render3d: {s}: the levels of detail of part {d} of mesh '{s}' take {d} bytes of indices, and one GPU buffer holds {d}; it draws its first level alone\n", .{ o.path, part_index, mesh.name, data.items.len * 4, o.limit });
+            }
+            part.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true }, .data = .{ .ptr = data.items.ptr, .size = data.items.len * 4 } });
+            part.ib_bytes = data.items.len * 4;
+        }
+    }
+
+    fn pointPrims(g: *MeshGpu, mesh: *const model_mod.Mesh) void {
+        if (g.ranges.len == 0) {
+            for (mesh.primitives, g.prims) |p, *out| {
+                out.part = 0;
+                out.first_index = p.first_index;
+                out.index_count = p.index_count;
+                out.lods = p.lods;
+            }
+            return;
+        }
+        var at: usize = 0;
+        for (g.parts, 0..) |part, part_index| for (mesh.primitives[part.first_prim..][0..part.prim_count], g.prims[part.first_prim..][0..part.prim_count]) |p, *out| {
+            out.part = @intCast(part_index);
+            out.first_index = g.ranges[at].first_index;
+            out.index_count = g.ranges[at].index_count;
+            out.lods = g.ranges[at + 1 ..][0..p.lods.len];
+            at += 1 + p.lods.len;
+        };
+    }
 };
 
 pub const SkinGpu = struct {
@@ -166,10 +357,11 @@ pub const Asset = struct {
         return a.model.skin != null;
     }
 
-    /// The buffer of last frame's vertices of mesh `mesh`: `vb` for a model whose vertices do not change.
-    pub fn prevVb(a: *const Asset, mesh: usize) sg.Buffer {
+    /// The buffer of last frame's vertices of primitive `prim` of mesh `mesh`: its part's `vb` for a model whose
+    /// vertices do not change.
+    pub fn prevVb(a: *const Asset, mesh: usize, prim: usize) sg.Buffer {
         const g = &a.meshes[mesh];
-        return if (g.prev_vb.id != 0) g.prev_vb else g.vb;
+        return if (g.prev_vb.id != 0) g.prev_vb else g.parts[g.prims[prim].part].vb;
     }
 
     /// Counts the bytes a model holds, once its textures are made (`Asset.bytes`).
@@ -181,7 +373,9 @@ pub const Asset = struct {
 };
 
 /// `PoolFull`: a GPU pool has no room for the model's buffers, views or textures past what the renderer keeps free.
-pub const LoadError = model_mod.LoadError || error{PoolFull};
+/// `TooLarge`: a primitive, or a skinned mesh or one with morph targets, needs a buffer larger than the device makes
+/// (`gfx.bufferLimits`) or than `Models.max_buffer_bytes`.
+pub const LoadError = model_mod.LoadError || error{ PoolFull, TooLarge };
 
 pub const PoolNeed = struct {
     buffers: u32 = 0,
@@ -274,6 +468,9 @@ pub const Models = struct {
     owner: *Assets,
     /// Textures larger than this are halved until they fit.
     max_texture_size: u32,
+    /// The largest buffer a model from a file makes, in bytes, below the device's (`gfx.bufferLimits`); null keeps the
+    /// device's. A mesh whose vertices or indices are larger takes several buffers, split between its primitives.
+    max_buffer_bytes: ?usize = null,
     lod: lod.Settings = .{},
     slots: std.ArrayList(Slot) = .empty,
     white: Tex = .{},
@@ -498,17 +695,23 @@ pub const Models = struct {
                     sg.destroyView(sk.inf_view);
                     if (sk.inf1_view.id != sk.inf_view.id) sg.destroyView(sk.inf1_view);
                 }
-                if (mesh.vb.id != 0) sg.destroyBuffer(mesh.vb);
+                for (mesh.parts) |part| {
+                    if (part.vb.id != 0) sg.destroyBuffer(part.vb);
+                    if (part.ib.id != 0) sg.destroyBuffer(part.ib);
+                }
                 if (mesh.prev_vb.id != 0) sg.destroyBuffer(mesh.prev_vb);
                 if (mesh.skin_vb.id != 0) sg.destroyBuffer(mesh.skin_vb);
                 if (mesh.skin_vb1.id != 0) sg.destroyBuffer(mesh.skin_vb1);
-                if (mesh.ib.id != 0) sg.destroyBuffer(mesh.ib);
             }
             for (a.tex_srgb) |t| destroyTex(t);
             for (a.tex_linear) |t| destroyTex(t);
         }
         freePre(a);
-        for (a.meshes) |mesh| alloc.free(mesh.prims);
+        for (a.meshes) |mesh| {
+            alloc.free(mesh.prims);
+            alloc.free(mesh.parts);
+            alloc.free(mesh.ranges);
+        }
         alloc.free(a.meshes);
         alloc.free(a.tex_srgb);
         alloc.free(a.tex_linear);
@@ -537,14 +740,13 @@ pub const Models = struct {
                 continue;
             };
             if (!changed) continue;
-            for (a.model.meshes, a.meshes) |mesh, *g| {
-                for (mesh.primitives, g.prims) |p, *out| out.lods = p.lods;
-                if (!a.has_gpu) continue;
-                a.bytes -= g.ib_bytes;
-                sg.destroyBuffer(g.ib);
-                g.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true }, .data = .{ .ptr = mesh.indices.ptr, .size = mesh.indices.len * 4 } });
-                g.ib_bytes = mesh.indices.len * 4;
-                a.bytes += g.ib_bytes;
+            for (a.model.meshes, a.meshes, 0..) |*mesh, *g, index| {
+                if (a.has_gpu) {
+                    for (g.parts) |part| a.bytes -= part.ib_bytes;
+                    g.replan(.{ .mesh = mesh, .index = index, .path = a.path, .limits = m.limits() });
+                    for (g.parts) |part| a.bytes += part.ib_bytes;
+                }
+                g.pointPrims(mesh);
             }
         };
     }
@@ -750,6 +952,8 @@ pub const Models = struct {
         a.path = try alloc.dupe(u8, name);
         a.meshes = try alloc.alloc(MeshGpu, 1);
         a.meshes[0] = .{};
+        a.meshes[0].parts = try alloc.alloc(Part, 1);
+        a.meshes[0].parts[0] = .{};
         const rt = try alloc.create(Runtime);
         rt.* = .{};
         a.runtime = rt;
@@ -771,8 +975,9 @@ pub const Models = struct {
             const rt = a.runtime orelse continue;
             if (!a.has_gpu) continue;
             const g = &a.meshes[0];
+            const part = &g.parts[0];
             if (rt.no_room or rt.queued or (pass == 0) != rt.deferred) continue;
-            if (rt.pending and g.vb.id == 0) {
+            if (rt.pending and part.vb.id == 0) {
                 var diag: ModelDiag = .{};
                 if (!(PoolNeed{ .buffers = 3 }).fits(.{ .path = a.path, .diag = &diag })) {
                     log.err("render3d: cannot make model '{s}': {s}\n", .{ a.path, std.mem.trimEnd(u8, diag.message(), "\n") });
@@ -794,25 +999,25 @@ pub const Models = struct {
                 rt.waiting = !fits and (vb > rt.vb_bytes or ib > rt.ib_bytes);
                 if (!fits) continue;
                 if (vb > rt.vb_bytes) {
-                    if (g.vb.id != 0) sg.destroyBuffer(g.vb);
+                    if (part.vb.id != 0) sg.destroyBuffer(part.vb);
                     if (g.prev_vb.id != 0) sg.destroyBuffer(g.prev_vb);
                     const cap = @max(vb, rt.vb_bytes + rt.vb_bytes / 2);
-                    g.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .copy_dst = true }, .size = cap });
+                    part.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .copy_dst = true }, .size = cap });
                     g.prev_vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .copy_dst = true }, .size = cap });
                     a.bytes = a.bytes + 2 * cap - 2 * rt.vb_bytes;
                     rt.vb_bytes = cap;
                 }
                 if (ib > rt.ib_bytes) {
-                    if (g.ib.id != 0) sg.destroyBuffer(g.ib);
+                    if (part.ib.id != 0) sg.destroyBuffer(part.ib);
                     const cap = @max(ib, rt.ib_bytes + rt.ib_bytes / 2);
-                    g.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .copy_dst = true }, .size = cap });
+                    part.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true, .copy_dst = true }, .size = cap });
                     a.bytes = a.bytes + cap - rt.ib_bytes;
                     rt.ib_bytes = cap;
-                    g.ib_bytes = cap;
+                    part.ib_bytes = cap;
                 }
                 const prev = if (rt.shown.items.len == rt.vertices.items.len) rt.shown.items else rt.vertices.items;
-                m.queueCopy(&total, std.mem.sliceAsBytes(rt.vertices.items), g.vb);
-                m.queueCopy(&total, std.mem.sliceAsBytes(rt.indices.items), g.ib);
+                m.queueCopy(&total, std.mem.sliceAsBytes(rt.vertices.items), part.vb);
+                m.queueCopy(&total, std.mem.sliceAsBytes(rt.indices.items), part.ib);
                 m.queueCopy(&total, std.mem.sliceAsBytes(prev), g.prev_vb);
                 rt.moving = prev.ptr != rt.vertices.items.ptr;
                 rt.queued = true;
@@ -867,14 +1072,22 @@ pub const Models = struct {
         };
     }
 
+    fn limits(m: *const Models) gfx.BufferLimits {
+        const device = gfx.bufferLimits();
+        const cap = m.max_buffer_bytes orelse std.math.maxInt(usize);
+        return .{ .buffer = @min(device.buffer, cap), .storage = @min(device.storage, cap) };
+    }
+
     fn uploadModel(m: *Models, a: *Asset, diag: *ModelDiag) LoadError!void {
         m.defaults();
+        const caps = m.limits();
         var need: PoolNeed = .{};
         const made = try alloc.alloc(bool, 2 * a.model.images.len);
         defer alloc.free(made);
         @memset(made, false);
-        for (a.model.meshes) |mesh| {
-            need.buffers += 2;
+        for (a.model.meshes, a.meshes, 0..) |*mesh, *g, index| {
+            try g.plan(.{ .mesh = mesh, .index = index, .path = a.path, .limits = caps, .diag = diag });
+            need.buffers += @intCast(2 * g.parts.len);
             if (mesh.morph != null) {
                 need.buffers += 2;
                 need.views += 3;
@@ -898,9 +1111,10 @@ pub const Models = struct {
             }
         }
         if (!need.fits(.{ .path = a.path, .diag = diag })) return error.PoolFull;
-        for (a.model.meshes, a.meshes) |mesh, *g| {
+        for (a.model.meshes, a.meshes) |*mesh, *g| {
             const morphs = mesh.morph != null;
-            g.vb = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .storage_buffer = morphs or mesh.skinned() }, .data = .{ .ptr = mesh.vertices.ptr, .size = mesh.vertices.len * @sizeOf(Vertex) } });
+            g.makeVertexBuffers(mesh);
+            const vb = g.parts[0].vb;
             if (morphs) {
                 const mt = mesh.morph.?;
                 const none = [_]model_mod.MorphEntry{.{ .dpos = .{ 0, 0, 0 }, .target = 0, .dnor = .{ 0, 0, 0 } }};
@@ -910,7 +1124,7 @@ pub const Models = struct {
                 g.morph = .{
                     .offsets = off,
                     .entries = ent,
-                    .base_view = sg.makeView(.{ .storage_buffer = .{ .buffer = g.vb } }),
+                    .base_view = sg.makeView(.{ .storage_buffer = .{ .buffer = vb } }),
                     .offsets_view = sg.makeView(.{ .storage_buffer = .{ .buffer = off } }),
                     .entries_view = sg.makeView(.{ .storage_buffer = .{ .buffer = ent } }),
                 };
@@ -920,13 +1134,12 @@ pub const Models = struct {
                 if (mesh.influences() == 8) g.skin_vb1 = sg.makeBuffer(.{ .usage = .{ .storage_buffer = true }, .data = .{ .ptr = mesh.skin_vertices1.ptr, .size = mesh.skin_vertices1.len * @sizeOf(SkinVertex) } });
                 const inf = sg.makeView(.{ .storage_buffer = .{ .buffer = g.skin_vb } });
                 g.skin = .{
-                    .vb_view = sg.makeView(.{ .storage_buffer = .{ .buffer = g.vb } }),
+                    .vb_view = sg.makeView(.{ .storage_buffer = .{ .buffer = vb } }),
                     .inf_view = inf,
                     .inf1_view = if (g.skin_vb1.id != 0) sg.makeView(.{ .storage_buffer = .{ .buffer = g.skin_vb1 } }) else inf,
                 };
             }
-            g.ib = sg.makeBuffer(.{ .usage = .{ .index_buffer = true }, .data = .{ .ptr = mesh.indices.ptr, .size = mesh.indices.len * 4 } });
-            g.ib_bytes = mesh.indices.len * 4;
+            try g.layIndices(.{ .mesh = mesh, .path = a.path, .limit = caps.buffer });
         }
     }
 
@@ -967,6 +1180,7 @@ pub const Models = struct {
                     .emissive_average = imageAverage(a, mt.emissive_image) orelse .{ 0, 0, 0 },
                 };
             }
+            g.pointPrims(&mesh);
         }
     }
 

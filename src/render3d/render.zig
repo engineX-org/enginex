@@ -1448,7 +1448,7 @@ pub const Render3d = struct {
         };
         for (asset.model.instances) |inst| {
             const mesh = &asset.meshes[inst.mesh];
-            if (asset.has_gpu and (mesh.ib.id == 0 or (asset.runtime != null and asset.runtime.?.waiting))) continue;
+            if (asset.has_gpu and (mesh.parts[0].ib.id == 0 or (asset.runtime != null and asset.runtime.?.waiting))) continue;
             const mat = e.world.mul(inst.offset);
             const skinned = asset.model.meshes[inst.mesh].skinned();
             const job: u32 = if (asset.model.meshes[inst.mesh].morph != null) self.morphJob(e, @intCast(inst.mesh)) else no_morph;
@@ -2277,10 +2277,10 @@ pub const Render3d = struct {
                     mvp.m[3] * x + mvp.m[7] * y + mvp.m[11] * z + mvp.m[15],
                 };
             }
-            for (asset.meshes[inst.mesh].prims) |prim| {
+            for (asset.meshes[inst.mesh].prims, mesh.primitives) |prim, range| {
                 if (prim.blend or prim.alpha_cutoff >= 0) continue;
                 const side: occlusion.Side = if (prim.double_sided) .both else .back;
-                const idx = mesh.indices[prim.first_index..][0..prim.index_count];
+                const idx = mesh.indices[range.first_index..][0..range.index_count];
                 var t: usize = 0;
                 while (t + 2 < idx.len) : (t += 3) {
                     occ.triangle(clip[idx[t]], clip[idx[t + 1]], clip[idx[t + 2]], side);
@@ -2503,7 +2503,7 @@ pub const Render3d = struct {
             return;
         }
         if (it.morph == no_morph) {
-            bind.vertex_buffers[4] = self.frame.models.get(it.asset).prevVb(it.mesh);
+            bind.vertex_buffers[4] = self.frame.models.get(it.asset).prevVb(it.mesh, it.prim);
             bind.vertex_buffer_offsets[4] = @intCast(it.first_vertex * @sizeOf(Vertex));
             return;
         }
@@ -3143,10 +3143,10 @@ pub const Render3d = struct {
             if (!o.gfx.uniforms.drawable()) continue;
             if (run.binds(it, b)) {
                 var bind = sg.Bindings{};
-                self.bindVb(&bind, mesh.vb, it);
+                self.bindVb(&bind, mesh.parts[prim.part].vb, it);
                 bind.vertex_buffer_offsets[0] = run.vertexOffset(it, bind.vertex_buffer_offsets[0]);
                 self.bindInstances(&bind, b.first_inst);
-                bind.index_buffer = mesh.ib;
+                bind.index_buffer = mesh.parts[prim.part].ib;
                 sg.applyBindings(bind);
             }
             run.draw(it, b, prim.range(it.lod));
@@ -3407,10 +3407,10 @@ pub const Render3d = struct {
             if (!gx.uniforms.drawable()) continue;
             if (run.binds(it, b)) {
                 var bind = sg.Bindings{};
-                self.bindVb(&bind, mesh.vb, it);
+                self.bindVb(&bind, mesh.parts[prim.part].vb, it);
                 bind.vertex_buffer_offsets[0] = run.vertexOffset(it, bind.vertex_buffer_offsets[0]);
                 self.bindInstances(&bind, b.first_inst);
-                bind.index_buffer = mesh.ib;
+                bind.index_buffer = mesh.parts[prim.part].ib;
                 sg.applyBindings(bind);
             }
             run.draw(it, b, prim.range(it.lod));
@@ -3750,10 +3750,10 @@ pub const Render3d = struct {
         if (!u.drawable()) return;
         if (o.run.binds(it, o.b)) {
             var bind = sg.Bindings{};
-            self.bindVb(&bind, mesh.vb, it);
+            self.bindVb(&bind, mesh.parts[prim.part].vb, it);
             bind.vertex_buffer_offsets[0] = o.run.vertexOffset(it, bind.vertex_buffer_offsets[0]);
             self.bindInstances(&bind, o.b.first_inst);
-            bind.index_buffer = mesh.ib;
+            bind.index_buffer = mesh.parts[prim.part].ib;
             self.bindMeshSystem(.{ .gfx = o.gfx, .ss = o.ss, .views = o.views, .bind = &bind });
             self.bindTerrainLooks(.{ .index = it.terrain, .bind = &bind });
             sg.applyBindings(bind);
@@ -3817,9 +3817,9 @@ pub const Render3d = struct {
                 u.apply(.{ .slot = shd_pbr.UB_sys_fs_frame, .data = sg.asRange(o.fsf) });
             }
             var bind = sg.Bindings{};
-            self.bindVb(&bind, mesh.vb, it);
+            self.bindVb(&bind, mesh.parts[prim.part].vb, it);
             self.bindInstances(&bind, b.first_inst);
-            bind.index_buffer = mesh.ib;
+            bind.index_buffer = mesh.parts[prim.part].ib;
             for (ed.textures) |ts| if (!ts.engineBound()) if (fxm.modelTexture(ts.name)) |k| {
                 bind.views[ts.view] = if (k == 3 and it.effect == no_effect) prim.bare.emissive_view else prim.views[k];
             };
@@ -4019,14 +4019,14 @@ pub const Render3d = struct {
                 if (!u.drawable()) continue;
                 if (run.binds(it, b)) {
                     var bind = sg.Bindings{};
-                    self.bindVb(&bind, mesh.vb, it);
+                    self.bindVb(&bind, mesh.parts[prim.part].vb, it);
                     self.bindPrevVb(&bind, it);
                     bind.vertex_buffer_offsets[0] = run.vertexOffset(it, bind.vertex_buffer_offsets[0]);
                     bind.vertex_buffer_offsets[4] = run.vertexOffset(it, bind.vertex_buffer_offsets[4]);
                     self.bindInstances(&bind, b.first_inst);
                     bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
                     bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
-                    bind.index_buffer = mesh.ib;
+                    bind.index_buffer = mesh.parts[prim.part].ib;
                     sg.applyBindings(bind);
                 }
                 run.draw(it, b, prim.range(it.lod));
@@ -4049,12 +4049,12 @@ pub const Render3d = struct {
                 u.apply(.{ .slot = mesh_fade_slot, .data = sg.asRange(&fb) });
                 if (!u.drawable()) continue;
                 var bind = sg.Bindings{};
-                self.bindVb(&bind, mesh.vb, it);
+                self.bindVb(&bind, mesh.parts[prim.part].vb, it);
                 self.bindPrevVb(&bind, it);
                 self.bindInstances(&bind, b.first_inst);
                 bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
                 bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
-                bind.index_buffer = mesh.ib;
+                bind.index_buffer = mesh.parts[prim.part].ib;
                 sg.applyBindings(bind);
                 const rg = prim.range(it.lod);
                 sg.draw(@intCast(rg.first_index), @intCast(rg.index_count), @intCast(b.count));
@@ -4071,12 +4071,12 @@ pub const Render3d = struct {
                 u.apply(.{ .slot = shd_velocity.UB_sys_fs_fade, .data = sg.asRange(&fb) });
             }
             var bind = sg.Bindings{};
-            self.bindVb(&bind, mesh.vb, it);
+            self.bindVb(&bind, mesh.parts[prim.part].vb, it);
             self.bindPrevVb(&bind, it);
             self.bindInstances(&bind, b.first_inst);
             bind.vertex_buffers[3] = if (o.prev) self.gpu.prev_buf[self.view_set] else self.gpu.inst_buf[self.view_set];
             bind.vertex_buffer_offsets[3] = @intCast((if (o.prev) b.first_prev else b.first_inst) * 48);
-            bind.index_buffer = mesh.ib;
+            bind.index_buffer = mesh.parts[prim.part].ib;
             if (cut) {
                 if (effect == pl.none_effect) continue;
                 const alpha = materialBlock(.{ .ed = o.gfx.effectDesc(effect), .prim = prim, .bare = it.effect == no_effect }).base_color[3];
@@ -4199,10 +4199,10 @@ pub const Render3d = struct {
                 if (!u.drawable()) continue;
                 if (run.binds(it, b)) {
                     var bind = sg.Bindings{};
-                    self.bindVb(&bind, mesh.vb, it);
+                    self.bindVb(&bind, mesh.parts[prim.part].vb, it);
                     bind.vertex_buffer_offsets[0] = run.vertexOffset(it, bind.vertex_buffer_offsets[0]);
                     self.bindInstances(&bind, b.first_inst);
-                    bind.index_buffer = mesh.ib;
+                    bind.index_buffer = mesh.parts[prim.part].ib;
                     self.bindTerrainLooks(.{ .index = it.terrain, .bind = &bind });
                     bind.views[shd_terrain.VIEW_g_brdf_tex] = self.ibl.lutView();
                     bind.views[shd_terrain.VIEW_g_ao_tex] = ao_view orelse self.ibl.dummyView();
@@ -4224,9 +4224,9 @@ pub const Render3d = struct {
                 u.apply(.{ .slot = shd_ssr.UB_ssr_g_frame, .data = sg.asRange(&fsf) });
             }
             var bind = sg.Bindings{};
-            self.bindVb(&bind, mesh.vb, it);
+            self.bindVb(&bind, mesh.parts[prim.part].vb, it);
             self.bindInstances(&bind, b.first_inst);
-            bind.index_buffer = mesh.ib;
+            bind.index_buffer = mesh.parts[prim.part].ib;
             bind.views[shd_ssr.VIEW_base_tex] = prim.views[0];
             bind.views[shd_ssr.VIEW_normal_tex] = prim.views[1];
             bind.views[shd_ssr.VIEW_orm_tex] = prim.views[2];

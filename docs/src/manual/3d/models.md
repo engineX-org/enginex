@@ -66,7 +66,7 @@ size of each:
 
 | Pool   | Option             | Default | What a model takes from it |
 | ------ | ------------------ | ------- | -------------------------- |
-| Buffer | `buffer_pool_size` | 4096    | Two per mesh, one or two more per skinned mesh, two more per mesh with morph targets, three for a model made by `fromVertices` |
+| Buffer | `buffer_pool_size` | 4096    | Two per mesh, or two per part of a mesh split as below, one or two more per skinned mesh, two more per mesh with morph targets, three for a model made by `fromVertices` |
 | Image  | `image_pool_size`  | 4096    | One per texture, two when materials read it both as colour and as data |
 | View   | `view_pool_size`   | 8192    | One per texture, two or three per skinned mesh, three per mesh with morph targets |
 
@@ -83,6 +83,43 @@ The pools are sized when the graphics device starts. A model load leaves
 model that does not fit fails to load, and the log names the model, the pool, what the model
 needs, the pool's size and what is free. The model draws nothing, and the game
 goes on.
+
+## Buffer size
+
+A mesh keeps its vertices in one GPU buffer and its indices in another.
+`gfx.bufferLimits()` gives the largest buffer the device makes, and the
+largest it binds as a storage buffer:
+
+| Backend     | Buffer                                                     | Storage buffer                     |
+| ----------- | ---------------------------------------------------------- | ---------------------------------- |
+| Metal       | the device's `maxBufferLength`                             | the same                           |
+| Vulkan      | the least of `maxMemoryAllocationSize` and `maxBufferSize` | `maxStorageBufferRange`            |
+| Direct3D 11 | 128 MiB, the resource size every device holds              | the same                           |
+| OpenGL      | 2 GiB less one byte                                        | `GL_MAX_SHADER_STORAGE_BLOCK_SIZE` |
+
+Neither is ever more than 2 GiB less one byte, the largest size sokol takes.
+A Vulkan build without the Vulkan headers takes the least values the
+specification allows, 1 GiB and 128 MiB. A vertex takes 64 bytes and an index
+4, so 1 GiB holds about 16.7 million vertices or 268 million indices.
+`Models.max_buffer_bytes` sets a lower limit for both, and null keeps the
+device's.
+
+A mesh larger than the limit splits into parts, each with its own vertex and
+index buffer. A part holds the primitives that follow each other in the file
+while their vertices and indices fit, the levels of detail included. It draws
+the same, with one draw per primitive as before. A change to the level of
+detail settings splits the mesh again for its new indices.
+
+A skinned mesh and one with morph targets bind their vertices as a storage
+buffer, so their vertices, joint weights and morph targets must each fit one
+storage buffer, and they do not split. Such a mesh that does not fit fails to
+load, and so does a mesh with a primitive larger than the limit alone. The
+log names the file, the primitive or mesh, the limit and its size. The model
+draws nothing, and the game goes on.
+
+When new levels of detail make a skinned mesh's indices larger than the
+limit, or the buffer pool has no room for the new parts, the mesh keeps its
+first level where its indices do not fit, and a warning in the log names it.
 
 ## Import settings
 

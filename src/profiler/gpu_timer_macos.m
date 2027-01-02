@@ -140,3 +140,8 @@ int gpu_mtl_supports_samples(const void* device, int n) {
     if (!device) return 0;
     return [(__bridge id<MTLDevice>)device supportsTextureSampleCount:(NSUInteger)n] ? 1 : 0;
 }
+
+uint64_t gpu_mtl_max_buffer_length(const void* device) {
+    if (!device) return 0;
+    return (uint64_t)[(__bridge id<MTLDevice>)device maxBufferLength];
+}

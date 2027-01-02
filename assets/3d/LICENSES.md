@@ -22,7 +22,7 @@
 | `checks/BoxAnimated.glb` | CC BY 4.0, see below |
 | `checks/TextureTransformTest/` | CC0 1.0, see below |
 | `checks/VertexColorTest.glb` | CC BY 4.0, see below |
-| `checks/scene_child.gltf`, `checks/scene_child_fixed.gltf`, `checks/bind_pose.gltf`, `checks/node_scaled.gltf`, `checks/node_unscaled.gltf`, `checks/many_meshes.gltf` | CC0 1.0 (public domain dedication), made by `tools/make_model_limits.py` for the model loading check and tests: a scene that lists child nodes and its repaired twin, a skinned bar with a turned and scaled armature, a skinned bar whose mesh node has scale 100 and its twin at scale 1, and 160 cubes that are each their own mesh |
+| `checks/scene_child.gltf`, `checks/scene_child_fixed.gltf`, `checks/bind_pose.gltf`, `checks/node_scaled.gltf`, `checks/node_unscaled.gltf`, `checks/many_meshes.gltf`, `checks/split_mesh.gltf` | CC0 1.0 (public domain dedication), made by `tools/make_model_limits.py` for the model loading checks and tests: a scene that lists child nodes and its repaired twin, a skinned bar with a turned and scaled armature, a skinned bar whose mesh node has scale 100 and its twin at scale 1, 160 cubes that are each their own mesh, and one mesh of four coloured boxes, each its own primitive |
 | `checks/uv1_quads.glb` | CC0 1.0 (public domain dedication), made by `tools/make_gltf_import.py` for the glTF import check: quads that read their texture through the second set of texture coordinates |
 
 ## checks/AnimatedMorphCube.glb
