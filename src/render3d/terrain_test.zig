@@ -1,4 +1,5 @@
 const Assets = @import("../Assets.zig");
+const assets = @import("assets.zig");
 const cam3d = @import("../camera3d.zig");
 const ecs = @import("../ecs/ecs.zig");
 const gfx = @import("../gfx.zig");
@@ -132,7 +133,7 @@ test "render3d: terrain: the renderer draws each chunk of a terrain from one mod
     const en = &set.entries.items[0];
     try testing.expectEqual(@as(usize, 16), en.chunks.len);
     const models = &r.loaded.models;
-    const asset = models.get(en.model);
+    const asset = models.get(en.pages.items[0].model);
     try testing.expectEqual(@as(usize, 16 * 33 * 33), asset.model.meshes[0].vertices.len);
     try testing.expectEqual(@as(u8, 6), asset.model.lod_levels);
     try testing.expectEqual(@as(u32, 32 * 32 * 6), asset.meshes[0].prims[0].range(0).index_count);
@@ -148,21 +149,59 @@ test "render3d: terrain: the renderer draws each chunk of a terrain from one mod
     try testing.expectEqual(@as(u8, 5), en.levelOf(Vec3.v(-1e6, 0, 0), near));
 
     const t = terrain.Terrain.of(&r.w, e).?;
-    const model_before = en.model;
+    const model_before = en.pages.items[0].model;
     const versions_before = [2]u32{ en.chunks[0].version, en.chunks[15].version };
     t.data.heights[0] = 3;
     t.data.changed(.{ .x0 = 0, .z0 = 0, .x1 = 0, .z1 = 0 });
     render.Render3d.beginFrame(&r.w, cam3d.current(&r.w), 1);
     try testing.expect(en.chunks[0].version != versions_before[0]);
     try testing.expectEqual(versions_before[1], en.chunks[15].version);
-    try testing.expectEqual(model_before, en.model);
-    try testing.expectApproxEqAbs(@as(f32, 3), models.get(en.model).model.meshes[0].vertices[0].pos[1], 1e-6);
+    try testing.expectEqual(model_before, en.pages.items[0].model);
+    try testing.expectApproxEqAbs(@as(f32, 3), models.get(en.pages.items[0].model).model.meshes[0].vertices[0].pos[1], 1e-6);
 
     r.w.destroy(e);
     r.w.update(1.0 / 60.0);
     render.Render3d.beginFrame(&r.w, cam3d.current(&r.w), 1);
     try testing.expectEqual(@as(usize, 0), set.entries.items.len);
     try testing.expect(!models.alive(model_before));
+}
+
+test "render3d: terrain: a terrain larger than one upload splits its chunks over several models, each small enough for a frame's upload, and a change rebuilds only the model of its chunk" {
+    const r = try Rig.create(.{ .gpa = testing.allocator });
+    defer r.destroy();
+    const e = r.w.spawn(.{ tr.Transform3D{}, terrain.Terrain3D{ .resolution = 1025, .size = .{ .x = 512, .y = 512 } } });
+    _ = r.w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(0, 300, 0) }, cam3d.Camera3D{ .far = 2000 } });
+    r.w.update(1.0 / 60.0);
+    render.Render3d.beginFrame(&r.w, cam3d.current(&r.w), 1);
+    const en = &r.gx.r3d.terrains.entries.items[0];
+    const models = &r.loaded.models;
+    try testing.expectEqual(@as(usize, 32 * 32), en.chunks.len);
+    try testing.expect(en.pages.items.len > 1);
+    var covered: u32 = 0;
+    for (en.pages.items) |pg| {
+        try testing.expectEqual(covered, pg.first_chunk);
+        covered += pg.chunks;
+        const mesh = models.get(pg.model).model.meshes[0];
+        try testing.expectEqual(@as(usize, pg.chunks) * 33 * 33, mesh.vertices.len);
+        try testing.expect(2 * mesh.vertices.len * @sizeOf(assets.Vertex) + mesh.indices.len * 4 <= assets.upload_per_frame);
+    }
+    try testing.expectEqual(@as(u32, 32 * 32), covered);
+    for (en.chunks, 0..) |ch, ci| {
+        const pg = en.pages.items[ch.page];
+        try testing.expect(ci >= pg.first_chunk and ci < pg.first_chunk + pg.chunks);
+        try testing.expectEqual(@as(u32, @intCast(ci - pg.first_chunk)) * 33 * 33, ch.page_vertex);
+    }
+
+    const last = en.chunks.len - 1;
+    const page = en.chunks[last].page;
+    const built = en.chunks[0].built_frame;
+    const t = terrain.Terrain.of(&r.w, e).?;
+    t.data.heights[t.data.heights.len - 1] = 5;
+    t.data.changed(.{ .x0 = 1024, .z0 = 1024, .x1 = 1024, .z1 = 1024 });
+    render.Render3d.beginFrame(&r.w, cam3d.current(&r.w), 1);
+    try testing.expectEqual(built, en.chunks[0].built_frame);
+    const mesh = models.get(en.pages.items[page].model).model.meshes[0];
+    try testing.expectApproxEqAbs(@as(f32, 5), mesh.vertices[en.chunks[last].page_vertex + 33 * 33 - 1].pos[1], 1e-6);
 }
 
 test "render3d: terrain: a terrain whose model was unloaded builds a model of its own again and leaves the model that took the slot alone" {
@@ -174,7 +213,7 @@ test "render3d: terrain: a terrain whose model was unloaded builds a model of it
     render.Render3d.beginFrame(&r.w, cam3d.current(&r.w), 1);
     const models = &r.loaded.models;
     const en = &r.gx.r3d.terrains.entries.items[0];
-    const first = en.model;
+    const first = en.pages.items[0].model;
     try testing.expect(models.alive(first));
 
     models.unload(first);
@@ -185,7 +224,7 @@ test "render3d: terrain: a terrain whose model was unloaded builds a model of it
     render.Render3d.beginFrame(&r.w, cam3d.current(&r.w), 1);
     try testing.expect(models.alive(stranger));
     try testing.expectEqual(@as(usize, 3), models.get(stranger).model.meshes[0].vertices.len);
-    try testing.expect(en.model != stranger);
-    try testing.expect(models.alive(en.model));
-    try testing.expectEqual(@as(usize, 33 * 33), models.get(en.model).model.meshes[0].vertices.len);
+    try testing.expect(en.pages.items[0].model != stranger);
+    try testing.expect(models.alive(en.pages.items[0].model));
+    try testing.expectEqual(@as(usize, 33 * 33), models.get(en.pages.items[0].model).model.meshes[0].vertices.len);
 }

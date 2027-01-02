@@ -8,6 +8,10 @@
 //!   left, so the buffers grew, the last update reached the GPU and the bounds moved with it (a sheet culled
 //!   by its old bounds would be missing).
 //! - A green sheet of one quad on the left again: fewer vertices, a new colour.
+//!
+//! `--run=large` makes a red sheet of `large_cells` x `large_cells` quads on the left instead, whose upload is more
+//! than `render3d.assets.upload_per_frame` and no more than the backend writes in a frame: it uploads alone and
+//! the shot shows it.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
@@ -27,10 +31,13 @@ const right = Vec3.v(2, 1.5, 0);
 const red = [4]f32{ 1, 0, 0, 1 };
 const green = [4]f32{ 0, 1, 0, 1 };
 const move_frames = 8;
+const large_cells = 700;
+const large_png = "zig-out/runtimemesh_large.png";
 
 pub const Check = struct {
     t0: u32 = 0,
     failed: bool = false,
+    large: bool = false,
     positions: [81]Vec3 = undefined,
     indices: [8 * 8 * 6]u32 = undefined,
 
@@ -40,6 +47,15 @@ pub const Check = struct {
         if (tick_count < 40 or frames < 4) return null;
         if (self.t0 == 0) self.t0 = frames;
         const k = frames - self.t0;
+        if (self.large) return switch (k) {
+            0 => self.largeSheet(.{ .models = models, .gpa = e.fileio.uncounted }),
+            8 => blk: {
+                gx.requestScreenshot(large_png);
+                break :blk null;
+            },
+            12 => self.evaluateLarge(gx),
+            else => null,
+        };
         switch (k) {
             0 => self.sheet(.{ .models = models, .centre = left, .cells = 1, .color = red }),
             8 => gx.requestScreenshot(left_png),
@@ -51,6 +67,54 @@ pub const Check = struct {
             else => {},
         }
         return null;
+    }
+
+    pub fn start(self: *Check, run: []const u8, _: ?[]const u8) void {
+        self.large = std.mem.eql(u8, run, "large");
+    }
+
+    fn largeSheet(self: *Check, o: struct { models: *e.Assets.Models, gpa: std.mem.Allocator }) ?u8 {
+        const n = large_cells;
+        const a = o.gpa;
+        const positions = a.alloc(Vec3, (n + 1) * (n + 1)) catch return self.stop("no memory for the large sheet");
+        defer a.free(positions);
+        const indices = a.alloc(u32, n * n * 6) catch return self.stop("no memory for the large sheet");
+        defer a.free(indices);
+        for (0..n + 1) |y| for (0..n + 1) |x| {
+            const fx = @as(f32, @floatFromInt(x)) / n * 2 - 1;
+            const fy = @as(f32, @floatFromInt(y)) / n * 2 - 1;
+            positions[y * (n + 1) + x] = left.add(Vec3.v(fx, fy, 0));
+        };
+        var i: usize = 0;
+        for (0..n) |y| for (0..n) |x| {
+            const q: u32 = @intCast(y * (n + 1) + x);
+            for ([_]u32{ q, q + 1, q + n + 2, q, q + n + 2, q + n + 1 }) |idx| {
+                indices[i] = idx;
+                i += 1;
+            }
+        };
+        _ = o.models.fromVertices(.{ .name = "runtime:sheet", .positions = positions, .indices = indices, .material = .{ .base_color = red } }) catch return self.stop("fromVertices refused the large sheet");
+        return null;
+    }
+
+    fn stop(self: *Check, why: []const u8) u8 {
+        self.fail("{s}", .{why});
+        return 1;
+    }
+
+    fn evaluateLarge(self: *Check, gx: *gfx.Gfx) u8 {
+        const bytes = (large_cells + 1) * (large_cells + 1) * 2 * @sizeOf(e.render3d.assets.Vertex) + large_cells * large_cells * 6 * 4;
+        const limit = e.render3d.assets.uploadLimit();
+        log.debug("checks3d: runtimemesh large check: the sheet uploads {d} bytes; a frame writes {d} of several models and up to {d} of one\n", .{ bytes, e.render3d.assets.upload_per_frame, limit });
+        if (bytes <= e.render3d.assets.upload_per_frame or bytes > limit) return self.stop("the large sheet's upload is not between upload_per_frame and what the backend writes in a frame");
+        const img = gfx.readImageFile(large_png) orelse return self.stop("cannot read " ++ large_png ++ " (a screenshot needs Metal, or a GL build)");
+        defer img.deinit();
+        const c = common.mean(img, common.pixelOf(gx.r3d.frame.vp, left, img));
+        const s = common.share(c, 0);
+        log.debug("checks3d: runtimemesh large check: on the left {d:.0},{d:.0},{d:.0} share {d:.2}\n", .{ c[0], c[1], c[2], s });
+        if (!(s > 0.6)) return self.stop("the large sheet is not red on the left");
+        log.debug("checks3d: runtimemesh large check ok\n", .{});
+        return 0;
     }
 
     fn sheet(self: *Check, o: struct { models: *e.Assets.Models, centre: Vec3, cells: u32, color: [4]f32 }) void {

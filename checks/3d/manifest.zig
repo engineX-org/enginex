@@ -150,6 +150,18 @@ pub const checks = [_]Check{
         .about = "Rendered check of Terrain3D in SDFGI: the terrain bounces the colour of its layers onto a wall, and a change of its splat map or its transform reaches the light (window and GPU)",
     },
     .{
+        .name = "terrainlarge",
+        .scene = "scenes/terrainlarge.scene",
+        .runs = &.{ .{ .name = default_run }, .{ .name = "smallpool", .buffer_pool_size = 192 } },
+        .about = "Rendered check of a terrain of 4097 x 4097 samples: its models load over a few frames within what a frame uploads and the corner shows, and in a buffer pool too small for it one error names its size and the game goes on (window and GPU)",
+    },
+    .{
+        .name = "editorterrainlarge",
+        .scene = "scenes/terrainlarge.scene",
+        .kind = .editor,
+        .about = "Editor check of a terrain of 4097 x 4097 samples in the Scene and the Game view at once (window and GPU)",
+    },
+    .{
         .name = "detail",
         .scene = "scenes/detail.scene",
         .about = "Rendered check of the detail textures of builtin:pbr: there close up, faded out far away, and none without them (window and GPU)",
@@ -345,7 +357,8 @@ pub const checks = [_]Check{
     .{
         .name = "runtimemesh",
         .scene = "scenes/runtimemesh.scene",
-        .about = "Rendered check of a model made at run time and changed over frames: it grows, moves and changes colour (window and GPU)",
+        .runs = &.{ .{ .name = default_run }, .{ .name = "large" } },
+        .about = "Rendered check of a model made at run time and changed over frames: it grows, moves and changes colour, and a model larger than a frame's shared upload still shows (window and GPU)",
     },
     .{
         .name = "gltfimport",

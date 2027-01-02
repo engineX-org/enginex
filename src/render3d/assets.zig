@@ -192,7 +192,8 @@ pub const PoolNeed = struct {
     /// runs.
     pub const reserve: PoolNeed = .{ .buffers = 64, .views = 128, .images = 32 };
 
-    fn fits(need: PoolNeed, o: struct { path: []const u8, diag: *ModelDiag }) bool {
+    /// Whether the pools hold `need` past `reserve`; when they do not, `diag` says which pool, for the model `path`.
+    pub fn fits(need: PoolNeed, o: struct { path: []const u8, diag: *ModelDiag }) bool {
         const st = sg.queryStats().total;
         const desc = sg.queryDesc();
         const pools = [_]struct { name: []const u8, need: u32, free: u32, size: i32, keep: u32, setting: []const u8 }{
@@ -209,6 +210,17 @@ pub const PoolNeed = struct {
     }
 };
 pub const VertexError = error{ Invalid, OutOfMemory };
+
+/// The bytes `Models.flushRuntime` writes to the GPU in one frame from models made by `fromVertices`, their
+/// vertices twice and their indices once: the models past it wait for the next frames. A model larger than this
+/// uploads alone in its frame, up to `uploadLimit`.
+pub const upload_per_frame: usize = 64 << 20;
+
+/// The most one frame can upload: the per-frame staging buffer on Vulkan, else the largest buffer sokol makes.
+pub fn uploadLimit() usize {
+    if (sg.queryBackend() == .VULKAN) return @intCast(sg.queryDesc().vulkan.transient_staging_buffer_size);
+    return std.math.maxInt(i32);
+}
 
 /// The look of a model made by `Models.fromVertices`, in linear colour.
 pub const Surface = struct {
@@ -231,8 +243,15 @@ pub const Runtime = struct {
     ib_bytes: usize = 0,
     pending: bool = true,
     moving: bool = false,
-    /// The GPU pools had no room for its buffers: the model draws nothing. Reported once.
+    /// The GPU pools had no room for its buffers, or its upload is larger than `uploadLimit`: the model draws
+    /// nothing. Reported once.
     no_room: bool = false,
+    queued: bool = false,
+    /// Its upload waited last frame: the next frame uploads it before the others.
+    deferred: bool = false,
+    /// Its upload waits for a later frame and its GPU buffers are too small for what it holds: it draws nothing
+    /// until then.
+    waiting: bool = false,
 
     fn deinit(rt: *Runtime) void {
         rt.vertices.deinit(alloc);
@@ -571,6 +590,11 @@ pub const Models = struct {
     /// `gi_mode` of the `Mesh3D` (it receives the light as `.dynamic` does). `error.Invalid`, with the reason in the
     /// log, for a name without the prefix, lengths that do not match, no triangle, an index past the positions or
     /// levels that do not split the indices into whole triangles.
+    ///
+    /// A frame uploads `upload_per_frame` bytes of such models, the vertices twice (they and their last frame's copy)
+    /// and the indices once, or one larger model alone. The models past it upload in the next frames and, until then,
+    /// draw their last triangles, or nothing while their buffers are too small for the new ones. A model that takes
+    /// more than `uploadLimit` logs an error and draws nothing.
     pub fn fromVertices(m: *Models, o: struct { name: []const u8, positions: []const m3.Vec3, normals: []const m3.Vec3 = &.{}, uvs: []const math.Vec2 = &.{}, uvs1: []const math.Vec2 = &.{}, colors: []const [4]f32 = &.{}, indices: []const u32, levels: []const LodLevel = &.{}, material: Surface = .{} }) VertexError!Handle {
         const n = o.positions.len;
         if (!std.mem.startsWith(u8, o.name, model_mod.runtime_prefix)) {
@@ -653,7 +677,10 @@ pub const Models = struct {
         }
         const same_verts = std.mem.eql(u8, std.mem.sliceAsBytes(verts.items), std.mem.sliceAsBytes(rt.vertices.items));
         const same_idx = std.mem.eql(u32, o.indices, rt.indices.items);
-        if (!same_verts) std.mem.swap(std.ArrayList(Vertex), verts, &rt.vertices);
+        if (!same_verts) {
+            if (!rt.pending) std.mem.swap(std.ArrayList(Vertex), &rt.shown, &rt.vertices);
+            std.mem.swap(std.ArrayList(Vertex), verts, &rt.vertices);
+        }
         if (!same_idx) {
             rt.indices.clearRetainingCapacity();
             try rt.indices.appendSlice(alloc, o.indices);
@@ -739,11 +766,12 @@ pub const Models = struct {
         m.flushed_frame = frame;
         m.copies.clearRetainingCapacity();
         var total: usize = 0;
-        for (m.slots.items) |slot| if (slot.asset) |a| {
+        const limit = uploadLimit();
+        for (0..2) |pass| for (m.slots.items) |slot| if (slot.asset) |a| {
             const rt = a.runtime orelse continue;
             if (!a.has_gpu) continue;
             const g = &a.meshes[0];
-            if (rt.no_room) continue;
+            if (rt.no_room or rt.queued or (pass == 0) != rt.deferred) continue;
             if (rt.pending and g.vb.id == 0) {
                 var diag: ModelDiag = .{};
                 if (!(PoolNeed{ .buffers = 3 }).fits(.{ .path = a.path, .diag = &diag })) {
@@ -755,6 +783,16 @@ pub const Models = struct {
             if (rt.pending) {
                 const vb = rt.vertices.items.len * @sizeOf(Vertex);
                 const ib = rt.indices.items.len * 4;
+                const bytes = 2 * vb + ib;
+                if (bytes > limit) {
+                    log.err("render3d: cannot make model '{s}': its vertices and indices take {d} bytes to upload, more than the {d} a frame can write; the model draws nothing\n", .{ a.path, bytes, limit });
+                    rt.no_room = true;
+                    continue;
+                }
+                const fits = total + bytes <= upload_per_frame or total == 0;
+                rt.deferred = !fits;
+                rt.waiting = !fits and (vb > rt.vb_bytes or ib > rt.ib_bytes);
+                if (!fits) continue;
                 if (vb > rt.vb_bytes) {
                     if (g.vb.id != 0) sg.destroyBuffer(g.vb);
                     if (g.prev_vb.id != 0) sg.destroyBuffer(g.prev_vb);
@@ -777,7 +815,9 @@ pub const Models = struct {
                 m.queueCopy(&total, std.mem.sliceAsBytes(rt.indices.items), g.ib);
                 m.queueCopy(&total, std.mem.sliceAsBytes(prev), g.prev_vb);
                 rt.moving = prev.ptr != rt.vertices.items.ptr;
+                rt.queued = true;
             } else if (rt.moving) {
+                if (total > 0 and total + rt.vertices.items.len * @sizeOf(Vertex) > upload_per_frame) continue;
                 m.queueCopy(&total, std.mem.sliceAsBytes(rt.vertices.items), g.prev_vb);
                 rt.moving = false;
             }
@@ -785,7 +825,7 @@ pub const Models = struct {
         if (m.copies.items.len == 0) return;
         if (total > m.staging_bytes) {
             if (m.staging.id != 0) sg.destroyBuffer(m.staging);
-            m.staging_bytes = @max(total, m.staging_bytes * 2);
+            m.staging_bytes = @min(@max(total, m.staging_bytes * 2), limit);
             m.staging = sg.makeBuffer(.{ .usage = .{ .staging_buffer = true, .write_transient = true, .copy_src = true }, .size = m.staging_bytes });
         }
         var at: usize = 0;
@@ -800,10 +840,9 @@ pub const Models = struct {
         }
         for (m.slots.items) |slot| if (slot.asset) |a| {
             const rt = a.runtime orelse continue;
-            if (!a.has_gpu or !rt.pending) continue;
+            if (!a.has_gpu or !rt.queued) continue;
+            rt.queued = false;
             rt.pending = false;
-            rt.shown.clearRetainingCapacity();
-            rt.shown.appendSlice(alloc, rt.vertices.items) catch @panic("oom");
         };
     }
 

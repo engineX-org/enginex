@@ -2,9 +2,11 @@
 //! and the level of detail of each chunk.
 //!
 //! A chunk is a square of `terrain.chunk_cells` cells (fewer on a small grid). Every chunk has the same layout of
-//! vertices, so one list of indices serves them all: the terrain's model (`Models.fromVertices` with `levels`) holds
-//! the vertices of every chunk one chunk after the other and that one list, level L drawing every 2^L-th sample, and
-//! a chunk's draw starts the vertex buffer at its first vertex. The levels follow the camera by distance, chunked
+//! vertices, so one list of indices serves them all: each page of the terrain (`Models.fromVertices` with `levels`)
+//! holds the vertices of its chunks one chunk after the other and that one list, level L drawing every 2^L-th sample,
+//! and a chunk's draw starts the vertex buffer of its page at its first vertex. A page holds as many chunks as one
+//! frame uploads (`assets.upload_per_frame`), so a large terrain takes several GPU buffers and appears over several
+//! frames, a page a frame. The levels follow the camera by distance, chunked
 //! level of detail with geomorphing: level L reaches to `end_0` x 2^L metres, and a chunk draws the finest level whose
 //! end the nearest point of its box has not passed. Over the last quarter of a level's reach a vertex that the next
 //! level drops slides along the terrain's up axis onto the next level's triangles (`terrain.glsl`), so a chunk changes
@@ -19,6 +21,7 @@ const assets = @import("assets.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
 const lod = @import("lod.zig");
+const log = @import("../log.zig");
 const m = @import("../math.zig");
 const m3 = @import("../math3d.zig");
 const sokol = @import("sokol");
@@ -55,15 +58,27 @@ pub const Chunk = struct {
     version: u32 = 0,
     /// In the terrain's space (its origin at the centre of the grid).
     bounds: Aabb = .{},
-    /// The chunk's first vertex in the terrain's model.
+    /// The chunk's first vertex in `Entry.positions` and the lists beside it.
     first_vertex: u32 = 0,
+    /// The page whose model holds the chunk, and the chunk's first vertex in that model.
+    page: u16 = 0,
+    page_vertex: u32 = 0,
     built_frame: u64 = 0,
+};
+
+/// A run of chunks that one model holds.
+pub const Page = struct {
+    model: assets.Handle = assets.invalid,
+    first_chunk: u32,
+    chunks: u32,
 };
 
 pub const Entry = struct {
     world: *ecs.World,
     entity: ecs.Entity,
-    model: assets.Handle = assets.invalid,
+    pages: std.ArrayList(Page) = .empty,
+    /// The GPU pools cannot hold the terrain's pages: it draws nothing until its size changes. Reported once.
+    failed: bool = false,
     samples: u32 = 0,
     chunks: []Chunk = &.{},
     /// The vertices of every chunk, one chunk after the other, and the indices of one chunk, every level.
@@ -105,8 +120,8 @@ pub const Entry = struct {
     }
 
     fn dropModel(en: *Entry, models: ?*assets.Models) void {
-        if (models) |ms| ms.unload(en.model);
-        en.model = assets.invalid;
+        if (models) |ms| for (en.pages.items) |pg| ms.unload(pg.model);
+        en.pages.clearAndFree(alloc);
         alloc.free(en.chunks);
         en.chunks = &.{};
         en.samples = 0;
@@ -194,7 +209,8 @@ pub const Set = struct {
                 const mean: [3]f32 = if (o.device and ly.albedo.len > 0) o.loaded.materialTexture(.{ .path = ly.albedo, .srgb = true, .mips = true }).average else .{ 1, 1, 1 };
                 c.* = .{ lin.r * mean[0], lin.g * mean[1], lin.b * mean[2] };
             }
-            build(.{ .en = en, .t = tt, .models = &o.loaded.models, .rebuild = size_changed, .colors = colors, .frame = o.frame });
+            build(.{ .en = en, .t = tt, .models = &o.loaded.models, .rebuild = size_changed, .colors = colors, .frame = o.frame, .device = o.device });
+            if (en.pages.items.len == 0) continue;
             const box = (Aabb{ .min = en.extents.neg(), .max = en.extents }).transformed(tt.at.matrix());
             en.end0 = @max(tt.terrain.lod_distance, 2 * box.extents().length() * 2);
             if (o.device) en.looks = looksOf(.{ .en = en, .t = tt, .loaded = o.loaded });
@@ -227,7 +243,7 @@ pub const Set = struct {
                 const i = it.i;
                 it.i += 1;
                 const en = &it.s.entries.items[i];
-                if (en.world == it.w and en.model != assets.invalid) return .{ .index = @intCast(i), .entry = en };
+                if (en.world == it.w and en.pages.items.len > 0) return .{ .index = @intCast(i), .entry = en };
             }
             return null;
         }
@@ -244,7 +260,7 @@ fn topLevel(cells: u32) u8 {
     return @intCast(std.math.log2_int(u32, cells));
 }
 
-fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, rebuild: bool, colors: [terrain.max_layers][3]f32, frame: u64 }) void {
+fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, rebuild: bool, colors: [terrain.max_layers][3]f32, frame: u64, device: bool }) void {
     const en = o.en;
     const d = o.t.data;
     const per = d.chunksPerSide();
@@ -253,11 +269,29 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
     const side = cc + 1;
     const nv = @as(usize, side) * side;
     const top = topLevel(cc);
-    if (o.rebuild or en.samples != d.samples or en.chunks.len != count or !o.models.alive(en.model)) {
+    const page_chunks = @max(1, assets.upload_per_frame / 3 / (nv * @sizeOf(assets.Vertex)));
+    const page_count = (count + page_chunks - 1) / page_chunks;
+    var alive = en.pages.items.len > 0;
+    for (en.pages.items) |pg| alive = alive and o.models.alive(pg.model);
+    if (o.rebuild or en.samples != d.samples or en.chunks.len != count or !alive) {
+        if (en.failed and !o.rebuild and en.samples == d.samples) return;
         en.dropModel(o.models);
-        en.chunks = alloc.alloc(Chunk, count) catch @panic("oom");
-        for (en.chunks, 0..) |*ch, ci| ch.* = .{ .first_vertex = @intCast(ci * nv) };
+        en.failed = false;
         en.samples = d.samples;
+        if (o.device) {
+            var diag: assets.ModelDiag = .{};
+            var what: [64]u8 = undefined;
+            const need: assets.PoolNeed = .{ .buffers = @intCast(3 * page_count) };
+            if (!need.fits(.{ .path = std.mem.print(&what, "a terrain of {d} x {d} samples in {d} models", .{ d.samples, d.samples, page_count }) catch @panic("terrain: a name longer than its buffer"), .diag = &diag })) {
+                log.err("render3d: {s}", .{diag.message()});
+                en.failed = true;
+                return;
+            }
+        }
+        en.chunks = alloc.alloc(Chunk, count) catch @panic("oom");
+        for (en.chunks, 0..) |*ch, ci| ch.* = .{ .first_vertex = @intCast(ci * nv), .page = @intCast(ci / page_chunks), .page_vertex = @intCast(ci % page_chunks * nv) };
+        en.pages.ensureTotalCapacity(alloc, page_count) catch @panic("oom");
+        for (0..page_count) |p| en.pages.appendAssumeCapacity(.{ .first_chunk = @intCast(p * page_chunks), .chunks = @intCast(@min(page_chunks, count - p * page_chunks)) });
         for ([_]*std.ArrayList(Vec3){ &en.positions, &en.normals }) |l| l.resize(alloc, count * nv) catch @panic("oom");
         for ([_]*std.ArrayList(m.Vec2){ &en.uvs, &en.uvs1 }) |l| l.resize(alloc, count * nv) catch @panic("oom");
         en.albedo.resize(alloc, count * nv) catch @panic("oom");
@@ -284,10 +318,15 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
     const last: f32 = @floatFromInt(d.samples - 1);
     const n_layers = @min(o.t.terrain.layers.len, terrain.max_layers);
     const recolor = if (en.albedo_layer_colors) |c| !std.meta.eql(c, o.colors) else true;
-    var any = en.model == assets.invalid;
+    const dirty = alloc.alloc(bool, en.pages.items.len) catch @panic("oom");
+    defer alloc.free(dirty);
+    for (dirty, en.pages.items) |*dp, pg| dp.* = pg.model == assets.invalid;
+    var any = false;
+    for (dirty) |dp| any = any or dp;
     for (en.chunks, 0..) |*ch, ci| {
-        if (en.model != assets.invalid and ch.version == d.chunk_versions[ci] and !recolor) continue;
+        if (!dirty[ch.page] and ch.version == d.chunk_versions[ci] and !recolor) continue;
         any = true;
+        dirty[ch.page] = true;
         const cx: u32 = @intCast(ci % per);
         const cz: u32 = @intCast(ci / per);
         var bounds: Aabb = .{};
@@ -337,17 +376,22 @@ fn build(o: struct { en: *Entry, t: terrain.Terrain, models: *assets.Models, reb
     const t = o.t.terrain;
     var rough: f32 = 0;
     for (t.layers[0..@min(t.layers.len, terrain.max_layers)]) |ly| rough = @max(rough, ly.roughness);
-    var name_buf: [96]u8 = undefined;
-    en.model = o.models.fromVertices(.{
-        .name = std.mem.print(&name_buf, "runtime:terrain/{x}/{x}", .{ @intFromPtr(en.world), en.entity.toBits() }) catch @panic("terrain: a model name longer than its buffer"),
-        .positions = en.positions.items,
-        .normals = en.normals.items,
-        .uvs = en.uvs.items,
-        .uvs1 = en.uvs1.items,
-        .indices = en.indices.items,
-        .levels = en.levels[0..en.level_count],
-        .material = .{ .base_color = .{ 0.5, 0.5, 0.5, 1 }, .roughness = if (t.layers.len > 0) rough else 0.9 },
-    }) catch @panic("terrain: the vertices the renderer made do not make a model");
+    for (en.pages.items, dirty, 0..) |*pg, dp, p| {
+        if (!dp) continue;
+        const v0 = pg.first_chunk * nv;
+        const v1 = v0 + pg.chunks * nv;
+        var name_buf: [112]u8 = undefined;
+        pg.model = o.models.fromVertices(.{
+            .name = std.mem.print(&name_buf, "runtime:terrain/{x}/{x}/{d}", .{ @intFromPtr(en.world), en.entity.toBits(), p }) catch @panic("terrain: a model name longer than its buffer"),
+            .positions = en.positions.items[v0..v1],
+            .normals = en.normals.items[v0..v1],
+            .uvs = en.uvs.items[v0..v1],
+            .uvs1 = en.uvs1.items[v0..v1],
+            .indices = en.indices.items,
+            .levels = en.levels[0..en.level_count],
+            .material = .{ .base_color = .{ 0.5, 0.5, 0.5, 1 }, .roughness = if (t.layers.len > 0) rough else 0.9 },
+        }) catch @panic("terrain: the vertices the renderer made do not make a model");
+    }
 }
 
 fn albedoAt(o: struct { splat: [4]f32, colors: *const [terrain.max_layers][3]f32, layers: usize }) [4]u8 {

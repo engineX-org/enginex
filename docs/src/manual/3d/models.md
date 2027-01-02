@@ -188,6 +188,14 @@ holds the motion of each vertex, so temporal antialiasing and motion vectors
 follow the change. Such a model has no levels of detail, and SDFGI never bakes
 it: it receives indirect light as a `.dynamic` mesh does.
 
+A frame uploads 64 MB of these models (`render3d.assets.upload_per_frame`):
+the vertices twice, as they are and as they were last frame, and the indices
+once. A larger model uploads alone in its frame. The models past that upload
+in the next frames. Until then each draws its last triangles, or nothing when
+its buffers must grow. A model larger than what the backend writes in one
+frame (`render3d.assets.uploadLimit`: 128 MB on Vulkan, 2 GB elsewhere) logs an
+error and draws nothing.
+
 `fromVertices` returns the model's handle, and `models.unload` frees the
 model. After that, `models.alive` is false for the handle, even when a later
 model takes the same slot. A `Mesh3D` that still holds the handle draws

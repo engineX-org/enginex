@@ -103,6 +103,17 @@ neighbouring chunks within one level. 0 picks that least distance.
 Every chunk has the same layout of vertices, so all the chunks of a terrain
 share one list of indices for each level.
 
+## Memory and loading
+
+The renderer keeps the chunks of a terrain in models of up to 21 MB of
+vertices, about 320 chunks each, and uploads at most one such model a frame.
+A terrain of 4097 samples has 16384 chunks in 52 models: it appears over its
+first 52 frames and takes about 2.3 GB of GPU memory, for its vertices and
+their copy of the last frame. Each model takes three buffers from the buffer
+pool (`app.Options.buffer_pool_size`). A terrain that the pool cannot hold logs
+one error with its number of samples, the buffers it needs and the pool's free
+buffers, draws nothing, and the game goes on.
+
 ## Height and collision
 
 `render3d.terrain.Terrain` reads the grid of a terrain. Its `heightAt` gives
