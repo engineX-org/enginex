@@ -33,6 +33,7 @@ const m3 = @import("../math3d.zig");
 const mesh2d = @import("../mesh2d.zig");
 const physics2d = @import("../physics2d/physics2d.zig");
 const profile = @import("../profile.zig");
+const profiler = @import("../profiler.zig");
 const rendergraph = @import("../rendergraph/rendergraph.zig");
 const RunAssets = @import("../Assets.zig");
 const scene = @import("../scene/scene.zig");
@@ -367,6 +368,15 @@ pub const Doc = struct {
     /// Counts the changes of the edited world: a committed edit, an undo or redo, a rebuild of the
     /// scene. Panels that cache something derived from the world compare it.
     revision: u32 = 0,
+    /// What `updateEdit` keeps of the scene's entities between frames: one cell per registered component of
+    /// each, in the order the world lists them, and the bytes of each as the document has them.
+    edit_cells: std.ArrayList(EditCell) = .empty,
+    edit_held: std.ArrayList(u8) = .empty,
+    /// Holds the copies of the components that name strings or slices (`EditCell.own`).
+    edit_mem: Arena.State = .{},
+    /// The `reloads` the cells were made at, and the one at which a change by an edit system was last reported.
+    edit_built: ?u32 = null,
+    edit_reported: ?u32 = null,
     shapes: std.AutoHashMapUnmanaged(u64, host_mod.ShapeList) = .empty,
     shapes_revision: u32 = 0,
     /// Open files. Empty until a second one opens; then `tabs[0]` is the scene in `Options`.
@@ -442,6 +452,9 @@ pub const Doc = struct {
         d.redo_stack.deinit(d.gpa);
         if (d.open) |*c| d.freeCommand(c);
         if (d.snapshot) |s| d.gpa.free(s);
+        d.edit_held.deinit(d.gpa);
+        d.edit_cells.deinit(d.gpa);
+        d.edit_mem.promote(d.gpa).deinit();
         d.selection.deinit(d.gpa);
         d.runtime_closed.deinit(d.gpa);
         for (d.closed_rows.items) |*rows| rows.sids.deinit(d.gpa);
@@ -561,10 +574,10 @@ pub const Doc = struct {
 
     /// The entities of the game's world that the open scene does not hold, ascending by entity index:
     /// those with no `SceneId`, which code spawned, and those of another scene loaded beside this one.
-    /// Empty in edit mode. They are read-only, and `save` never writes them.
+    /// In edit mode they are what the game's setup and its edit systems generated. They are read-only,
+    /// and `save` never writes them.
     pub fn listRuntime(d: *Doc, out: *std.ArrayList(Entity)) Error!void {
         out.clearRetainingCapacity();
-        if (d.mode == .edit) return;
         const w = d.world();
         var unnumbered = w.query(.{ecs.Without(scene.SceneId)}).chunks();
         while (unnumbered.next()) |ch| try out.appendSlice(d.gpa, ch.entities());
@@ -589,12 +602,12 @@ pub const Doc = struct {
         d.runtime_selection = if (e) |live| .{ .e = live, .order = d.world().spawnOrder(live) } else null;
     }
 
-    /// The entity `selectRuntime` selected, while the game runs and that entity lives. Once the game
-    /// destroyed it, nothing is selected, also after the world gave its slot to another entity.
+    /// The entity `selectRuntime` selected, while that entity lives. Once the game destroyed it, nothing
+    /// is selected, also after the world gave its slot to another entity.
     pub fn runtimeSelected(d: *Doc) ?Entity {
         const held = d.runtime_selection orelse return null;
         const w = d.world();
-        if (d.mode != .edit and w.isAlive(held.e) and w.spawnOrder(held.e) == held.order) return held.e;
+        if (w.isAlive(held.e) and w.spawnOrder(held.e) == held.order) return held.e;
         d.runtime_selection = null;
         return null;
     }
@@ -774,6 +787,142 @@ pub const Doc = struct {
             if (w.hasId(e, d.reg.ids[i]) and d.reg.derived_masks[i].has(d.reg.ids[entry])) return true;
         }
         return false;
+    }
+
+    const EditCell = struct { e: Entity, entry: u16, at: u32, own: ?[*]align(16) u8 = null };
+
+    fn namesMemory(f: *const scene.Field) bool {
+        return switch (f.kind) {
+            .string, .slice, .dynamic => true,
+            .@"struct", .@"union" => for (f.fields) |*sub| {
+                if (namesMemory(sub)) break true;
+            } else false,
+            .array, .list, .optional => if (f.elem) |elem| namesMemory(elem) else false,
+            .bool, .int, .float, .@"enum", .vec2, .vec3, .quat, .color, .rect, .entity, .void => false,
+        };
+    }
+
+    fn putBackSaved(f: *const scene.Field, o: struct { was: []const u8, own: []const u8, live: []u8 }) ?[]const u8 {
+        var changed: ?[]const u8 = null;
+        for (f.fields) |*sub| {
+            if (sub.hint.runtime) continue;
+            const part: @TypeOf(o) = .{ .was = o.was[sub.offset..][0..sub.size], .own = o.own[sub.offset..][0..sub.size], .live = o.live[sub.offset..][0..sub.size] };
+            if (std.mem.eql(u8, part.was, part.live)) continue;
+            if (sub.kind == .@"struct") {
+                if (putBackSaved(sub, part)) |_| changed = sub.name;
+                continue;
+            }
+            @memcpy(part.live, part.own);
+            changed = sub.name;
+        }
+        return changed;
+    }
+
+    fn holdCell(d: *Doc, cell: *EditCell, live: []const u8) Error!void {
+        @memcpy(d.edit_held.items[cell.at..][0..live.len], live);
+        const f = &d.reg.entries[cell.entry].fields;
+        if (!namesMemory(f)) return;
+        var mem = d.edit_mem.promote(d.gpa);
+        defer d.edit_mem = mem.state;
+        const own = try mem.allocator().alignedAlloc(u8, .@"16", live.len);
+        @memcpy(own, live);
+        if (!fields.detach(.{ .f = f, .bytes = own, .pool = mem.allocator() })) return error.OutOfMemory;
+        cell.own = own.ptr;
+    }
+
+    /// Runs the systems the game added with `edit = true` on the edited world (`World.updateEdit`), once a
+    /// frame in edit mode. What they spawn has no scene id, so `save` never writes it. They must not change
+    /// what `save` writes for a scene entity, and cannot:
+    ///
+    /// - Every saved field of a scene entity that differs after the systems ran gets the document's value
+    ///   back in the same frame, from the document's own copy of its strings and slices.
+    /// - The world drops a destroy of a scene entity, and an add or a remove of a registered component on
+    ///   one (`World.edit_keep`).
+    ///
+    /// So `save`, `play` and a change of tab always read the scene's own values. The first such change after
+    /// each build of the scene is reported in the console.
+    pub fn updateEdit(d: *Doc, real_dt: f32) Error!void {
+        if (d.mode != .edit) return;
+        const w = d.world();
+        const scope = d.refs().loaded.scope;
+        const entries = d.reg.entries;
+        var saved: ecs.Mask = .{};
+        for (d.reg.ids[0..entries.len]) |id| saved.set(id);
+        w.edit_keep = .{ .marker = ecs.componentId(scene.SceneId), .saved = saved };
+
+        const before = profiler.zone("editor.edit_guard");
+        var fresh = d.edit_built != d.reloads;
+        while (true) {
+            if (fresh) {
+                d.edit_cells.clearRetainingCapacity();
+                d.edit_held.clearRetainingCapacity();
+                d.edit_mem.promote(d.gpa).deinit();
+                d.edit_mem = .{};
+                d.edit_built = d.reloads;
+            }
+            var at: usize = 0;
+            var stale = false;
+            var entities = w.query(.{scene.SceneId}).chunks();
+            scan: while (entities.next()) |ch| {
+                var present: [128]u16 = undefined;
+                var n: usize = 0;
+                if (ch.entities().len > 0) for (d.reg.ids[0..entries.len], 0..) |id, entry| {
+                    if (entries[entry].size == 0 or n == present.len or !w.hasId(ch.entities()[0], id)) continue;
+                    present[n] = @intCast(entry);
+                    n += 1;
+                };
+                for (ch.entities(), ch.slice(scene.SceneId)) |e, sid| {
+                    if (sid.scope != scope) continue;
+                    for (present[0..n]) |entry| {
+                        const live = w.componentBytes(e, d.reg.ids[entry]).?;
+                        if (fresh) {
+                            try d.edit_cells.append(d.gpa, .{ .e = e, .entry = entry, .at = @intCast(d.edit_held.items.len) });
+                            try d.edit_held.appendNTimes(d.gpa, 0, live.len);
+                            try d.holdCell(&d.edit_cells.items[at], live);
+                        } else if (at == d.edit_cells.items.len or !d.edit_cells.items[at].e.eql(e) or d.edit_cells.items[at].entry != entry) {
+                            stale = true;
+                            break :scan;
+                        } else if (!std.mem.eql(u8, live, d.edit_held.items[d.edit_cells.items[at].at..][0..live.len])) {
+                            try d.holdCell(&d.edit_cells.items[at], live);
+                        }
+                        at += 1;
+                    }
+                }
+            }
+            if (!stale and at == d.edit_cells.items.len) break;
+            fresh = true;
+        }
+        before.end();
+
+        w.updateEdit(real_dt);
+
+        const after = profiler.zone("editor.edit_guard");
+        defer after.end();
+        if (w.edit_refused) |refused| {
+            const sid: u32 = if (w.get(scene.SceneId, refused.e)) |id| id.id else 0;
+            if (d.edit_reported != d.reloads) {
+                if (refused.id) |id| {
+                    const name = for (d.reg.ids[0..entries.len], entries) |held, en| {
+                        if (held == id) break en.name;
+                    } else "SceneId";
+                    d.opts.console.err("an edit system added or removed {s} on scene entity #{d}. The editor dropped the change. An edit system may only spawn entities and change the ones it spawned.", .{ name, sid });
+                } else d.opts.console.err("an edit system destroyed scene entity #{d}. The editor dropped the change. An edit system may only spawn entities and change the ones it spawned.", .{sid});
+            }
+            d.edit_reported = d.reloads;
+        }
+        for (d.edit_cells.items) |*cell| {
+            const en = &entries[cell.entry];
+            const live = w.componentBytes(cell.e, d.reg.ids[cell.entry]) orelse continue;
+            const was = d.edit_held.items[cell.at..][0..live.len];
+            if (std.mem.eql(u8, was, live)) continue;
+            const own: []const u8 = if (cell.own) |copy| copy[0..live.len] else was;
+            if (putBackSaved(&en.fields, .{ .was = was, .own = own, .live = live })) |field| {
+                if (cell.own != null) try d.ownStrings(&en.fields, live);
+                if (d.edit_reported != d.reloads) d.opts.console.err("an edit system changed {s}.{s} of scene entity #{d}. The editor put the scene's value back, and does so every frame. An edit system may only spawn entities and change the ones it spawned.", .{ en.name, field, if (w.get(scene.SceneId, cell.e)) |id| id.id else 0 });
+                d.edit_reported = d.reloads;
+            }
+            @memcpy(was, live);
+        }
     }
 
     /// The scene as text, the way `save` writes the file.

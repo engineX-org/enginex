@@ -130,6 +130,41 @@ fn installMine(world: *ecs.World) void {
 }
 // ANCHOR_END: sets
 
+const Rock = struct {};
+const Pebble = struct {};
+
+// ANCHOR: edit
+fn scatterPebbles(world: *ecs.World) void {
+    const rocks = world.query(.{Rock}).count();
+    if (world.query(.{Pebble}).count() == rocks * 3) return;
+    var cmd = world.commands();
+    var old = world.query(.{Pebble}).chunks();
+    while (old.next()) |ch| {
+        for (ch.entities()) |pebble| cmd.destroy(pebble);
+    }
+    for (0..rocks * 3) |_| _ = cmd.spawn(.{Pebble{}});
+}
+
+fn installPebbles(world: *ecs.World) void {
+    world.addSystemWith(.update, .{ .name = "mine.pebbles", .edit = true }, scatterPebbles);
+}
+// ANCHOR_END: edit
+
+test "ecs: an edit system generates its entities in the editor's edit update, and does not make them twice" {
+    var world = try ecs.World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = null });
+    defer world.deinit();
+    installPebbles(&world);
+    _ = world.spawn(.{Rock{}});
+    _ = world.spawn(.{Rock{}});
+    world.updateEdit(1.0 / 60.0);
+    world.updateEdit(1.0 / 60.0);
+    try std.testing.expectEqual(@as(usize, 6), world.query(.{Pebble}).count());
+    try std.testing.expect(world.resource(ecs.EditMode).?.on);
+    world.update(1.0 / 60.0);
+    try std.testing.expectEqual(@as(usize, 6), world.query(.{Pebble}).count());
+    try std.testing.expect(!world.resource(ecs.EditMode).?.on);
+}
+
 test "ecs: a system moves what matches its query" {
     var world = try makeWorld(std.testing.allocator);
     defer world.deinit();

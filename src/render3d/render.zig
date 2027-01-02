@@ -371,7 +371,7 @@ pub fn install(w: *ecs.World) void {
     w.addRenderHook(.draw, frameHook);
     w.insertResource(FrameSource{ .w = w });
     w.configureSet(.pre_update, .assets, .{ .after = &.{.transform} });
-    w.addSystemIn(.pre_update, .assets, "render3d.resolve", resolveSystem);
+    w.addSystemWith(.pre_update, .{ .set = .assets, .name = "render3d.resolve", .edit = true }, resolveSystem);
     attach.install(w);
     w.addSystem(.update, animateSystem);
     w.addSystem(.update, particles.system);
@@ -397,7 +397,7 @@ fn resolveSystem(w: *ecs.World) void {
 /// drawn (the editor's context) names neither itself.
 fn resolve(w: *ecs.World, gx: ?*gfx.Gfx, loaded: *Assets) void {
     const models = &loaded.models;
-    loaded.streaming.update(w, if (gx) |g| g.frame.canvas.y else null);
+    if (!w.resource(ecs.EditMode).?.on) loaded.streaming.update(w, if (gx) |g| g.frame.canvas.y else null);
     // Models that are new load together, so their images decode in parallel.
     var want: std.ArrayList([]const u8) = .empty;
     defer want.deinit(alloc);

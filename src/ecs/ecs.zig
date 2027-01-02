@@ -30,6 +30,7 @@ pub const Without = query_mod.Without;
 const commands = @import("commands.zig");
 pub const Commands = commands.Commands;
 pub const Pending = commands.Pending;
+pub const EditMode = @import("time.zig").EditMode;
 pub const Time = @import("time.zig").Time;
 
 const events = @import("events.zig");

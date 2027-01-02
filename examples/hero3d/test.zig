@@ -162,6 +162,38 @@ test "scene: the saved world loads again with its shapes and bodies" {
     try std.testing.expect(bodyCount(again) >= 20);
 }
 
+test "hero3d: the tufts of the meadow are made in the editor's edit update, follow the Meadow, and the saved scene holds none" {
+    const guard = try test_env.Guard.enter();
+    defer guard.leave();
+    const alloc = e.fileio.alloc;
+    const gx = try e.gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
+    defer gx.destroy();
+    var link: e.ecs.RunLink = .{ .gpa = alloc, .gfx = gx, .assets = guard.loaded };
+    defer link.deinit();
+    var registry = game.initRegistry();
+    const sim = try newSim(.{ .registry = &registry, .link = &link, .editor = true });
+    defer sim.destroy(alloc);
+    const w = &sim.world;
+    const ticks = w.resource(game.Stats).?.ticks;
+    w.updateEdit(1.0 / 60.0);
+    w.updateEdit(1.0 / 60.0);
+    try std.testing.expectEqual(@as(usize, 300), w.query(.{game.GeneratedTuft}).count());
+    try std.testing.expectEqual(ticks, w.resource(game.Stats).?.ticks);
+
+    var meadows = w.query(.{*game.Meadow}).chunks();
+    meadows.next().?.slice(game.Meadow)[0].tufts = 40;
+    w.updateEdit(1.0 / 60.0);
+    w.updateEdit(1.0 / 60.0);
+    try std.testing.expectEqual(@as(usize, 40), w.query(.{game.GeneratedTuft}).count());
+
+    var out: std.Io.Writer.Allocating = .init(alloc);
+    defer out.deinit();
+    var diag: e.scene.Diag = .{};
+    try e.scene.save(w, &sim.prefabs, &out.writer, .{ .diag = &diag });
+    try std.testing.expect(std.mem.find(u8, out.written(), "\"tuft\"") == null);
+    try std.testing.expect(std.mem.find(u8, out.written(), ".Meadow = .{ .tufts = 40 }") != null);
+}
+
 test "hero3d: a tab without the hero is not playable and still draws" {
     const guard = try test_env.Guard.enter();
     defer guard.leave();

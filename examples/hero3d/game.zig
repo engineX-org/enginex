@@ -107,6 +107,24 @@ pub const Crystal = struct {
     pub const scene_skip = .{};
 };
 
+/// Grass tufts on the ground of the entity. `tuftSystem` makes them, also in the editor's edit mode, and makes them
+/// again when a value here or the entity's transform changes. They are entities without a scene id, so no scene
+/// file holds them.
+pub const Meadow = struct {
+    tufts: u32 = 300,
+    seed: u32 = 1,
+    /// Half the side of the square the tufts stand in, in the entity's space.
+    half: f32 = 0.95,
+    /// Height of a tuft in metres.
+    height: f32 = 0.3,
+};
+
+pub const GeneratedTuft = struct {};
+
+pub const Tufts = struct {
+    meadows_hash: ?u64 = null,
+};
+
 /// What the player (or the autopilot) asks for this tick.
 pub const Controls = struct {
     /// Movement in world space, length 0..1.
@@ -128,7 +146,7 @@ pub const Tuning = struct {
     wolf_nav: bool = true,
 };
 
-pub const scene_types = .{ Collider, ModelCollider, Hero, Wolf, Crystal };
+pub const scene_types = .{ Collider, ModelCollider, Hero, Wolf, Crystal, Meadow };
 
 // ------------------------------------------------------------------------------ helpers
 
@@ -615,12 +633,14 @@ pub const Sim = struct {
         e.anim.install(w, .{ .registry = opt.registry, .source = s.anim_layered.source() });
         w.insertResource(Controls{});
         w.insertResource(Stats{});
+        w.insertResource(Tufts{});
         w.insertResource(Tuning{ .wolf_nav = opt.wolf_nav });
         e.nav3d.install(w);
         e.nav3d.bakeFrom(w, Layer);
         w.addSystem(.update, heroSystem);
         w.addSystem(.update, wolfSystem);
         w.addSystem(.update, crystalSystem);
+        w.addSystemWith(.update, .{ .name = "hero3d.tufts", .edit = true }, tuftSystem);
 
         var diag: scene.Diag = .{};
         s.loaded = scene.loadBytes(w, &s.prefabs, "hero3d.scene", opt.scene_text orelse scene_text, .{ .diag = &diag }) catch {
@@ -684,6 +704,44 @@ pub const Sim = struct {
         s.world.update(dt);
     }
 };
+
+fn tuftSystem(w: *ecs.World) void {
+    var from = std.hash.Wyhash.init(1);
+    var meadows = w.query(.{ Meadow, tr.Transform3D }).chunks();
+    while (meadows.next()) |ch| {
+        for (ch.slice(Meadow), ch.slice(tr.Transform3D)) |md, x| {
+            from.update(std.mem.asBytes(&[_]u32{ md.tufts, md.seed, @bitCast(md.half), @bitCast(md.height) }));
+            from.update(std.mem.asBytes(&[_]f32{ x.pos.x, x.pos.y, x.pos.z, x.rot.x, x.rot.y, x.rot.z, x.rot.w, x.scale.x, x.scale.y, x.scale.z }));
+        }
+    }
+    const meadows_hash = from.final();
+    const held = w.resource(Tufts).?;
+    if (held.meadows_hash == meadows_hash) return;
+    held.meadows_hash = meadows_hash;
+    var cmd = w.commands();
+    var old = w.query(.{GeneratedTuft}).chunks();
+    while (old.next()) |ch| {
+        for (ch.entities()) |ent| cmd.destroy(ent);
+    }
+    meadows = w.query(.{ Meadow, tr.Transform3D }).chunks();
+    while (meadows.next()) |ch| {
+        for (ch.slice(Meadow), ch.slice(tr.Transform3D)) |md, x| {
+            for (0..md.tufts) |i| {
+                const roll = std.hash.Wyhash.hash(md.seed, std.mem.asBytes(&@as(u64, i)));
+                const across = @as(f32, @floatFromInt(roll & 0xffff)) / 65535.0 * 2 - 1;
+                const along = @as(f32, @floatFromInt((roll >> 16) & 0xffff)) / 65535.0 * 2 - 1;
+                const tall = md.height * (0.6 + 0.4 * @as(f32, @floatFromInt((roll >> 32) & 0xff)) / 255.0);
+                const local = Vec3.v(across * md.half * x.scale.x, 0, along * md.half * x.scale.z);
+                _ = cmd.spawn(.{
+                    GeneratedTuft{},
+                    scene.Name{ .str = "tuft" },
+                    tr.Transform3D{ .pos = x.pos.add(x.rot.rotate(local)), .rot = x.rot, .scale = Vec3.v(0.03, tall, 0.03) },
+                    render3d.Mesh3D{ .mesh = "builtin:cube", .tint = m.Color.rgb(0.25, 0.55, 0.2), .cast_shadows = false },
+                });
+            }
+        }
+    }
+}
 
 pub fn byName(w: *ecs.World, name: []const u8) ?ecs.Entity {
     var it = w.query(.{scene.Name}).chunks();

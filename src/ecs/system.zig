@@ -162,6 +162,7 @@ pub const System = struct {
     res_write: Mask,
     set: Set = .game,
     name: []const u8 = "",
+    edit: bool = false,
     /// Profiler zone ("sys.<name>") of a system added with `addSystemNamed`; `no_zone` otherwise.
     zone_id: u16 = no_zone,
     /// Nanoseconds the last run took on its thread. Written by that thread only, read by the world
@@ -395,7 +396,8 @@ pub const LevelCtx = struct {
 pub fn runLevelItem(ctx_ptr: *anyopaque, idx: u32, thread: u32) void {
     const ctx: *LevelCtx = @ptrCast(@alignCast(ctx_ptr));
     const s = &ctx.systems[ctx.order[idx]];
-    if (ctx.w.paused_sets.isSet(@backingInt(s.set))) return;
+    const skipped = if (ctx.w.in_update_edit) !s.edit else ctx.w.paused_sets.isSet(@backingInt(s.set));
+    if (skipped) return;
     const prev = current_sys;
     current_sys = s.id;
     defer current_sys = prev;

@@ -494,38 +494,51 @@ leave the file as it is and say so in a red line below them.
   row: the file that defines it, the files that hold or layer on it, then the
   tab's file. Each opens in its own tab.
 
-### Runtime entities
+### Generated and runtime entities
 
-While the game plays or is paused, the Hierarchy has a Runtime section below
-the rows of the scene, with a scroll bar of its own. It takes the lower 40%
-of the panel, the header alone while it is closed, and the whole panel when
-the scene has no entity. It lists every entity of the game's world that the
-open scene does not hold: the entities that code spawned, which have no scene
-id, and the entities of another scene that the game loaded beside this one.
+The Hierarchy has a section below the rows of the scene, with a scroll bar of
+its own, whenever the game's world holds an entity that the open scene does
+not: an entity that code spawned, which has no scene id, or an entity of
+another scene that the game loaded beside this one. The section is headed
+Generated in edit mode and Runtime while the game plays or is paused. It
+takes the lower 40% of the panel, the header alone while it is closed, and
+the whole panel when the scene has no entity.
+
+In edit mode the section lists what the game spawned in `create` and
+`sceneLoaded` and what its
+[edit systems](ecs.md#systems-in-the-editors-edit-mode) generated. The Scene
+view and the Game view draw these entities, so the editor shows the grass or
+the props a game builds in code.
 
 - The section is a tree by `ChildOf`. A row shows the entity's `Name`, or
   `entity` and its index when it has none. An entity spawned below an entity
   of the scene is at the top of the section, marked `under` with the name of
   its parent.
-- A click on a row selects the entity in place of the scene selection. So
-  does a click on the entity in the 2D or the 3D Scene view, when no entity
-  of the scene is in front of it there. The Scene view outlines it as it
-  outlines a selected scene entity. It has no gizmo, a drag does not move it,
-  and G, R and S are off, as for every entity during Play.
+- A click on a row selects the entity in place of the scene selection.
+  During Play, so does a click on the entity in the 2D or the 3D Scene view,
+  when no entity of the scene is in front of it there. In edit mode a click
+  in the Scene view selects scene entities only, so generated entities never
+  get in the way of a click or a box select. The Scene view outlines the
+  selected entity as it outlines a selected scene entity. It has no gizmo, a
+  drag does not move it, and G, R and S do nothing to it.
 - The Inspector shows every registered component of the selected entity,
-  with the values the running game gives them. The fields are greyed out and
-  nothing edits them.
+  with the values the game gives them. The fields are greyed out and nothing
+  edits them. Delete, duplicate, copy and undo do not reach these entities.
 - When the game destroys the selected entity, nothing is selected. The
   selection never moves to an entity that takes its slot.
 - The filter box applies to the section too.
 - The section draws only the rows in view, so it stays fast with thousands of
   spawned entities.
-- Save never writes these entities. Stop builds the scene again, so the
-  section and its selection are gone after Stop. A rebuild of the scene
-  during Play clears the selection and opens every row of the section again.
+- Save never writes these entities. Every rebuild of the scene, which Undo,
+  Play and Stop cause, clears the selection of the section and opens every
+  row again. After Stop the section lists what the game generates in edit
+  mode.
 
-In edit mode the Hierarchy has no Runtime section. A game that makes all of
-its entities in code shows a hint to press Play there.
+Passes a game adds to the render graph with `ctx.gfx.addToGraph` in `create`
+or `sceneLoaded` draw in the Scene view and the Game view in edit mode, each
+view with its own history. The graph file does not get them. Depth of field
+and auto exposure follow the settings of a `Camera3D`, so they show in the
+Game view and not in the Scene view, which has its own camera.
 
 ## The Assets panel
 
@@ -761,7 +774,7 @@ editor closes.
   tick.
 - Stop builds the scene again from that copy, so nothing the game did stays.
 - The Hierarchy lists the entities the game spawns in code. See
-  [Runtime entities](#runtime-entities).
+  [Generated and runtime entities](#generated-and-runtime-entities).
 - Edits and saving are off while the game runs. The tool buttons of the
   toolbar and the Tile Palette are greyed out, and the tool keys do nothing,
   so the tool that was on at Play is on after Stop.

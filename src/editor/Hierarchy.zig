@@ -102,6 +102,7 @@ runtime_rows_len: usize = 0,
 runtime_total: usize = 0,
 runtime_drawn: usize = 0,
 runtime_open: bool = true,
+runtime_title: enum { generated, runtime } = .runtime,
 icon_ids: [icon_components.len]?u16 = @splat(null),
 scroll_to: ?u32 = null,
 renaming: ?u32 = null,
@@ -260,7 +261,7 @@ fn drawTree(h: *Hierarchy, ed: *Editor) void {
     const items = ed.items.items;
     const n = items.len;
     if (n == 0) {
-        if (doc.mode == .edit) ig.textColoredf(dim, "No entities with a scene id. Play lists the entities the game spawns.", .{});
+        if (doc.mode == .edit) ig.textColoredf(dim, "No entities with a scene id, and the game generated none. Play lists the entities the game spawns while it runs.", .{});
         return;
     }
     const gpa = ed.gpa;
@@ -544,7 +545,8 @@ fn drawRuntime(h: *Hierarchy, ed: *Editor, entities: []const Entity) void {
     const doc = &ed.doc;
     const gpa = ed.gpa;
     var hb: [48]u8 = undefined;
-    h.runtime_open = c.igCollapsingHeader(ig.labelf(&hb, "Runtime ({d})###runtime", .{entities.len}).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
+    h.runtime_title = if (doc.editable()) .generated else .runtime;
+    h.runtime_open = c.igCollapsingHeader(ig.labelf(&hb, "{s} ({d})###runtime", .{ if (h.runtime_title == .generated) "Generated" else "Runtime", entities.len }).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
     if (c.igIsItemHovered(0)) c.igSetTooltip("The entities the game made that the scene does not hold. They are read-only and never saved.");
     if (!h.runtime_open) return;
     defer c.igEndChild();
