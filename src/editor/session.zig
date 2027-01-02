@@ -270,6 +270,21 @@ pub const Session = struct {
         return .{ p.pos.x * k, p.pos.y * k, p.size.x * k, p.size.y * k };
     }
 
+    /// Turns the camera preview of the Scene view on or off. `camera` is the scene id of the camera it shows,
+    /// or null for the camera the game shows.
+    pub fn setPreview(s: Session, o: struct { on: bool, camera: ?u32 = null }) void {
+        s.ed.camera_preview.on = o.on;
+        s.ed.camera_preview.pick = o.camera;
+    }
+
+    /// Where the Scene view drew the picture of the camera preview last frame, without the bars around it, in
+    /// window pixels (x, y, w, h). Null while the Scene view shows the editor camera.
+    pub fn previewRect(s: Session) ?[4]f32 {
+        const shown = s.ed.camera_preview.shown orelse return null;
+        const k = s.ed.dpi();
+        return .{ shown.pos.x * k, shown.pos.y * k, shown.size.x * k, shown.size.y * k };
+    }
+
     pub fn setCamera3(s: Session, cam: cam3.Cam) void {
         s.ed.view3d.cam_move.finish(&s.ed.view3d.cam);
         s.ed.view3d.cam = cam;
@@ -287,6 +302,12 @@ pub const Session = struct {
     pub fn showSceneOverlays(s: Session, o: struct { on: bool }) void {
         s.ed.show_grid = o.on;
         s.ed.show_outlines = o.on;
+    }
+
+    /// Shows or hides what the 3D Scene view draws over the picture for lights, cameras, fog volumes, decals,
+    /// probes and empty entities.
+    pub fn showSceneIcons(s: Session, o: struct { on: bool }) void {
+        s.ed.show_icons = o.on;
     }
 
     /// The Scene and Game views stop asking for a picture, as if they were tabs behind another panel.

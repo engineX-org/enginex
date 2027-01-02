@@ -33,6 +33,7 @@ const Transform3D = pose.Transform3D;
 const Global = pose.GlobalTransform3D;
 const tr = @import("../transform.zig");
 const Body3D = comps.Body3D;
+const BodyKind = comps.BodyKind;
 const CharacterState3D = comps.CharacterState3D;
 const Physics3D = world_mod.Physics3D;
 const gpa = std.heap.c_allocator;
@@ -103,6 +104,7 @@ pub fn Pipeline(Layer: type) type {
             const z = prof.zone("physics3d.sync");
             defer z.end();
             const p = resourceOf(w);
+            const edit = w.editing();
 
             // A body whose collider was removed has no shape to keep.
             const q_orphan = w.query(.{ *Body3D, ecs.Without(Collider) });
@@ -131,7 +133,7 @@ pub fn Pipeline(Layer: type) type {
                     }
                     if (b.rt.alive or b.rt.failed) continue;
                     const at: Transform3D = if (w.has(tr.ChildOf, e)) (tr.computeWorld3D(w, e) orelse Global.of(t)).local() else if (gs.len > 0) gs[i].local() else t;
-                    if (b.kind == .dynamic or b.kind == .character) {
+                    if (!edit and (b.kind == .dynamic or b.kind == .character)) {
                         if (pose.hasSimulatedAncestor(w, Body3D, e)) detach.append(gpa, e) catch @panic("physics3d: out of memory");
                     }
                     createOne(.{ .w = w, .p = p, .e = e, .t = at, .b = b, .c = c });
@@ -151,7 +153,7 @@ pub fn Pipeline(Layer: type) type {
             while (it_sync.next()) |ch| {
                 const gs = ch.slice(Global);
                 const cs = ch.slice(tr.ChildOf);
-                for (ch.slice(Transform3D), ch.slice(Body3D), 0..) |t, *b, i| syncOne(p, if (gs.len > 0) gs[i].local() else t, b, cs.len > 0 and !cs[i].parent.isNull());
+                for (ch.slice(Transform3D), ch.slice(Body3D), 0..) |t, *b, i| syncOne(.{ .p = p, .t = if (gs.len > 0) gs[i].local() else t, .b = b, .parented = cs.len > 0 and !cs[i].parent.isNull(), .edit = edit });
             }
         }
 
@@ -241,12 +243,16 @@ inline fn movedFrom(t: Transform3D, rt: anytype, parented: bool) bool {
 }
 
 /// `t` is the world transform of the body.
-fn syncOne(p: *Physics3D, t: Transform3D, b: *Body3D, parented: bool) void {
+fn syncOne(o: struct { p: *Physics3D, t: Transform3D, b: *Body3D, parented: bool, edit: bool }) void {
+    const p = o.p;
+    const t = o.t;
+    const b = o.b;
     const rt = &b.rt;
     if (!rt.alive) return;
-    switch (b.kind) {
+    const kind: BodyKind = if (o.edit and b.kind == .kinematic) .static else b.kind;
+    switch (kind) {
         .static, .dynamic => {
-            if (rt.teleport or movedFrom(t, rt, parented)) {
+            if (rt.teleport or movedFrom(t, rt, o.parented)) {
                 const pos = v3(t.pos);
                 const rot = q4(t.rot);
                 jc.JPH_BodyInterface_SetPositionAndRotation(p.body_if_nolock, rt.body, &pos, &rot, jc.JPH_Activation_Activate);
@@ -278,7 +284,15 @@ fn syncOne(p: *Physics3D, t: Transform3D, b: *Body3D, parented: bool) void {
             rt.teleport = false;
             rt.moving = false;
         },
-        .character => {},
+        .character => if (o.edit and movedFrom(t, rt, o.parented)) {
+            const ch: *jc.JPH_CharacterVirtual = @ptrCast(@alignCast(rt.character.?));
+            const pos = v3(t.pos);
+            const rot = q4(t.rot);
+            jc.JPH_CharacterVirtual_SetPosition(ch, &pos);
+            jc.JPH_CharacterVirtual_SetRotation(ch, &rot);
+            rt.last_pos = t.pos;
+            rt.last_rot = t.rot;
+        },
     }
 }
 

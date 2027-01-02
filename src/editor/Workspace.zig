@@ -23,6 +23,7 @@ const TabState = struct {
     selection: []const u32 = &.{},
     cam2: ?Cam2 = null,
     cam3: ?Cam3 = null,
+    preview_camera: ?u32 = null,
 };
 
 const Folded = struct { path: []const u8, closed: []const u32 };
@@ -68,6 +69,7 @@ pub fn save(ws: *Workspace, ed: *Editor) void {
             .selection = d.tabSelection(i),
             .cam2 = if (cam2d) |cam| .{ .center = .{ cam.center.x, cam.center.y }, .zoom = cam.zoom } else null,
             .cam3 = if (cam3d) |cam| .{ .eye = .{ cam.eye.x, cam.eye.y, cam.eye.z }, .yaw = cam.yaw, .pitch = cam.pitch, .dist = cam.dist, .speed = cam.speed } else null,
+            .preview_camera = if (active) ed.camera_preview.pick else if (i < ed.tabs.picks.items.len) ed.tabs.picks.items[i] else null,
         };
     }
     var closed: std.ArrayList([]const u8) = .empty;
@@ -147,6 +149,7 @@ pub fn restore(ws: *Workspace, ed: *Editor) void {
             kept.append(arena, sid) catch return ed.console.err("session: out of memory, not restored", .{});
         }
         ed.report("select", d.selectMany(.{ .ids = kept.items }));
+        ed.camera_preview.pick = t.preview_camera;
         if (t.cam2) |cam| if (cam.zoom > 0) {
             ed.viewport.cam_move.cancel();
             ed.viewport.cam = .{ .center = .{ .x = cam.center[0], .y = cam.center[1] }, .zoom = cam.zoom };

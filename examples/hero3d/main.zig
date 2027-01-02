@@ -6,6 +6,7 @@
 //!   zig build hero3d -- [--assets=<folder>] [--res=1600x900] [--scale=1] [--view=orbit|fp] [--graph=<file>]
 //!   zig build hero3d -- --editor [--debug-draw]          (the scene editor on hero3d.scene; --debug-draw shows the wolf's route and ranges in the Scene view)
 //!   zig build hero3d -- --editor --editor-nav-check     (window and GPU: Bake navigation in the editor, sent to zig-out/nav_bake, writes the bytes of the committed hero3d.navmesh; the Scene view shows the mesh and the wolf's path, the Game view neither; `--editor-nav-shots=<dir>` keeps the pictures)
+//!   zig build hero3d -- --editor --editor-preview-check (window and GPU: with Preview on, the Scene view shows the picture of the picked camera, which for the orbit camera is the Game view's picture; `--editor-preview-shots=<dir>` keeps the pictures)
 //!   zig build hero3d-nav-bake                            (bakes the level to assets/3d/hero3d.navmesh; `--headless --nav-bake[=<file>]` does the same)
 //!   zig build hero3d -- --headless --autopilot --seed=1 [--ticks=1800] [--workers=N]   (prints a trace)
 //!   zig build hero3d -- --headless --autopilot --seed=1 --tick-hash=file   (the file gets a line of subsystem hashes per tick)
@@ -24,6 +25,7 @@ const std = @import("std");
 const ecs = e.ecs;
 const gfx = e.gfx;
 const editor_nav_check = @import("editor_nav_check.zig");
+const editor_preview_check = @import("editor_preview_check.zig");
 const shadow_bias_check = @import("shadow_bias_check.zig");
 const prof = e.profiler;
 const m = e.math;
@@ -93,6 +95,8 @@ const Game = struct {
 
         editor_nav_check: bool = false,
         editor_nav_shots: ?[:0]const u8 = null,
+        editor_preview_check: bool = false,
+        editor_preview_shots: ?[:0]const u8 = null,
         editor_shots: ?[:0]const u8 = null,
         editor_select: u32 = 9,
         editor_light: u32 = 25,
@@ -123,6 +127,7 @@ const Game = struct {
     show_trace: bool = false,
     opt_debug_draw: bool = false,
     editor_nav: editor_nav_check.Check = .{},
+    editor_preview: ?editor_preview_check.Check = null,
     trace_buf: std.Io.Writer.Allocating,
     tick_hash_path: ?[:0]const u8 = null,
     tick_hash_buf: std.Io.Writer.Allocating,
@@ -193,6 +198,7 @@ const Game = struct {
             g.ap.?.full_state = true;
         };
         if (f.editor_nav_shots) |dir| g.editor_nav.dir = dir;
+        if (f.editor_preview_check) g.editor_preview = .{ .dir = f.editor_preview_shots orelse "zig-out" };
         if (headless) {
             g.sim.world.update(0);
             c3.snap(&g.sim.world);
@@ -331,7 +337,7 @@ const Game = struct {
         o.scene_path = "hero3d.scene";
         o.new_entity_components = &.{"Transform3D"};
         o.grid = 1;
-        o.script = if (f.editor_nav_check) .from_game else .none;
+        o.script = if (f.editor_nav_check or f.editor_preview_check) .from_game else .none;
         o.script3 = if (f.editor_shots) |dir| .{
             .dir = dir,
             .select = f.editor_select,
@@ -341,6 +347,7 @@ const Game = struct {
     }
 
     pub fn editorScript(g: *Game) ?e.editor.ScriptHook {
+        if (g.editor_preview) |*check| return check.hook();
         return g.editor_nav.hook();
     }
 

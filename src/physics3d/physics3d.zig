@@ -159,8 +159,8 @@ pub fn install(w: *ecs.World, cfg: anytype) void {
     // The world transforms are brought up to date before the bodies read them, and again after the
     // step, so what draws and what follows (children, cameras) sees where the bodies ended up.
     w.addSystemIn(.post_update, .physics, "physics3d.propagateBefore", tr.propagateSystem3D);
-    w.addSystemIn(.post_update, .physics, "physics3d.syncBodies", P.syncBodies);
-    w.addSystemIn(.post_update, .physics, "physics3d.syncTerrains", P.syncTerrains);
+    w.addSystemWith(.post_update, .{ .set = .physics, .name = "physics3d.syncBodies", .edit = true }, P.syncBodies);
+    w.addSystemWith(.post_update, .{ .set = .physics, .name = "physics3d.syncTerrains", .edit = true }, P.syncTerrains);
     w.addSystemIn(.post_update, .physics, "physics3d.moveCharacters", systems.moveCharacters);
     w.addSystemIn(.post_update, .physics, "physics3d.driveKinematics", systems.driveKinematics);
     w.addSystemIn(.post_update, .physics, "physics3d.stepWorld", systems.stepWorld);

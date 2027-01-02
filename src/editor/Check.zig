@@ -327,7 +327,7 @@ fn ready(ck: *Check, e: *Editor) void {
             const b = scene3.ownBounds(&e.doc, it.e) orelse continue;
             for (0..8) |i| {
                 const corner = m3.Vec3{ .x = if (i & 1 == 0) b.min.x else b.max.x, .y = if (i & 2 == 0) b.min.y else b.max.y, .z = if (i & 4 == 0) b.min.z else b.max.z };
-                const at = e.view3d.screenPos(e, corner) orelse return ck.fail("the first view has entity {d} behind the camera", .{it.sid});
+                const at = e.view3d.screenPos(corner) orelse return ck.fail("the first view has entity {d} behind the camera", .{it.sid});
                 lo = ig.v2(@min(lo.x, at.x), @min(lo.y, at.y));
                 hi = ig.v2(@max(hi.x, at.x), @max(hi.y, at.y));
             }
@@ -576,7 +576,7 @@ fn unreadPicture(ck: *Check, e: *Editor) void {
     }
     const w = d.world();
     const gone = d.entity(ck.usid + 1) orelse return ck.fail("the placeholder is gone", .{});
-    const mark: ?ig.ImVec2 = if (e.is3d) (if (comptime profile.has3d) (if (scene3.worldOf(w, gone)) |g| e.view3d.screenPos(e, g.pos) else null) else null) else if (w.get(transform.Transform2D, gone)) |t| e.viewport.scene.toScreen(e.viewport.cam, t.pos) else null;
+    const mark: ?ig.ImVec2 = if (e.is3d) (if (comptime profile.has3d) (if (scene3.worldOf(w, gone)) |g| e.view3d.screenPos(g.pos) else null) else null) else if (w.get(transform.Transform2D, gone)) |t| e.viewport.scene.toScreen(e.viewport.cam, t.pos) else null;
     if (mark) |at| {
         const half = Viewport.placeholder_half + 2;
         const n = unreadPixels(img, k, .{ at.x - half, at.y - half, 2 * half, 2 * half });
@@ -1123,7 +1123,7 @@ fn ikOn(ck: *Check, e: *Editor) void {
         foot_r.pos.add(m3.Vec3.up.scale(ik_ray_up)),
     };
     for (&ck.imarks, points) |*mk, p| {
-        mk.at = e.view3d.screenPos(e, p) orelse return ck.fail("{s} is behind the camera", .{mk.name});
+        mk.at = e.view3d.screenPos(p) orelse return ck.fail("{s} is behind the camera", .{mk.name});
         const s = e.viewport.scene;
         if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return ck.fail("{s} is outside the Scene view", .{mk.name});
     }
@@ -1253,7 +1253,7 @@ fn boneOn(ck: *Check, e: *Editor) void {
     if (e.bonemap_editor.shown.markers != e.bonemap_editor.shown.mapped or e.bonemap_editor.shown.mapped == 0) return ck.fail("the overlay drew {d} markers for {d} mapped roles", .{ e.bonemap_editor.shown.markers, e.bonemap_editor.shown.mapped });
     for (&ck.bmarks) |*mk| {
         const p = e.bonemap_editor.jointWorld(d, mk.role) orelse return ck.fail("{s} has no place in the world", .{mk.name});
-        mk.at = e.view3d.screenPos(e, p) orelse return ck.fail("{s} is behind the camera", .{mk.name});
+        mk.at = e.view3d.screenPos(p) orelse return ck.fail("{s} is behind the camera", .{mk.name});
         const s = e.viewport.scene;
         if (mk.at.x < s.pos.x + 8 or mk.at.y < s.pos.y + 8 or mk.at.x > s.pos.x + s.size.x - 8 or mk.at.y > s.pos.y + s.size.y - 8) return ck.fail("{s} is outside the Scene view", .{mk.name});
     }

@@ -1304,9 +1304,15 @@ pub const Map = struct {
         }
         for (0..gfx.max_views) |slot| {
             const req = o.gx.viewRequest(@intCast(slot));
-            if (req.zoom_px <= 0 or !req.draw or req.w <= 0 or req.h <= 0) continue;
-            const half = v2(@floatFromInt(req.w), @floatFromInt(req.h)).scale(0.5 / req.zoom_px);
-            if (n < views.len) views[n] = .{ .pos = req.center.sub(half), .size = half.scale(2) };
+            if (!req.draw or req.w <= 0 or req.h <= 0) continue;
+            const own: ?Rect = if (req.zoom_px > 0) blk: {
+                const half = v2(@floatFromInt(req.w), @floatFromInt(req.h)).scale(0.5 / req.zoom_px);
+                break :blk .{ .pos = req.center.sub(half), .size = half.scale(2) };
+            } else if (req.view2d) |view| blk: {
+                const half = canvas.scale(0.5 / @max(view.zoom, 1e-6));
+                break :blk .{ .pos = view.center.sub(half), .size = half.scale(2) };
+            } else null;
+            if (n < views.len) views[n] = own orelse continue;
             n += 1;
         }
         for (views[0..@min(n, views.len)]) |vr| {

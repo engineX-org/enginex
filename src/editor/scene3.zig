@@ -58,7 +58,7 @@ pub fn worldMatrix(w: *ecs.World, e: Entity) ?Mat4 {
 
 /// Where `e` sits in the world, from the local transforms up the chain.
 pub fn worldOf(w: *ecs.World, e: Entity) ?tr.GlobalTransform3D {
-    return tr.computeWorld3D(w, e);
+    return camera3d.rigPose(w, e) orelse tr.computeWorld3D(w, e);
 }
 
 /// The world transform of the parent of `e`, or the identity for a root.

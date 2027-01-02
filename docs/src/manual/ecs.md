@@ -182,15 +182,21 @@ What an edit system can rely on:
   resource the game inserted in `install` or `create`.
 - `ecs.Time` with a `dt` of 0. `real_dt` is the time of the editor's frame.
 - The resource `ecs.EditMode`, whose `on` is true in the edit update and
-  false in a tick of the running game.
+  false in a tick of the running game. `world.editing()` is also true in a
+  `world.update` while the editor has the scene in edit mode, which a game
+  that makes its own world runs when it ticks the world it builds.
+- The 3D physics bodies of the scene's colliders stand where their entities
+  are, so a ray cast or a shape cast meets them. Nothing is simulated.
+- The cameras show the scene from where their rigs put them. A rig does not
+  write its camera's transform.
 - The models of `Mesh3D` entities it spawns are loaded, because the
   renderer's own model loading is an edit system.
 
 What it cannot rely on:
 
-- Physics, animation, navigation, cameras, timers, rules and scripts. They do
-  not run in edit mode, so a ray cast, a collision event or an animated pose
-  is not there. Read the scene's own data, such as a terrain's heights.
+- The physics step, 2D physics, animation, navigation, timers, rules and
+  scripts. They do not run in edit mode, so a collision event or an animated
+  pose is not there. Read the scene's own data, such as a terrain's heights.
 - Being called once. It runs every frame and again after every rebuild of
   the scene, so it checks what it made before it makes it again. A slow edit
   system slows the editor.

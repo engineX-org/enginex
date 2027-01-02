@@ -108,6 +108,9 @@ pub const GizmoFollower = struct {
 pub const View3Frame = struct {
     view: m3.Mat4 = m3.Mat4.identity,
     proj: m3.Mat4 = m3.Mat4.identity,
+    /// The picture in window points: the panel, or the part of it a camera preview fills.
+    pos: ig.ImVec2 = .{ .x = 0, .y = 0 },
+    size: ig.ImVec2 = .{ .x = 1, .y = 1 },
 };
 
 /// The window the Game view shows the game in. The view fits the game's canvas to it with the game's

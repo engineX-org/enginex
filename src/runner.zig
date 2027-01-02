@@ -586,6 +586,7 @@ fn Runner(G: type) type {
                 .materials = &.{},
                 .editor = null,
             };
+            r.run.link.editing = o.mode == .editor;
             r.run.link.debug = &r.run.debug;
             r.run.link.gfx = gx;
             r.run.link.assets = loaded;

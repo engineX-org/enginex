@@ -1,7 +1,11 @@
 const app = @import("app.zig");
+const camera2d = @import("camera2d/camera2d.zig");
+const camera3d = if (profile.has3d) @import("camera3d.zig") else struct {};
 const Console = @import("editor/console.zig").Console;
 const doc_mod = @import("editor/doc.zig");
 const fileio = @import("fileio.zig");
+const math3d = @import("math3d.zig");
+const profile = @import("profile.zig");
 const runner_editor = @import("runner_editor.zig");
 const scene = @import("scene/scene.zig");
 const std = @import("std");
@@ -17,9 +21,19 @@ const Game = struct {
     unload_all: bool = false,
     change_on_load: ?[]const u8 = null,
     loads: u32 = 0,
+    snap_on_load: bool = false,
+    snap3_on_load: bool = false,
 
     pub fn sceneLoaded(g: *Game, ctx: *app.Ctx) void {
         g.loads += 1;
+        if (g.snap_on_load) {
+            camera2d.install(ctx.world, .{});
+            camera2d.snap(ctx.world);
+        }
+        if (profile.has3d and g.snap3_on_load) {
+            camera3d.install(ctx.world);
+            camera3d.snap(ctx.world);
+        }
         if (g.change_on_load) |p| _ = ctx.scenes.change(p, .{}) catch |err| std.debug.panic("change {s}: {s}", .{ p, @errorName(err) });
     }
 
@@ -44,6 +58,18 @@ const options: app.Options = .{
         .{ .path = "scenes/one.scene", .bytes = sceneText("one", "1") },
         .{ .path = "scenes/two.scene", .bytes = sceneText("two", "2") },
         .{ .path = "scenes/hud.scene", .bytes = sceneText("hud", "3") },
+        .{ .path = "scenes/follow.scene", .bytes =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "hero", .components = .{ .Transform2D = .{ .pos = .{ 100, 50 } } } },
+        \\    .{ .id = 2, .name = "cam", .components = .{ .Transform2D = .{ .pos = .{ 5, 6 } }, .Camera2D = .{}, .CameraFollow2D = .{ .target = 1 } } },
+        \\} }
+        },
+        .{ .path = "scenes/orbit.scene", .bytes =
+        \\.{ .version = 1, .entities = .{
+        \\    .{ .id = 1, .name = "hero", .components = .{ .Transform3D = .{ .pos = .{ 2, 0, 1 } } } },
+        \\    .{ .id = 2, .name = "cam", .components = .{ .Transform3D = .{ .pos = .{ 9, 8, 7 } }, .Camera3D = .{}, .ThirdPersonOrbit = .{ .target = 1, .distance = 5 } } },
+        \\} }
+        },
         .{ .path = "prefabs/rock.scene", .bytes = ".{ .version = 1, .components = .{ .Transform2D = .{ .pos = .{ 4, 0 } } } }" },
     },
     .assets = false,
@@ -251,4 +277,56 @@ test "editor: in Play a tick that changes ctx.scenes is followed by one sceneLoa
     s.doc.stop();
     try std.testing.expectEqual(at_play + 2, s.h.game.loads);
     try s.expectPaths(&.{"scenes/one.scene"});
+}
+
+test "editor: a game that snaps its cameras in sceneLoaded leaves a following camera's Transform2D as the scene holds it in an edit rebuild and in the saved file, and the rebuild that starts Play places the camera where rigPose said" {
+    const s = try Rig.create(.{ .gpa = gpa });
+    defer s.destroy();
+    s.h.game.snap_on_load = true;
+    _ = try s.doc.openTab("scenes/follow.scene");
+    const held = transform.Transform2D{ .pos = .{ .x = 5, .y = 6 } };
+    try std.testing.expectEqual(held.pos, s.h.ctx.world.get(transform.Transform2D, s.doc.entity(2).?).?.pos);
+    const placed = camera2d.rigPose(s.h.ctx.world, s.doc.entity(2).?).?;
+    try std.testing.expect(placed.dist(held.pos) > 50);
+
+    try s.doc.rebuild();
+    try std.testing.expectEqual(held.pos, s.h.ctx.world.get(transform.Transform2D, s.doc.entity(2).?).?.pos);
+    _ = try s.doc.createEntity(.{ .name = "added" });
+    try s.doc.save();
+    const saved = try s.scratch.read("scenes/follow.scene");
+    defer fileio.alloc.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, ".pos = .{ 5, 6 }") != null);
+
+    try s.doc.play();
+    try std.testing.expectEqual(placed, s.h.ctx.world.get(transform.Transform2D, s.doc.entity(2).?).?.pos);
+    s.doc.stop();
+    try std.testing.expectEqual(held.pos, s.h.ctx.world.get(transform.Transform2D, s.doc.entity(2).?).?.pos);
+}
+
+test "editor: a game that snaps its cameras in sceneLoaded leaves an orbit camera's Transform3D as the scene holds it in an edit rebuild and in the saved file, and the rebuild that starts Play places the camera where rigPose said" {
+    if (comptime !profile.has3d) return error.SkipZigTest;
+    const s = try Rig.create(.{ .gpa = gpa });
+    defer s.destroy();
+    s.h.game.snap3_on_load = true;
+    _ = try s.doc.openTab("scenes/orbit.scene");
+    const held = math3d.Vec3{ .x = 9, .y = 8, .z = 7 };
+    const w = s.h.ctx.world;
+    try std.testing.expectEqual(held, w.get(transform.Transform3D, s.doc.entity(2).?).?.pos);
+    const placed = camera3d.rigPose(w, s.doc.entity(2).?).?;
+    try std.testing.expect(placed.pos.sub(held).length() > 5);
+    try std.testing.expectApproxEqAbs(placed.pos.x, camera3d.current(w).pos.x, 1e-5);
+
+    try s.doc.rebuild();
+    try std.testing.expectEqual(held, s.h.ctx.world.get(transform.Transform3D, s.doc.entity(2).?).?.pos);
+    _ = try s.doc.createEntity(.{ .name = "added" });
+    try s.doc.save();
+    const saved = try s.scratch.read("scenes/orbit.scene");
+    defer fileio.alloc.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, ".pos = .{ 9, 8, 7 }") != null);
+
+    try s.doc.play();
+    const played = s.h.ctx.world.get(transform.Transform3D, s.doc.entity(2).?).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 0), played.pos.sub(placed.pos).length(), 1e-4);
+    s.doc.stop();
+    try std.testing.expectEqual(held, s.h.ctx.world.get(transform.Transform3D, s.doc.entity(2).?).?.pos);
 }

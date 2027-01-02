@@ -982,6 +982,16 @@ pub fn add(b: *std.Build, o: Options) void {
         test_hero3d_editor_nav.dependOn(&r.step);
     }
 
+    const test_hero3d_editor_preview = b.step("test-hero3d-editor-preview", "Editor check of the camera preview on hero3d: with Preview on the Scene view shows the picture of the picked camera, which for the orbit camera is the Game view's picture, and with Preview off the editor camera's again (window and GPU)");
+    if (opt_editor) {
+        const r = b.addRunArtifact(hero3d.exe);
+        r.setCwd(b.path("."));
+        r.addArgs(&.{ "--editor", "--editor-preview-check" });
+        r.has_side_effects = true;
+        r.expectExitCode(0);
+        test_hero3d_editor_preview.dependOn(&r.step);
+    }
+
     const test_checks3d = b.step("test-checks3d", "Every rendered check of checks/3d (window and GPU)");
     const test_checks3d_editor = b.step("test-checks3d-editor", "The editor checks of checks/3d (window and GPU)");
     for (checks3d_manifest.checks) |c| {
@@ -1462,7 +1472,7 @@ pub fn add(b: *std.Build, o: Options) void {
         test_hero3d_render.dependOn(&drawn.step);
     }
     const test_rendered = b.step("test-rendered", "The rendered checks that CI runs on a machine with a GPU (Vulkan offscreen by default, OpenGL in windows with -Dbackend=gl)");
-    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_sprite2d_editor, test_tiles2d, test_tiles2d_editor, test_hud, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
+    for ([_]*std.Build.Step{ test_2d, test_3d, test_checks3d, test_checks3d_editor, test_hero3d_render, test_hero3d_shadow_bias, test_hero3d_editor_nav, test_hero3d_editor_preview, test_anim3d, test_anim3d_face, test_anim3d_editor, test_anim3d_retarget, test_culling2d, test_lights2d, test_mesh2d, test_mesh2d_smaa, test_mesh2d_aa_add, test_sprite2d, test_sprite2d_editor, test_tiles2d, test_tiles2d_editor, test_hud, test_particles2d, test_skel2d_render, test_skel2d_editor, test_nav2d_editor, test_courier_render, test_courier_editor, test_determinism }) |step| {
         test_rendered.dependOn(step);
     }
     requireRenderedChecksInTestRendered(b, test_rendered);

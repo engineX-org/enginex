@@ -51,6 +51,7 @@ pub const RunLink = struct {
     /// The renderer of the run, which `gfx.Gfx.of` gives to the worlds of this link. Null when nothing draws them.
     gfx: ?*gfx.Gfx = null,
     assets: ?*Assets = null,
+    editing: bool = false,
 
     pub fn deinit(l: *RunLink) void {
         for (l.worlds.items) |w| w.link = null;
@@ -958,6 +959,15 @@ pub const World = struct {
         now.* = .{ .dt = game_dt, .real_dt = real_dt, .elapsed = now.elapsed + game_dt, .real_elapsed = now.real_elapsed + real_dt, .paused = w.paused };
         inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), game_dt);
         for (w.event_queues.items, w.event_ends.items) |q, end| end(q);
+    }
+
+    /// Whether the editor has the scene of this world in edit mode: in `updateEdit`, and in an `update` of a world
+    /// whose run is being edited (`RunLink.editing`), which a game runs when it ticks the world it builds for the
+    /// editor. A system that writes a component a scene holds, such as a camera rig, leaves it as it is while
+    /// this is true, so `save` writes the scene's own value.
+    pub fn editing(w: *World) bool {
+        if (w.resource(EditMode).?.on) return true;
+        return if (w.link) |link| link.editing else false;
     }
 
     /// The update of the editor's edit mode: runs every phase in order with a sync point after each, but only the

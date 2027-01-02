@@ -319,7 +319,7 @@ pub const Harness = struct {
         h.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
         h.loaded = try RunAssets.create(.{ .gpa = alloc });
         h.loaded.files.setRoot(if (o.scratch_assets) source_dir else o.asset_root);
-        h.game.link = .{ .gpa = alloc, .gfx = h.gx, .assets = h.loaded };
+        h.game.link = .{ .gpa = alloc, .gfx = h.gx, .assets = h.loaded, .editing = true };
         h.game.prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &h.game.reg, .source = h.game.ownSource() });
         try h.game.load(o.text);
         h.ed = try Editor.create(.{ .gpa = alloc, .config = .{
@@ -351,8 +351,7 @@ pub const Harness = struct {
         h.ed.scatter.deinit(alloc);
         h.ed.paste_sources.sids.deinit(alloc);
         h.ed.items.deinit(alloc);
-        h.ed.tabs.cams.deinit(alloc);
-        h.ed.tabs.cams3.deinit(alloc);
+        h.ed.tabs.deinit(alloc);
         h.game.destroy();
         h.gx.destroy();
         h.game.prefabs.deinit();
@@ -472,7 +471,7 @@ pub const Harness = struct {
 
     /// Where world point `p` is in the window now.
     pub fn screen(h: *Harness, p: Vec3) ImVec2 {
-        return h.ed.view3d.screenPos(h.ed, p).?;
+        return h.ed.view3d.screenPos(p).?;
     }
 
     /// Puts the camera where the tests expect it: in front of the cubes, close enough that a cube is
@@ -552,7 +551,7 @@ test "editor: a 3D scene opens in the 3D Scene view, framed whole, and the view 
     // Everything that has a position is inside the panel on the first view.
     for (h.ed.items.items) |it| {
         const g = h.world(it.sid);
-        const p = h.ed.view3d.screenPos(h.ed, g.pos) orelse return error.BehindTheCamera;
+        const p = h.ed.view3d.screenPos(g.pos) orelse return error.BehindTheCamera;
         try std.testing.expect(p.x > h.ed.viewport.scene.pos.x and p.x < h.ed.viewport.scene.pos.x + h.ed.viewport.scene.size.x);
         try std.testing.expect(p.y > h.ed.viewport.scene.pos.y and p.y < h.ed.viewport.scene.pos.y + h.ed.viewport.scene.size.y);
     }
@@ -584,7 +583,7 @@ test "editor: a 3D scene wider than it is tall opens with every entity's box ins
         const b = scene3.ownBounds(&h.ed.doc, it.e) orelse continue;
         for (0..8) |i| {
             const corner = Vec3.v(if (i & 1 == 0) b.min.x else b.max.x, if (i & 2 == 0) b.min.y else b.max.y, if (i & 4 == 0) b.min.z else b.max.z);
-            const p = h.ed.view3d.screenPos(h.ed, corner) orelse return error.BehindTheCamera;
+            const p = h.ed.view3d.screenPos(corner) orelse return error.BehindTheCamera;
             try std.testing.expect(p.x >= view.pos.x and p.x <= view.pos.x + view.size.x);
             try std.testing.expect(p.y >= view.pos.y and p.y <= view.pos.y + view.size.y);
         }
@@ -1021,7 +1020,7 @@ test "editor: a prefab dropped into the 3D view lands where the cursor ray meets
     h.wideCamera();
     // Over the ground, away from every object.
     const p = h.screen(Vec3.v(3, 0, 5));
-    const proj = View3d.Proj.init(h.ed.view3d.cam, h.ed.viewport.scene.pos, h.ed.viewport.scene.size);
+    const proj = View3d.Proj.init(h.ed.view3d.lens, h.ed.viewport.scene.pos, h.ed.viewport.scene.size);
     const at = h.ed.view3d.dropPoint(h.ed, proj, p);
     try expectVec(Vec3.v(3, 0, 5), at, 5e-3);
     const sid = try h.ed.doc.instantiatePrefab3("prefabs/cube.scene", at);
@@ -1460,6 +1459,369 @@ test "editor: the selected camera's frustum in the Scene view has the shape of t
         const far = (h.ed.view3d.camera_far orelse return error.NoCameraGlyph).corners;
         try expectNear(case.shape, far[1].sub(far[0]).length() / far[2].sub(far[1]).length(), 1e-3);
     }
+}
+
+const camera_scene_text =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "box a", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 0, 0, 0 } },
+    \\            .Mesh3D = .{ .mesh = "builtin:cube" },
+    \\        } },
+    \\        .{ .id = 3, .name = "side", .components = .{
+    \\            .Transform3D = .{ .pos = .{ -8, 3, 0 } },
+    \\            .Camera3D = .{},
+    \\        } },
+    \\        .{ .id = 7, .name = "ground", .components = .{
+    \\            .Transform3D = .{ .scale = .{ 20, 1, 20 } },
+    \\            .Mesh3D = .{ .mesh = "builtin:ground" },
+    \\        } },
+    \\        .{ .id = 8, .name = "front", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 1.47, 1.83, 4.04 } },
+    \\            .Camera3D = .{ .near = 0.5, .far = 90 },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+fn openCameraScene() !*Harness {
+    const h = try Harness.create(.{ .gpa = alloc, .text = camera_scene_text });
+    errdefer h.deinit();
+    var t = h.local(h.sid("front"));
+    t.rot = (cam3.Cam{ .yaw = 0.35, .pitch = -0.3 }).rot();
+    try h.ed.doc.setTransform3D(.{ .sid = h.sid("front"), .t = t, .label = "Rotate" });
+    try h.ed.doc.closeEdit();
+    h.ed.viewport.game_size = .{ .fixed = .{ .w = 800, .h = 400 } };
+    c.igNewFrame();
+    View3d.beginFrame();
+    c.igSetNextWindowPos(ig.v2(0, 0), 0);
+    c.igSetNextWindowSize(ig.v2(600, 400), 0);
+    h.ed.viewport.gameView(h.ed);
+    c.igEndFrame();
+    h.wideCamera();
+    return h;
+}
+
+fn viewOf(h: *Harness, sid: u32) camera3d.View3D {
+    return h.ed.doc.world().get(camera3d.Camera3D, h.ed.doc.entity(sid).?).?.view(h.world(sid));
+}
+
+fn expectSameView(want: camera3d.View3D, got: camera3d.View3D) !void {
+    try expectVec(want.pos, got.pos, 1e-4);
+    try expectVec(want.rot.rotate(Vec3.forward), got.rot.rotate(Vec3.forward), 1e-4);
+    try expectVec(want.rot.rotate(Vec3.up), got.rot.rotate(Vec3.up), 1e-4);
+    try expectNear(want.fov, got.fov, 1e-5);
+    try expectNear(want.near, got.near, 1e-5);
+    try expectNear(want.far, got.far, 1e-4);
+}
+
+test "editor: with Preview on the 3D Scene view is drawn from the picked camera by the game's graph, in a picture of the shape of the game's window, while a click selects a cube through that camera and a gizmo drag moves it; Preview off shows the editor camera where it was" {
+    var h = try openCameraScene();
+    defer h.deinit();
+    const front = h.sid("front");
+    const a = h.sid("box a");
+    const editor_cam = h.ed.view3d.cam;
+    try std.testing.expect(h.ed.camera_preview.shown == null);
+    try std.testing.expect(!h.gx.viewRequest(gfx.preview_view_set).draw);
+
+    h.ed.camera_preview.on = true;
+    h.settle();
+    try std.testing.expectEqual(h.sid("side"), h.ed.camera_preview.shown.?.sid);
+
+    h.ed.camera_preview.pick = front;
+    h.settle();
+    const shown = h.ed.camera_preview.shown orelse return error.NoPreview;
+    try std.testing.expectEqual(front, shown.sid);
+    const panel = h.ed.viewport.scene;
+    try expectNear(2, shown.size.x / shown.size.y, 1e-3);
+    try expectNear(panel.size.x, shown.size.x, 1e-3);
+    try expectNear(panel.pos.y + (panel.size.y - shown.size.y) * 0.5, shown.pos.y, 0.51);
+
+    const req = h.gx.viewRequest(gfx.preview_view_set);
+    try std.testing.expect(req.draw and !req.unlit);
+    try std.testing.expectEqual(@as(f32, 0), req.zoom_px);
+    try expectNear(2, @as(f32, @floatFromInt(req.w)) / @as(f32, @floatFromInt(req.h)), 0.01);
+    try expectSameView(viewOf(h, front), req.view3d.?);
+    try std.testing.expect(!h.gx.viewRequest(gfx.scene_view_set).draw);
+    try std.testing.expect(h.gx.viewRequest(gfx.game_view_set).view3d == null);
+    try std.testing.expectEqualSlices(f32, &viewOf(h, front).viewMatrix().m, &h.ed.view3d.frame.view.m);
+
+    h.click(h.cubeSpot());
+    try std.testing.expectEqual(@as(?u32, a), h.ed.doc.primary());
+    const before = h.local(a);
+    try dragAxis(h, a, Vec3.right, 70);
+    const after = h.local(a);
+    try std.testing.expect(after.pos.x - before.pos.x > 0.3);
+    try expectNear(before.pos.y, after.pos.y, 1e-4);
+    try expectNear(before.pos.z, after.pos.z, 1e-4);
+    try std.testing.expect(h.ed.camera_preview.on);
+    try std.testing.expectEqual(front, h.ed.camera_preview.shown.?.sid);
+
+    var t = h.local(front);
+    t.pos = Vec3.v(2, 2.5, 5);
+    try h.ed.doc.setTransform3D(.{ .sid = front, .t = t, .label = "Move" });
+    h.settle();
+    try expectVec(Vec3.v(2, 2.5, 5), h.gx.viewRequest(gfx.preview_view_set).view3d.?.pos, 1e-5);
+
+    h.ed.camera_preview.on = false;
+    h.settle();
+    try std.testing.expect(h.ed.camera_preview.shown == null);
+    try std.testing.expect(!h.gx.viewRequest(gfx.preview_view_set).draw);
+    const own = h.gx.viewRequest(gfx.scene_view_set);
+    try std.testing.expect(own.draw);
+    try expectVec(editor_cam.eye, own.view3d.?.pos, 0);
+    try expectVec(editor_cam.forward(), h.ed.view3d.cam.forward(), 0);
+}
+
+test "editor: the wheel and an orbit in the 3D Scene view turn Preview off and the editor camera carries on from where it was, a deleted pick goes back to the scene's first camera with a Console line, and with no camera left Preview turns off" {
+    var h = try openCameraScene();
+    defer h.deinit();
+    const front = h.sid("front");
+    h.ed.camera_preview.on = true;
+    h.ed.camera_preview.pick = front;
+    h.settle();
+    const cam0 = h.ed.view3d.cam;
+    const shown = h.ed.camera_preview.shown.?;
+    const empty = ImVec2{ .x = shown.pos.x + 400, .y = shown.pos.y + 100 };
+
+    h.mouseTo(empty);
+    c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, 3);
+    h.frame();
+    h.frame();
+    try std.testing.expect(!h.ed.camera_preview.on);
+    try std.testing.expect(h.ed.camera_preview.shown == null);
+    try expectNear(cam0.dist, h.ed.view3d.cam.dist, 0);
+    try expectVec(cam0.eye, h.gx.viewRequest(gfx.scene_view_set).view3d.?.pos, 0);
+
+    h.ed.camera_preview.on = true;
+    h.settle();
+    try std.testing.expectEqual(front, h.ed.camera_preview.shown.?.sid);
+    h.key(.{ .k = c.ImGuiMod_Alt, .down = true });
+    h.button(.{ .b = 0, .down = true });
+    h.dragTo(empty, .{ .x = empty.x + 80, .y = empty.y + 20 }, 6);
+    h.button(.{ .b = 0, .down = false });
+    h.key(.{ .k = c.ImGuiMod_Alt, .down = false });
+    try std.testing.expect(!h.ed.camera_preview.on);
+    try expectVec(cam0.pivot(), h.ed.view3d.cam.pivot(), 1e-3);
+    try std.testing.expect(h.ed.view3d.cam.eye.sub(cam0.eye).length() > 0.5);
+    try expectVec(h.ed.view3d.cam.eye, h.gx.viewRequest(gfx.scene_view_set).view3d.?.pos, 1e-5);
+
+    h.ed.camera_preview.on = true;
+    h.settle();
+    try h.ed.doc.deleteEntities(&.{front});
+    h.settle();
+    try std.testing.expect(h.ed.camera_preview.on);
+    try std.testing.expectEqual(h.sid("side"), h.ed.camera_preview.shown.?.sid);
+    try std.testing.expectEqual(@as(?u32, null), h.ed.camera_preview.pick);
+    try std.testing.expect(std.mem.find(u8, h.ed.console.at(h.ed.console.len() - 1).slice(), "the picked camera #8 is gone") != null);
+
+    try h.ed.doc.deleteEntities(&.{h.sid("side")});
+    h.settle();
+    try std.testing.expect(!h.ed.camera_preview.on);
+    try std.testing.expect(h.ed.camera_preview.shown == null);
+    try std.testing.expect(std.mem.find(u8, h.ed.console.at(h.ed.console.len() - 1).slice(), "the scene has no camera") != null);
+    try std.testing.expect(h.gx.viewRequest(gfx.scene_view_set).draw);
+}
+
+test "editor: Align to view moves the picked camera to the editor camera of the 3D Scene view as one undo step, also while Preview shows that camera" {
+    var h = try openCameraScene();
+    defer h.deinit();
+    const front = h.sid("front");
+    h.ed.camera_preview.pick = front;
+    h.ed.camera_preview.on = true;
+    h.settle();
+    const was = h.world(front);
+    const view = h.ed.view3d.cam;
+    const steps = h.ed.doc.undo_stack.items.len;
+
+    try h.ed.camera_preview.alignToView(h.ed);
+    h.settle();
+    try expectVec(view.eye, h.world(front).pos, 1e-4);
+    try expectVec(view.forward(), h.world(front).rot.rotate(Vec3.forward), 1e-4);
+    try expectVec(view.up(), h.world(front).rot.rotate(Vec3.up), 1e-4);
+    try std.testing.expectEqual(steps + 1, h.ed.doc.undo_stack.items.len);
+    try std.testing.expectEqualStrings("Align to view", h.ed.doc.undoLabel().?);
+    const req = h.gx.viewRequest(gfx.preview_view_set).view3d.?;
+    try expectVec(view.eye, req.pos, 1e-4);
+    try expectNear(0.5, req.near, 1e-6);
+    try expectVec(view.eye, h.ed.view3d.cam.eye, 0);
+
+    try h.ed.doc.undo();
+    h.settle();
+    try expectVec(was.pos, h.world(front).pos, 1e-5);
+    try expectVec(was.pos, h.gx.viewRequest(gfx.preview_view_set).view3d.?.pos, 1e-5);
+}
+
+test "editor: Frame all and Frame selection turn Preview off, and the view cube is not under the pointer while Preview is on" {
+    var h = try openCameraScene();
+    defer h.deinit();
+    const corner = ImVec2{ .x = h.ed.viewport.scene.pos.x + h.ed.viewport.scene.size.x - 8 - View3d.view_cube_px * 0.5, .y = h.ed.viewport.scene.pos.y + 8 + View3d.view_cube_px * 0.5 };
+    h.mouseTo(corner);
+    try std.testing.expect(gizmo.viewCubeHovered());
+
+    h.ed.camera_preview.on = true;
+    h.settle();
+    h.mouseTo(corner);
+    try std.testing.expect(!gizmo.viewCubeHovered());
+    h.ed.viewport.frameAll(h.ed);
+    h.settle();
+    try std.testing.expect(!h.ed.camera_preview.on);
+    for (0..20) |_| h.frame();
+    try std.testing.expect(!h.ed.view3d.cam_move.active());
+
+    h.ed.camera_preview.on = true;
+    h.ed.doc.select(h.sid("box a"));
+    h.settle();
+    try std.testing.expect(h.ed.camera_preview.on);
+    h.ed.viewport.frameSelected(h.ed);
+    h.settle();
+    try std.testing.expect(!h.ed.camera_preview.on);
+}
+
+fn sceneViewVertices(h: *Harness) c_int {
+    h.frame();
+    h.ed.fitUi();
+    return drawnVertices("Scene");
+}
+
+test "editor: while Preview is on the 3D Scene view draws no grid and no frustum, selection box or gizmo of the previewed camera, and it draws the frustum of another selected camera; with the icons off it draws no camera shape" {
+    var h = try openCameraScene();
+    defer h.deinit();
+    const front = h.sid("front");
+    h.ed.show_grid = false;
+    h.settle();
+    const plain = sceneViewVertices(h);
+    h.ed.show_grid = true;
+    try std.testing.expect(sceneViewVertices(h) > plain);
+    h.ed.show_grid = false;
+    h.ed.show_icons = false;
+    try std.testing.expect(sceneViewVertices(h) < plain);
+    h.ed.show_icons = true;
+    h.ed.doc.select(front);
+    h.settle();
+    try std.testing.expect(sceneViewVertices(h) > plain);
+    try std.testing.expect(h.ed.view3d.camera_far != null);
+
+    h.ed.doc.select(null);
+    h.ed.camera_preview.on = true;
+    h.ed.camera_preview.pick = front;
+    h.settle();
+    const previewed = sceneViewVertices(h);
+    h.ed.show_grid = true;
+    try std.testing.expectEqual(previewed, sceneViewVertices(h));
+
+    h.ed.doc.select(front);
+    h.settle();
+    try std.testing.expectEqual(previewed, sceneViewVertices(h));
+    try std.testing.expect(h.ed.view3d.camera_far == null);
+
+    h.ed.doc.select(h.sid("side"));
+    h.settle();
+    try std.testing.expect(h.ed.view3d.camera_far != null);
+    try std.testing.expect(sceneViewVertices(h) > previewed);
+}
+
+const rig_scene_text =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "box a", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 2, 0, 1 } },
+    \\            .Mesh3D = .{ .mesh = "builtin:cube" },
+    \\        } },
+    \\        .{ .id = 8, .name = "orbit", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 9, 9, 9 } },
+    \\            .Camera3D = .{},
+    \\            .ThirdPersonOrbit = .{ .target = 1, .yaw_deg = 30, .pitch_deg = 20, .distance = 5 },
+    \\        } },
+    \\        .{ .id = 9, .name = "lost", .components = .{
+    \\            .Transform3D = .{ .pos = .{ -3, 2, 4 } },
+    \\            .Camera3D = .{ .enabled = false },
+    \\            .ThirdPersonOrbit = .{},
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: in edit mode an orbit camera is previewed where its rig puts it, which is its place on the first tick of Play, and an edit of the rig moves the preview; its Transform3D keeps the scene's values, is read-only and refuses Align to view; a rig with no target shows the scene's transform and says so" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = rig_scene_text, .install = camera3d.install });
+    defer h.deinit();
+    const orbit = h.sid("orbit");
+    const lost = h.sid("lost");
+    const w = h.ed.doc.world();
+    const pivot = Vec3.v(2, 1.4, 1);
+
+    const pose = camera3d.rigPose(w, h.ed.doc.entity(orbit).?) orelse return error.NoRigPose;
+    try expectNear(5, pose.pos.sub(pivot).length(), 1e-4);
+    h.ed.camera_preview.on = true;
+    h.ed.camera_preview.pick = orbit;
+    h.settle();
+    try expectVec(pose.pos, h.gx.viewRequest(gfx.preview_view_set).view3d.?.pos, 1e-5);
+    try expectVec(pose.rot.rotate(Vec3.forward), h.gx.viewRequest(gfx.preview_view_set).view3d.?.rot.rotate(Vec3.forward), 1e-5);
+    try expectVec(Vec3.v(9, 9, 9), h.local(orbit).pos, 0);
+
+    const lines = h.ed.console.len();
+    try h.ed.doc.updateEdit(1.0 / 60.0);
+    try expectVec(pose.pos, camera3d.current(w).pos, 1e-5);
+    try expectVec(Vec3.v(9, 9, 9), h.local(orbit).pos, 0);
+    try std.testing.expectEqual(lines, h.ed.console.len());
+
+    var t = h.local(orbit);
+    t.pos = Vec3.v(1, 1, 1);
+    try std.testing.expectError(error.IsDerived, h.ed.doc.setTransform3D(.{ .sid = orbit, .t = t, .label = "Move" }));
+    try std.testing.expect(h.ed.doc.isDriven(h.ed.doc.entity(orbit).?, h.ed.doc.reg.indexOf(tr.Transform3D).?));
+    try std.testing.expect(std.mem.find(u8, h.ed.camera_preview.alignRefusal(h.ed).?, "camera rig") != null);
+    try std.testing.expectError(error.IsDerived, h.ed.camera_preview.alignToView(h.ed));
+    try expectVec(Vec3.v(9, 9, 9), h.local(orbit).pos, 0);
+
+    try h.ed.doc.setField(orbit, "ThirdPersonOrbit", "distance", @as(f32, 3));
+    h.settle();
+    try expectNear(3, h.gx.viewRequest(gfx.preview_view_set).view3d.?.pos.sub(pivot).length(), 1e-4);
+    try h.ed.doc.undo();
+    h.settle();
+
+    h.ed.camera_preview.pick = lost;
+    h.settle();
+    try std.testing.expect(camera3d.rigPose(w, h.ed.doc.entity(lost).?) == null);
+    try expectVec(Vec3.v(-3, 2, 4), h.gx.viewRequest(gfx.preview_view_set).view3d.?.pos, 1e-5);
+    var nb: [600]u8 = undefined;
+    var bad: usize = 0;
+    const notes = h.notesOf(camera3d.ThirdPersonOrbit, lost, &nb, &bad);
+    try std.testing.expectEqual(@as(usize, 1), bad);
+    try std.testing.expect(std.mem.find(u8, notes, "the rig does not place the camera") != null);
+
+    try h.ed.doc.play();
+    h.ed.doc.world().update(1.0 / 60.0);
+    const played = h.world(orbit);
+    try expectVec(pose.pos, played.pos, 1e-4);
+    try expectVec(pose.rot.rotate(Vec3.forward), played.rot.rotate(Vec3.forward), 1e-4);
+    h.ed.doc.stop();
+}
+
+test "editor: a game that is its own host and ticks each world it builds leaves an orbit camera's Transform3D as the scene holds it on the first load, in an edit rebuild and in the saved file, and the tick of the rebuild that starts Play places the camera where rigPose said" {
+    var h = try Harness.createDiskWith(.{ .text = rig_scene_text, .install = camera3d.install });
+    defer h.deinit();
+    const orbit = h.sid("orbit");
+    const held = Vec3.v(9, 9, 9);
+    try expectVec(held, h.local(orbit).pos, 0);
+    const placed = camera3d.rigPose(h.ed.doc.world(), h.ed.doc.entity(orbit).?) orelse return error.NoRigPose;
+    try std.testing.expect(placed.pos.sub(held).length() > 5);
+
+    try h.ed.doc.rebuild();
+    try expectVec(held, h.local(orbit).pos, 0);
+    _ = try h.ed.doc.createEntity(.{ .name = "added" });
+    try h.ed.doc.save();
+    const saved = try h.scratch.read("scenes/t3.scene");
+    defer fileio.alloc.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, ".pos = .{ 9, 9, 9 }") != null);
+
+    try h.ed.doc.play();
+    try expectVec(placed.pos, h.local(orbit).pos, 1e-4);
+    h.ed.doc.stop();
+    try expectVec(held, h.local(orbit).pos, 0);
 }
 
 test "editor: the Scene view draws a module's debug shapes for the edited world, the Game view does not" {
@@ -3533,7 +3895,7 @@ fn expectInView(h: *Harness, points: []const Vec3) !void {
             log.err("{any} is {d} m in front of the Scene view camera, which draws from {d} m to {d} m\n", .{ p, depth, clip.near, clip.far });
             return error.TestUnexpectedResult;
         }
-        const at = h.ed.view3d.screenPos(h.ed, p) orelse {
+        const at = h.ed.view3d.screenPos(p) orelse {
             log.err("{any} is behind the Scene view camera\n", .{p});
             return error.TestUnexpectedResult;
         };

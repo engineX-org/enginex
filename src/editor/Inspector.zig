@@ -426,7 +426,8 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     const doc = &args.ed.doc;
     const w = doc.world();
     const reloads = doc.reloads;
-    const derived = doc.isDerived(args.e, args.entry);
+    const driven = doc.isDriven(args.e, args.entry);
+    const derived = driven or doc.isDerived(args.e, args.entry);
     var origin_kind: ?scene.OriginKind = null;
     if (args.prefab_node) {
         if (scene.originOf(w, doc.refs().prefabs, args.e, args.entry, "")) |o| origin_kind = o.kind else |_| {
@@ -439,7 +440,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     c.igPushIDInt(@intCast(args.entry));
     defer c.igPopID();
     var hb: [128]u8 = undefined;
-    const suffix: []const u8 = if (derived) "  (derived)" else if (added) "  (added)" else if (overridden) "  (overridden)" else "";
+    const suffix: []const u8 = if (driven) "  (placed by the camera rig)" else if (derived) "  (derived)" else if (added) "  (added)" else if (overridden) "  (overridden)" else "";
     if (overridden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, accent);
     const open = c.igCollapsingHeader(ig.labelf(&hb, "{s}{s}###hdr", .{ args.en.name, suffix }).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
     if (overridden) c.igPopStyleColor();

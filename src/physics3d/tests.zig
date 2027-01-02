@@ -895,6 +895,84 @@ test "physics3d: an orbit camera pulls in behind a wall and eases back out when 
     _ = cam;
 }
 
+test "physics3d: in the editor's edit mode the bodies of the scene are made and follow their transforms without a step, so an orbit camera's rigPose stops at a wall where the first tick of a game puts it, and a body under a simulated parent keeps its parent" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    camera3d.install(&w);
+    p3.installCameraCollision(&w);
+    _ = spawnFloor(&w);
+    const hero = w.spawn(.{Transform3D{}});
+    const cam = w.spawn(.{
+        Transform3D{ .pos = .{ .x = 9, .y = 9, .z = 9 } },
+        camera3d.Camera3D{},
+        camera3d.ThirdPersonOrbit{ .target = hero, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = .{ .y = 1.5 }, .damping = .none },
+    });
+    const wall = spawnStatic(.{ .w = &w, .x = 0, .y = 2, .z = 3.5, .hx = 5, .hy = 2, .hz = 0.5, .layer = .world });
+    const parent = w.spawn(.{ Transform3D{ .pos = .{ .x = 20, .y = 5, .z = 0 } }, Body3D{}, Collider{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate } });
+    const kid = w.spawn(.{ Transform3D{ .pos = .{ .x = 3, .y = 0, .z = 0 } }, tr.ChildOf{ .parent = parent }, Body3D{}, Collider{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate } });
+
+    tr.propagateAll(&w);
+    w.updateEdit(dt);
+    const pivot = Vec3{ .y = 1.5 };
+    const placed = camera3d.rigPose(&w, cam).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 2.75), placed.pos.sub(pivot).length(), 0.05);
+    try std.testing.expectApproxEqAbs(@as(f32, 9), w.get(Transform3D, cam).?.pos.x, 0);
+    try std.testing.expectApproxEqAbs(placed.pos.z, camera3d.current(&w).pos.z, 1e-5);
+    try ex(@src(), w.has(tr.ChildOf, kid));
+    try std.testing.expectApproxEqAbs(@as(f32, 5), pos(&w, parent).y, 0);
+
+    w.get(Transform3D, wall).?.pos.z = 2.5;
+    tr.propagateAll(&w);
+    w.updateEdit(dt);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.75), camera3d.rigPose(&w, cam).?.pos.sub(pivot).length(), 0.05);
+
+    const edited = camera3d.rigPose(&w, cam).?.pos;
+    w.update(dt);
+    try std.testing.expectApproxEqAbs(edited.z, w.get(Transform3D, cam).?.pos.z, 0.02);
+    try std.testing.expectApproxEqAbs(edited.y, w.get(Transform3D, cam).?.pos.y, 0.02);
+}
+
+test "physics3d: in the editor's edit mode a kinematic body and a character body follow a move of their entity, so an orbit camera's rigPose stops at them where they stand now and not where they were made" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    camera3d.install(&w);
+    p3.installCameraCollision(&w);
+    const target = w.spawn(.{Transform3D{}});
+    const cam = w.spawn(.{
+        Transform3D{},
+        camera3d.Camera3D{},
+        camera3d.ThirdPersonOrbit{ .target = target, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = .{ .y = 1.5 }, .damping = .none },
+    });
+    const door = w.spawn(.{
+        Transform3D{ .pos = .{ .x = 30, .y = 2, .z = 0 } },
+        Body3D{ .kind = .kinematic },
+        Collider{ .shape = .{ .box = .{ .x = 5, .y = 2, .z = 0.5 } }, .layer = .world },
+    });
+    const guard = spawnHero(&w, -30, 0, 0);
+    const pivot = Vec3{ .y = 1.5 };
+
+    tr.propagateAll(&w);
+    w.updateEdit(dt);
+    try std.testing.expectApproxEqAbs(@as(f32, 6), camera3d.rigPose(&w, cam).?.pos.sub(pivot).length(), 1e-3);
+
+    w.get(Transform3D, door).?.pos = .{ .x = 0, .y = 2, .z = 3.5 };
+    tr.propagateAll(&w);
+    w.updateEdit(dt);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.75), camera3d.rigPose(&w, cam).?.pos.sub(pivot).length(), 0.05);
+
+    w.get(Transform3D, door).?.pos = .{ .x = 30, .y = 2, .z = 0 };
+    tr.propagateAll(&w);
+    w.updateEdit(dt);
+    try std.testing.expectApproxEqAbs(@as(f32, 6), camera3d.rigPose(&w, cam).?.pos.sub(pivot).length(), 1e-3);
+
+    w.get(Transform3D, guard).?.pos = .{ .x = 0, .y = 0.5, .z = 4 };
+    tr.propagateAll(&w);
+    w.updateEdit(dt);
+    try std.testing.expectApproxEqAbs(@as(f32, 3.45), camera3d.rigPose(&w, cam).?.pos.sub(pivot).length(), 0.05);
+    try std.testing.expectEqual(Vec3{ .x = 0, .y = 0.5, .z = 4 }, pos(&w, guard));
+    try std.testing.expectEqual(Vec3{ .x = 30, .y = 2, .z = 0 }, pos(&w, door));
+}
+
 // ---------------------------------------------------------------------------------- determinism
 
 /// A box pile, a falling hero and a ramp; hashes every position every few ticks.

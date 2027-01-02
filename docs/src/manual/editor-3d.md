@@ -25,6 +25,9 @@ Inspector, tabs, undo and Play, works the same in 3D.
 The camera is editor state and is never saved. The first view frames the whole
 scene, and framing eases the camera to its new place.
 
+Preview in the toolbar draws the view from a `Camera3D` of the scene instead.
+See [The camera preview](editor.md#the-camera-preview).
+
 The view draws 600 m deep, or as far as the far side of the scene when that is
 more, so a terrain a kilometre across is drawn to its far edge from wherever
 the camera is. The near plane moves out in the same proportion, from 0.1 m at

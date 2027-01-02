@@ -60,6 +60,11 @@ without `ctx` too:
   reading the prefab files again, since the editor writes them. A game that
   keeps its `Prefabs` across a reload gets them refreshed by the editor first.
   Every later load must read `bytes` instead of the file.
+- `editorReload` may tick the world it builds with `world.update`. Give the
+  world the run's link, `.link = &ctx.run.link`. The editor sets
+  `ctx.run.link.editing` before each rebuild, so `world.editing()` is true
+  in that tick in edit mode and false in the rebuild that starts Play. A
+  camera rig then writes its camera's transform only when Play starts.
 - `editorFiles` is required, and a host without it does not compile. It
   returns a `scene.Source` the game owns, `scene.Source.none` until the editor
   sets it. The editor points it at the files it serves from memory: a prefab

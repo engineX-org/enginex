@@ -45,6 +45,7 @@ const AnimEditor = @import("AnimEditor.zig");
 const Assets = @import("Assets.zig");
 const BonemapEditor = if (profile.has3d) @import("BonemapEditor.zig") else struct {};
 const render3d_line = if (profile.has3d) @import("../render3d/line.zig") else struct {};
+const CameraPreview = @import("CameraPreview.zig");
 const Check = @import("Check.zig");
 const ConsolePanel = @import("ConsolePanel.zig");
 const Editor = @This();
@@ -95,6 +96,10 @@ is3d: bool = false,
 grid: f32,
 show_grid: bool = true,
 show_outlines: bool = true,
+/// Whether the 3D Scene view draws the icons and shapes of lights, cameras, fog volumes, decals, probes
+/// and empty entities. A script turns them off for a picture of the scene alone (`Session.showSceneIcons`).
+show_icons: bool = true,
+camera_preview: CameraPreview = .{},
 ui_cut_told: bool = false,
 /// Whether the Scene view of a tab of each kind is drawn unlit (`sceneUnlit`).
 unlit: std.EnumArray(doc_mod.TabKind, bool) = .init(.{ .scene = false, .prefab = true }),
@@ -919,6 +924,18 @@ pub fn mainMenu(e: *Editor) void {
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         _ = c.igMenuItemBoolPtr("Outlines", null, &e.show_outlines, true);
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
+        _ = c.igMenuItemBoolPtr("Preview", null, &e.camera_preview.on, true);
+        e.menu_marks.mark("Preview", .{});
+        if (e.beginMenu("Preview camera")) {
+            e.camera_preview.rows(e);
+            c.igEndMenu();
+        }
+        const align_refusal = e.camera_preview.alignRefusal(e);
+        if (e.menuItem(.{ .label = "Align camera to view", .enabled = align_refusal == null })) e.report("align to view", e.camera_preview.alignToView(e));
+        if (align_refusal) |why| {
+            if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) c.igSetTooltip(why.ptr);
+        }
+        // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         if (debug.compiled and Navigation.present(e.doc.world(), e.is3d)) _ = c.igMenuItemBoolPtr("Navigation mesh", null, &e.navigation.show, true);
         if (e.menuItem(.{ .label = "Frame selection", .shortcut = .frame, .enabled = d.primary() != null })) e.viewport.frameSelected(e);
         if (e.menuItem(.{ .label = "Frame all", .shortcut = .frame_all })) e.viewport.frameAll(e);
@@ -1151,6 +1168,12 @@ pub fn toolbar(e: *Editor) void {
             if (c.igIsItemHovered(0)) c.igSetTooltip("The polygons of the navigation mesh, in the Scene view only. A selected NavAgent3D shows its path with or without it.");
         }
     }
+    c.igSameLine();
+    _ = c.igCheckbox("Preview", &e.camera_preview.on);
+    e.menu_marks.mark("preview", .{});
+    if (c.igIsItemHovered(0)) c.igSetTooltip("Draws the Scene view from the camera picked beside this box, as the game draws it, while you go on editing. Moving the view turns it off.");
+    c.igSameLine();
+    e.camera_preview.picker(e);
     c.igSameLine();
     c.igTextUnformatted("|");
     c.igSameLine();

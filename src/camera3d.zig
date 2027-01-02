@@ -25,6 +25,7 @@ const comps2d = @import("camera2d/components.zig");
 const ecs = @import("ecs/ecs.zig");
 const m = @import("math.zig");
 const m3 = @import("math3d.zig");
+const scene = @import("scene/scene.zig");
 const std = @import("std");
 const tr = @import("transform.zig");
 
@@ -182,6 +183,20 @@ pub const Camera3D = struct {
         was_enabled: bool = false,
         enabled_tick: u32 = 0,
     };
+
+    pub fn view(cam: Camera3D, g: tr.GlobalTransform3D) View3D {
+        return .{
+            .pos = g.pos,
+            .rot = g.rot,
+            .fov = std.math.degreesToRadians(cam.fov_deg),
+            .near = cam.near,
+            .far = cam.far,
+            .ortho = cam.projection == .orthographic,
+            .ortho_half_h = cam.ortho_size,
+            .dof = cam.dof.view(),
+            .exposure = cam.exposure,
+        };
+    }
 };
 
 /// A camera that circles a target entity. `yaw` turns about +y (0 looks along -z), `pitch` is the
@@ -247,6 +262,10 @@ pub const ThirdPersonOrbit = struct {
     pub fn rotation(o: *const ThirdPersonOrbit) Quat {
         return Quat.fromEuler(-o.pitch, o.yaw, 0);
     }
+
+    pub fn sceneNotes(o: *const ThirdPersonOrbit, w: *ecs.World, _: Entity, out: *scene.Notes) void {
+        if (targetPoint(w, o.target, o.pivot_offset) == null) out.problem("target: no entity with a Transform3D is set, so the rig does not place the camera and it stays at its Transform3D", .{});
+    }
 };
 
 /// Mouse-look at the eye of the target. `yaw` and `pitch` are in radians; files hold `yaw_deg` and `pitch_deg`.
@@ -281,6 +300,10 @@ pub const FirstPerson = struct {
 
     pub fn rotation(f: *const FirstPerson) Quat {
         return Quat.fromEuler(f.pitch, f.yaw, 0);
+    }
+
+    pub fn sceneNotes(f: *const FirstPerson, w: *ecs.World, _: Entity, out: *scene.Notes) void {
+        if (targetPoint(w, f.target, f.eye_offset) == null) out.problem("target: no entity with a Transform3D is set, so the rig only turns the camera and it stays at the position of its Transform3D", .{});
     }
 };
 
@@ -363,6 +386,27 @@ pub const CameraBrain3D = struct {
     pub fn interpolated(b: *const CameraBrain3D, alpha: f32) View3D {
         return View3D.mix(b.prev, b.cur, alpha);
     }
+
+    fn reach(b: *const CameraBrain3D, o: *const ThirdPersonOrbit, pivot: Vec3) f32 {
+        const hook = b.collision orelse return o.distance;
+        const want = pivot.add(o.rotation().rotate(Vec3.v(o.shoulder, 0, o.distance)));
+        const f = hook.cast(hook.ctx, pivot, want, o.collision_radius) orelse return o.distance;
+        return std.math.clamp(o.distance * f, 0.05, o.distance);
+    }
+
+    fn showNow(b: *CameraBrain3D, cand: ?Cand) void {
+        const c = cand orelse {
+            b.live = Entity.null_entity;
+            b.prev = b.cur;
+            return;
+        };
+        if (!b.valid or !b.live.eql(c.e)) b.cuts +%= 1;
+        b.live = c.e;
+        b.blend.active = false;
+        b.prev = c.view;
+        b.cur = c.view;
+        b.valid = true;
+    }
 };
 
 /// Registers the brain and the camera system (`.post_update`, set `.camera`). The camera runs after `.physics` and
@@ -372,7 +416,7 @@ pub fn install(w: *ecs.World) void {
     if (!w.firstInstall(@This())) return;
     w.insertResource(CameraBrain3D{});
     w.configureSet(.post_update, .camera, .{ .after = &.{ .transform, .physics, .game, .react }, .before = &.{.view} });
-    w.addSystemIn(.post_update, .camera, "camera3d.update", update);
+    w.addSystemWith(.post_update, .{ .set = .camera, .name = "camera3d.update", .edit = true }, update);
 }
 
 pub fn brain(w: *ecs.World) *CameraBrain3D {
@@ -410,8 +454,30 @@ fn dampFactor(d: Damping, dt: f32, snapping: bool) f32 {
     return if (snapping) 1 else d.factor(dt);
 }
 
+/// Where the rig of camera `e` puts it when the view cuts to it, as `snap` and the first tick of a game
+/// do: a `ThirdPersonOrbit` at its distance from its target, pulled in by the brain's collision hook, or a
+/// `FirstPerson` at its target's eye, else where the camera is. It reads the transforms as they are now
+/// and writes nothing. Null when no rig places the camera: it holds none, or its orbit has no target.
+pub fn rigPose(w: *ecs.World, e: Entity) ?tr.GlobalTransform3D {
+    const own = tr.computeWorld3D(w, e) orelse return null;
+    if (w.get(ThirdPersonOrbit, e)) |o| {
+        const pivot = placeOf(w, o.target, o.pivot_offset) orelse return null;
+        const rot = o.rotation();
+        const dist = if (w.resource(CameraBrain3D)) |b| b.reach(o, pivot) else o.distance;
+        return .{ .pos = pivot.add(rot.rotate(Vec3.v(o.shoulder, 0, dist))), .rot = rot, .scale = own.scale };
+    }
+    const f = w.get(FirstPerson, e) orelse return null;
+    return .{ .pos = placeOf(w, f.target, f.eye_offset) orelse own.pos, .rot = f.rotation(), .scale = own.scale };
+}
+
+fn placeOf(w: *ecs.World, target: Entity, offset: Vec3) ?Vec3 {
+    if (target.isNull() or !w.isAlive(target)) return null;
+    return (tr.computeWorld3D(w, target) orelse return null).pos.add(offset);
+}
+
 fn run(o: struct { w: *ecs.World, dt: f32, snapping: bool }) void {
     const b = brain(o.w);
+    const edit = o.w.editing();
     b.tick +%= 1;
     var best: ?Cand = null;
     var q = o.w.query(.{ *Camera3D, *tr.Transform3D }).chunks();
@@ -427,25 +493,18 @@ fn run(o: struct { w: *ecs.World, dt: f32, snapping: bool }) void {
                 cam.rt.was_enabled = true;
                 cam.rt.enabled_tick = b.tick;
             }
-            if (o.w.get(ThirdPersonOrbit, e)) |orbit| stepOrbit(.{ .w = o.w, .b = b, .o = orbit, .xf = xf, .dt = o.dt, .snapping = o.snapping });
-            if (o.w.get(FirstPerson, e)) |f| stepFirstPerson(o.w, f, xf);
+            if (!edit) {
+                if (o.w.get(ThirdPersonOrbit, e)) |orbit| stepOrbit(.{ .w = o.w, .b = b, .o = orbit, .xf = xf, .dt = o.dt, .snapping = o.snapping });
+                if (o.w.get(FirstPerson, e)) |f| stepFirstPerson(o.w, f, xf);
+            }
             // A camera under a parent still reports its world transform.
-            const g = tr.computeWorld3D(o.w, e) orelse tr.GlobalTransform3D.of(xf.*);
-            const view = View3D{
-                .pos = g.pos,
-                .rot = g.rot,
-                .fov = std.math.degreesToRadians(cam.fov_deg),
-                .near = cam.near,
-                .far = cam.far,
-                .ortho = cam.projection == .orthographic,
-                .ortho_half_h = cam.ortho_size,
-                .dof = cam.dof.view(),
-                .exposure = cam.exposure,
-            };
-            const cand = Cand{ .e = e, .cam = cam.*, .view = view };
+            const placed = tr.computeWorld3D(o.w, e) orelse tr.GlobalTransform3D.of(xf.*);
+            const g = if (edit) rigPose(o.w, e) orelse placed else placed;
+            const cand = Cand{ .e = e, .cam = cam.*, .view = cam.view(g) };
             if (best == null or better(cand, best.?)) best = cand;
         }
     }
+    if (edit) return b.showNow(best);
     resolve(b, best, o.dt, o.snapping);
 }
 
@@ -467,21 +526,13 @@ fn stepOrbit(args: struct { w: *ecs.World, b: *CameraBrain3D, o: *ThirdPersonOrb
     }
     if (!args.o.rt.have_pivot) return;
     const rot = args.o.rotation();
-    const back = rot.rotate(Vec3.v(args.o.shoulder, 0, 1));
-    var dist = args.o.distance;
-    if (args.b.collision) |hook| {
-        const want_pos = args.o.rt.pivot.add(rot.rotate(Vec3.v(args.o.shoulder, 0, dist)));
-        if (hook.cast(hook.ctx, args.o.rt.pivot, want_pos, args.o.collision_radius)) |f| {
-            dist = std.math.clamp(dist * f, 0.05, dist);
-        }
-    }
+    const dist = args.b.reach(args.o, args.o.rt.pivot);
     // Pull in at once, ease back out.
     if (args.snapping or dist < args.o.rt.eff_distance) {
         args.o.rt.eff_distance = dist;
     } else {
         args.o.rt.eff_distance = @min(dist, args.o.rt.eff_distance + args.o.recover_speed * args.dt);
     }
-    _ = back;
     args.xf.pos = args.o.rt.pivot.add(rot.rotate(Vec3.v(args.o.shoulder, 0, args.o.rt.eff_distance)));
     args.xf.rot = rot;
 }
