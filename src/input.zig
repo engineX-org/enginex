@@ -169,7 +169,7 @@ pub const State = struct {
     }
 
     /// Look input of one tick: the mouse (only while the pointer is locked) and the right stick of any
-    /// pad, as radians for `camera3d.ThirdPersonOrbit.look` and `camera3d.FirstPerson.look`. x turns right,
+    /// pad, as radians for `camera3d.CameraSwingArm3D.look` and `camera3d.FirstPerson.look`. x turns right,
     /// y looks down on the target (orbit); a first-person rig wants y negated.
     pub fn look(s: *const State, dt: f32) m.Vec2 {
         const mouse_sens: f32 = 0.0025;

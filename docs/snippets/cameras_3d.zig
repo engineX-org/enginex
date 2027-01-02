@@ -17,7 +17,7 @@ fn spawnCameras(world: *e.ecs.World, hero: e.ecs.Entity) [2]e.ecs.Entity {
     const orbit = world.spawn(.{
         Transform3D{},
         camera3d.Camera3D{ .fov_deg = 60 },
-        camera3d.ThirdPersonOrbit{ .target = hero, .pivot_offset = .{ .y = 1.4 }, .distance = 4 },
+        camera3d.CameraSwingArm3D{ .target = hero, .target_offset = .{ .y = 1.4 }, .length = 4 },
     });
     const eye = world.spawn(.{
         Transform3D{},
@@ -31,10 +31,34 @@ fn spawnCameras(world: *e.ecs.World, hero: e.ecs.Entity) [2]e.ecs.Entity {
 // ANCHOR: look
 fn steer(ctx: *e.app.Ctx, orbit: e.ecs.Entity, eye: e.ecs.Entity, dt: f32) void {
     const look = ctx.input.look(dt);
-    ctx.world.get(camera3d.ThirdPersonOrbit, orbit).?.look(look);
+    ctx.world.get(camera3d.CameraSwingArm3D, orbit).?.look(look);
     ctx.world.get(camera3d.FirstPerson, eye).?.look(.{ .x = look.x, .y = -look.y });
 }
 // ANCHOR_END: look
+
+// ANCHOR: top_down
+fn spawnTopDown(world: *e.ecs.World, hero: e.ecs.Entity) e.ecs.Entity {
+    return world.spawn(.{
+        Transform3D{},
+        camera3d.Camera3D{ .fov_deg = 40 },
+        camera3d.CameraSwingArm3D{ .target = hero, .target_offset = .{}, .pitch = std.math.degreesToRadians(@as(f32, 60)), .length = 20 },
+    });
+}
+// ANCHOR_END: top_down
+
+// ANCHOR: shake
+fn spawnShakenCamera(world: *e.ecs.World) e.ecs.Entity {
+    return world.spawn(.{
+        Transform3D{ .pos = .{ .y = 2, .z = 6 } },
+        camera3d.Camera3D{},
+        camera3d.CameraShake3D{ .amplitude = .{ .x = 0.2, .y = 0.2 }, .seed = 7 },
+    });
+}
+
+fn onExplosion(world: *e.ecs.World) void {
+    camera3d.addTrauma(world, 0.6);
+}
+// ANCHOR_END: shake
 
 // ANCHOR: view
 fn viewForRender(world: *e.ecs.World, alpha: f32) camera3d.View3D {
@@ -77,10 +101,38 @@ test "3d cameras: enabling the first-person camera of higher priority moves the 
 }
 
 test "3d cameras: look turns the orbit and clamps its pitch, zoom clamps the distance" {
-    var orbit: camera3d.ThirdPersonOrbit = .{};
+    var orbit: camera3d.CameraSwingArm3D = .{};
     orbit.look(.{ .x = 0.25, .y = 10 });
     try std.testing.expectApproxEqAbs(@as(f32, -0.25), orbit.yaw, 1e-6);
     try std.testing.expectApproxEqAbs(std.math.degreesToRadians(@as(f32, 80)), orbit.pitch, 1e-6);
     orbit.zoom(100);
-    try std.testing.expectEqual(@as(f32, 12), orbit.distance);
+    try std.testing.expectEqual(@as(f32, 12), orbit.length);
+}
+
+test "3d cameras: a top-down arm keeps its angle while the hero walks and catches up with it at its distance" {
+    var h = try e.app.Harness(Game).init(gpa, options);
+    defer h.deinit();
+    const w = h.ctx.world;
+    const hero = w.spawn(.{Transform3D{}});
+    _ = spawnTopDown(w, hero);
+    h.tick(1);
+    const look = camera3d.current(w).forward();
+    w.get(Transform3D, hero).?.pos = .{ .x = 5, .z = -3 };
+    h.tick(120);
+    const v = camera3d.current(w);
+    try std.testing.expect(v.forward().approx(look, 1e-4));
+    try std.testing.expectApproxEqAbs(@as(f32, 20), v.pos.sub(.{ .x = 5, .z = -3 }).length(), 1e-3);
+}
+
+test "3d cameras: trauma shakes the view that viewAt gives and dies out" {
+    var h = try e.app.Harness(Game).init(gpa, options);
+    defer h.deinit();
+    const w = h.ctx.world;
+    _ = spawnShakenCamera(w);
+    h.tick(1);
+    onExplosion(w);
+    h.tick(3);
+    try std.testing.expect(!viewForRender(w, 1).pos.eql(camera3d.current(w).pos));
+    h.tick(60);
+    try std.testing.expect(viewForRender(w, 1).pos.eql(camera3d.current(w).pos));
 }

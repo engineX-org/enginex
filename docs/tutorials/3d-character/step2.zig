@@ -7,7 +7,7 @@ const m = e.math;
 const text = e.text;
 const Layer = finished.Layer;
 const Player = finished.Player;
-const ThirdPersonOrbit = e.camera3d.ThirdPersonOrbit;
+const CameraSwingArm3D = e.camera3d.CameraSwingArm3D;
 const Transform3D = e.transform.Transform3D;
 const animate = finished.animate;
 const faceMovement = finished.faceMovement;
@@ -116,5 +116,5 @@ test "3d character, step 2: the orbit camera follows the hero and forward runs a
     try std.testing.expectApproxEqAbs(@as(f32, 4), at.z, 0.1);
     const eye = w.get(Transform3D, camera).?.pos;
     try std.testing.expect(eye.x < at.x - 3);
-    try std.testing.expect(w.get(ThirdPersonOrbit, camera).?.distance == 5);
+    try std.testing.expect(w.get(CameraSwingArm3D, camera).?.length == 5);
 }

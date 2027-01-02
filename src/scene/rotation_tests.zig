@@ -293,16 +293,16 @@ test "scene: a prefab and its instances keep the angles they were written with" 
 test "scene: a camera rig written in degrees loads its yaw and pitch in radians and saves them as written" {
     if (!profile.has3d) return error.SkipZigTest;
     const camera3d = @import("../camera3d.zig");
-    var reg = scene.Registry.init(.{ Transform3D, camera3d.ThirdPersonOrbit, camera3d.FirstPerson });
+    var reg = scene.Registry.init(.{ Transform3D, camera3d.CameraSwingArm3D, camera3d.FirstPerson });
     var w = try ecs.World.init(.{ .gpa = alloc, .threads = 0, .link = null });
     defer w.deinit();
     var prefabs = scene.Prefabs.init(.{ .gpa = alloc, .reg = &reg, .source = scene.Source.none });
     defer prefabs.deinit();
-    const text = file(block(1, ".ThirdPersonOrbit = .{ .yaw_deg = 450, .pitch_deg = 15 }") ++ block(2, ".FirstPerson = .{ .yaw_deg = -90 }"));
+    const text = file(block(1, ".CameraSwingArm3D = .{ .yaw_deg = 450, .pitch_deg = 15 }") ++ block(2, ".FirstPerson = .{ .yaw_deg = -90 }"));
     var diag: scene.Diag = .{};
     var loaded = try scene.loadBytes(&w, &prefabs, "r.scene", text, .{ .diag = &diag });
     defer loaded.deinit();
-    const o = w.get(camera3d.ThirdPersonOrbit, loaded.find(1).?).?;
+    const o = w.get(camera3d.CameraSwingArm3D, loaded.find(1).?).?;
     try std.testing.expectApproxEqAbs(rad(@as(f32, 450)), o.yaw, 1e-5);
     try std.testing.expectApproxEqAbs(rad(@as(f32, 15)), o.pitch, 1e-6);
     var out: std.Io.Writer.Allocating = .init(alloc);

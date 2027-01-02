@@ -298,6 +298,7 @@ const Painter = struct {
                         const far = pt.drawCameraGlyph(.{ .cam = cam.*, .g = g, .aspect = canvas.x / canvas.y, .sel = sel, .hov = hov });
                         if (sel) ed.view3d.camera_far = far;
                     }
+                    if (w.get(camera3d.CameraSwingArm3D, it.e)) |arm| pt.drawSwingArm(.{ .w = w, .arm = arm.*, .g = g, .strong = sel or hov });
                 }
                 if (w.get(volfog.FogVolume, it.e)) |fv| pt.drawFogVolume(fv.*, g, sel or hov);
                 if (w.get(decal.Decal, it.e)) |dc| pt.drawDecal(dc.*, g, sel or hov);
@@ -401,6 +402,21 @@ const Painter = struct {
         }
         if (pt.p.project(g.pos)) |sp| pt.icon(sp, .camera, col_camera, strong);
         return .{ .corners = cs[1] };
+    }
+
+    fn drawSwingArm(pt: Painter, o: struct { w: *ecs.World, arm: camera3d.CameraSwingArm3D, g: tr.GlobalTransform3D, strong: bool }) void {
+        if (o.arm.target.isNull() or !o.w.isAlive(o.arm.target)) return;
+        const target = tr.computeWorld3D(o.w, o.arm.target) orelse return;
+        const col = alpha(col_camera, if (o.strong) 235 else 120);
+        const root = target.pos.add(o.arm.target_offset);
+        pt.line(root, o.g.pos, col, if (o.strong) 2 else 1);
+        const x = o.g.rot.rotate(Vec3.right);
+        const y = o.g.rot.rotate(Vec3.up);
+        const z = o.g.rot.rotate(.{ .z = 1 });
+        const r = @max(o.arm.collision_radius, 0.01);
+        pt.circle(.{ .center = o.g.pos, .u = x, .v = y, .r = r, .col = col, .th = 1 });
+        pt.circle(.{ .center = o.g.pos, .u = y, .v = z, .r = r, .col = col, .th = 1 });
+        pt.circle(.{ .center = o.g.pos, .u = x, .v = z, .r = r, .col = col, .th = 1 });
     }
 
     fn drawFogVolume(pt: Painter, v: volfog.FogVolume, g: tr.GlobalTransform3D, strong: bool) void {

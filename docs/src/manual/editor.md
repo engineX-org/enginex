@@ -298,7 +298,7 @@ watch it:
 - The frustum, the selection box and the gizmo of the previewed `Camera3D`
   itself are not drawn, since they sit at the eye. Move that camera in the
   Inspector, or turn Preview off.
-- A camera that a rig places, such as a `Camera3D` with a `ThirdPersonOrbit`
+- A camera that a rig places, such as a `Camera3D` with a `CameraSwingArm3D`
   or a `Camera2D` with a `CameraFollow2D`, is shown where the rig puts it on
   the first tick of the game, and an edit of the rig in the Inspector moves
   the picture. See [Camera rigs in the editor](#camera-rigs-in-the-editor).
@@ -316,7 +316,7 @@ a camera a rig places.
 
 ### Camera rigs in the editor
 
-A rig places its camera while the game runs: a `ThirdPersonOrbit` or a
+A rig places its camera while the game runs: a `CameraSwingArm3D` or a
 `FirstPerson` on a `Camera3D`, and a `CameraFollow2D` with a target or a
 playing `CameraPath2D` on a `Camera2D`. In edit mode the rig writes nothing,
 also when the game snaps its cameras in `sceneLoaded` or ticks a world it
@@ -328,11 +328,14 @@ it on the first tick:
 - The camera's transform is read-only in the Inspector, with "placed by the
   camera rig" in its header, and the camera has no gizmo or handles. Save
   writes the transform the scene holds.
-- A `ThirdPersonOrbit` stops at a wall as it does in the game, at the layers
+- The Scene view draws the arm of a `CameraSwingArm3D` as a line from its root
+  above the target to the camera, with a sphere of `collision_radius` at the
+  camera. The place is the arm at rest, without its lag.
+- A `CameraSwingArm3D` stops at a wall as it does in the game, at the layers
   its `collision_layers` box per layer names. The colliders of the scene have
   their physics bodies in edit mode, where the bodies follow their entities
   and nothing is simulated.
-- A `ThirdPersonOrbit` with no target places nothing. Its camera is shown at
+- A `CameraSwingArm3D` with no target places nothing. Its camera is shown at
   its `Transform3D`, which can be edited, and the Inspector says so under the
   rig. A `FirstPerson` with no target turns the camera where it stands.
 - A `CameraConfiner2D` alone keeps the shown camera inside its regions and

@@ -62,7 +62,7 @@ const text =
     \\            .components = .{
     \\                .Transform3D = .{},
     \\                .Camera3D = .{ .fov_deg = 50, .priority = 1, .blend_in = .{ .ease = .{ .seconds = 0.6 } }, .dof = .{ .far = true, .far_distance = 12, .amount = 0.2, .shape = .circle, .quality = .high } },
-    \\                .ThirdPersonOrbit = .{ .target = 1, .distance = 5, .pivot_offset = .{ 0, 1.5, 0 } },
+    \\                .CameraSwingArm3D = .{ .target = 1, .length = 5, .target_offset = .{ 0, 1.5, 0 } },
     \\            },
     \\        },
     \\        .{
@@ -116,9 +116,9 @@ test "render3d: a 3D scene file loads every 3D component and round trips" {
     try std.testing.expectEqual(@as(u8, 3), w.get(comps.DirectionalLight3D, byName(&w, "sun").?).?.cascades);
     try std.testing.expect(w.get(comps.SpotLight3D, lantern).?.cast_shadows);
     try std.testing.expect(w.get(tr.ChildOf, lantern).?.parent.eql(hero));
-    const orbit = w.get(comps.ThirdPersonOrbit, byName(&w, "orbit camera").?).?;
+    const orbit = w.get(comps.CameraSwingArm3D, byName(&w, "orbit camera").?).?;
     try std.testing.expect(orbit.target.eql(hero));
-    try std.testing.expectEqual(@as(f32, 5), orbit.distance);
+    try std.testing.expectEqual(@as(f32, 5), orbit.length);
     try std.testing.expect(!w.get(comps.Camera3D, byName(&w, "eye camera").?).?.enabled);
     try std.testing.expectEqual(@as(f32, 0.6), w.get(comps.Camera3D, byName(&w, "orbit camera").?).?.blend_in.ease.seconds);
     const dof = w.get(comps.Camera3D, byName(&w, "orbit camera").?).?.dof;

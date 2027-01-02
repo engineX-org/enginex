@@ -270,11 +270,11 @@ const open_levels: f32 = 1.0;
 const max_block_step: f32 = 2.3;
 
 fn setPitch(world: *ecs.World, pitch: f32) void {
-    world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.pitch = pitch;
+    world.get(c3.CameraSwingArm3D, common.byName(world, "orbit camera").?).?.pitch = pitch;
 }
 
 fn setYaw(world: *ecs.World, yaw: f32) void {
-    world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.yaw = yaw;
+    world.get(c3.CameraSwingArm3D, common.byName(world, "orbit camera").?).?.yaw = yaw;
 }
 
 fn setPasses(o: struct { gfx: *gfx.Gfx, on: bool }) void {

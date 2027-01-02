@@ -41,7 +41,7 @@
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 2.1411848, 4.012413 }, .rot_deg = .{ -17.1887, 0, 0 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 160 },
-                .ThirdPersonOrbit = .{ .target = 4, .pivot_offset = .{ 0, 0.9, 0 }, .pitch_deg = 17.188734, .distance = 4.2, .collision_radius = 0.2 },
+                .CameraSwingArm3D = .{ .target = 4, .target_offset = .{ 0, 0.9, 0 }, .pitch_deg = 17.188734, .length = 4.2, .collision_radius = 0.2 },
             },
         },
         .{

@@ -204,7 +204,7 @@ A `Camera2D.mask` is named after the layers of the render graph.
 
 A field with a `layers_of` hint is the same row of checkboxes, named by the
 tags of the layer enum the game made the collider type with, read from the
-scene registry. `ThirdPersonOrbit.collision_layers` has
+scene registry. `CameraSwingArm3D.collision_layers` has
 `.layers_of = "Collider3D"`.
 
 ## Context preview

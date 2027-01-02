@@ -133,8 +133,8 @@ pub const Check = struct {
         g.talking = false;
         const orbit = g.orbit();
         orbit.target = g.human;
-        orbit.pivot_offset = .{ .y = 0.9 };
-        orbit.distance = 3.0;
+        orbit.target_offset = .{ .y = 0.9 };
+        orbit.length = 3.0;
         orbit.pitch = 0.1;
         orbit.yaw = 0;
         return true;

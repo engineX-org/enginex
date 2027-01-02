@@ -43,7 +43,8 @@ pub const ParticleCollider = particles.ParticleCollider;
 pub const Trail3D = trail.Trail3D;
 pub const Line3D = line.Line3D;
 pub const Camera3D = camera3d.Camera3D;
-pub const ThirdPersonOrbit = camera3d.ThirdPersonOrbit;
+pub const CameraSwingArm3D = camera3d.CameraSwingArm3D;
+pub const CameraShake3D = camera3d.CameraShake3D;
 pub const FirstPerson = camera3d.FirstPerson;
 
 /// Draws a glTF model at the entity's world transform. A skinned model plays the clips of the
@@ -205,6 +206,7 @@ pub const all = .{
     Trail3D,
     Line3D,
     Camera3D,
-    ThirdPersonOrbit,
+    CameraSwingArm3D,
     FirstPerson,
+    CameraShake3D,
 };

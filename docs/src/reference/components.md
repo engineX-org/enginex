@@ -436,27 +436,29 @@ Only in 3D games.
 | `dof` | DepthOfField | `.{ .far = false, .far_distance = 10, .far_transition = 5, .near = false, .near_distance = 2, .near_transition = 1, .amount = 0.1, .shape = .hexagon, .quality = .low }` | Blur by distance, off by default (see `DepthOfField`). Needs the `dof` stage in the render graph. |
 | `exposure` | Exposure | `.{ .multiplier = 1, .auto = false, .speed = 0.5, .scale = 0.4, .min_sensitivity = 0, .max_sensitivity = 800 }` |  |
 
-## ThirdPersonOrbit
+## CameraSwingArm3D
 
-A camera that circles a target entity. `yaw` turns about +y (0 looks along -z), `pitch` is the elevation of the camera above the pivot (positive looks down on the target), both in radians. Files hold them as `yaw_deg` and `pitch_deg`. Feed it with `look` and `zoom`; the system damps the pivot's follow and the distance.
+An arm from a target entity to the camera, which sits at its end and looks back along it at the target. `yaw` turns the arm about +y (0 puts the camera behind a target that looks along -z), `pitch` raises it above the target (positive looks down on the target), both in radians. Files hold them as `yaw_deg` and `pitch_deg`. The arm lags behind the target by `position_lag` and turns by `rotation_lag`, and pulls in when something on its `collision_layers` stands in the way. A third-person camera feeds it with `look` and `zoom`. A top-down or fixed-angle camera is an arm the game does not feed: a pitch of 60 to 90 degrees and `follow_rotation` off keep its angle whatever the target does.
 
 Only in 3D games.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `target` | Entity | `null` | The entity to circle. With null, or a destroyed entity, the pivot stays where it last was; while there never was a target the camera is not placed at all. |
-| `pivot_offset` | Vec3 | `.{ 0, 1.4, 0 }` | Added to the target's world position: the point the camera orbits (head height). |
-| `shoulder` | f32 | `0` | Shifts the camera sideways in its own frame (over the shoulder). |
-| `yaw_deg` | f32 | `0` | The yaw in degrees, the file's twin of `yaw`: about +y, 0 looks along -z and positive turns left. |
+| `target` | Entity | `null` | The entity the arm starts from. With null, or a destroyed entity, the arm's root stays where it last was; while there never was a target the camera is not placed at all. |
+| `target_offset` | Vec3 | `.{ 0, 1.4, 0 }` | Added to the target's world position, in world axes: the root of the arm, the point the camera looks at (head height). |
+| `socket_offset` | Vec3 | `.{ 0, 0, 0 }` | Added at the camera's end of the arm, in the camera's own axes: x moves it right (over the shoulder), y up and z back. The probe sweeps to this point too. |
+| `yaw_deg` | f32 | `0` | The yaw in degrees, the file's twin of `yaw`: about +y, 0 puts the camera behind a target that looks along -z and positive turns the view left. |
 | `pitch_deg` | f32 | `20.053522` | The pitch in degrees, the file's twin of `pitch`. Positive looks down on the target. |
-| `distance` | f32 | `4` | How far the camera sits from the pivot, in metres. A collision can pull it closer. |
-| `min_distance` | f32 | `1` | The smallest `distance` that `zoom` allows, in metres. |
-| `max_distance` | f32 | `12` | The largest `distance` that `zoom` allows, in metres. |
+| `length` | f32 | `4` | How long the arm is, in metres: the distance from its root to the camera. A collision can pull the camera closer. |
+| `min_length` | f32 | `1` | The shortest `length` that `zoom` allows, in metres. |
+| `max_length` | f32 | `12` | The longest `length` that `zoom` allows, in metres. |
 | `min_pitch_deg` | f32 | `-20` | The lowest pitch that `look` allows, in degrees. |
 | `max_pitch_deg` | f32 | `80` | The highest pitch that `look` allows, in degrees. |
-| `damping` | Damping (`.none`, `.lerp_per_second`, `.exp_per_second`) | `.{ .exp_per_second = 12 }` | How the pivot follows a moving target. |
-| `collision_radius` | f32 | `0.25` | Radius of the sphere cast against the world; the camera stays this far from walls. |
-| `collision_layers` | u64 | `2305843009213693951` | The collision layers the camera pulls in for, one bit per layer of the game (`L.mask(&.{ .world, .water }).bits`), every layer by default. Triggers, the target and the entities below the target never stop it. A change counts from the next tick. |
+| `follow_rotation` | bool | `false` | Turn the arm with the target's heading, its turn about +y: `yaw` then counts from the way the target faces, so the camera stays behind it as it turns. The target's pitch and roll never tilt the arm. |
+| `position_lag` | Damping (`.none`, `.lerp_per_second`, `.exp_per_second`) | `.{ .exp_per_second = 12 }` |  |
+| `rotation_lag` | Damping (`.none`, `.lerp_per_second`, `.exp_per_second`) | `.none` | How the arm turns toward its yaw and pitch, and the target's heading with `follow_rotation`. |
+| `collision_radius` | f32 | `0.25` | Radius of the sphere cast from the root to the camera; the camera stays this far from walls. |
+| `collision_layers` | u64 | `2305843009213693951` | The collision layers the arm pulls in for, one bit per layer of the game (`L.mask(&.{ .world, .water }).bits`), every layer by default. Triggers, the target and the entities below the target never stop it. A change counts from the next tick. |
 | `recover_speed` | f32 | `6` | How fast the camera moves back out after a collision pulled it in, metres per second. |
 
 ## FirstPerson
@@ -473,6 +475,20 @@ Only in 3D games.
 | `pitch_deg` | f32 | `0` | The pitch in degrees, the file's twin of `pitch`. Positive looks up. |
 | `min_pitch_deg` | f32 | `-88` | The lowest pitch that `look` allows, in degrees. |
 | `max_pitch_deg` | f32 | `88` | The highest pitch that `look` allows, in degrees. |
+
+## CameraShake3D
+
+Trauma-based shake of any `Camera3D`, the 3D twin of `CameraShake2D`. `trauma` (0..1) decays by `decay` per second. Each tick the view moves by `amplitude` (metres, in the camera's own axes) and turns by `rotation_amplitude_deg` (pitch, yaw and roll), each scaled by `trauma^2` and by smooth value noise in -1..1 of its own channel, read at `phase`. `phase` advances by `frequency` per second and starts again at 0 once the trauma is gone. The noise comes from `seed`, so a shake is the same for the same seed, trauma and tick rate. `camera3d.viewAt` adds the shake to the view and does not interpolate it between ticks; `camera3d.current` leaves it out. Add trauma with `camera3d.addTrauma`.
+
+Only in 3D games.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `decay` | f32 | `1.6` | Trauma lost per second. Trauma 1 at decay 1.6 dies out in 0.625 seconds. |
+| `amplitude` | Vec3 | `.{ 0.12, 0.08, 0 }` | The largest move on each axis of the camera, in metres, reached at trauma 1. |
+| `rotation_amplitude_deg` | Vec3 | `.{ 1.5, 1.5, 3 }` | The largest turn in pitch (x), yaw (y) and roll (z), in degrees, reached at trauma 1. |
+| `frequency` | f32 | `18` | How fast the noise changes: the lattice points of the noise it passes per second. |
+| `seed` | u32 | `0` |  |
 
 ## Body3D
 

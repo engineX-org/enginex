@@ -874,7 +874,7 @@ test "physics3d: an orbit camera pulls in behind a wall and eases back out when 
     const cam = w.spawn(.{
         Transform3D{},
         camera3d.Camera3D{},
-        camera3d.ThirdPersonOrbit{ .target = hero, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = .{ .y = 1.5 }, .damping = .none, .recover_speed = 6 },
+        camera3d.CameraSwingArm3D{ .target = hero, .length = 6, .pitch = 0, .yaw = 0, .target_offset = .{ .y = 1.5 }, .position_lag = .none, .recover_speed = 6 },
     });
     // The camera sits behind the hero (+z for yaw 0). A wall 3 m behind it.
     const wall = spawnStatic(.{ .w = &w, .x = 0, .y = 2, .z = 3.5, .hx = 5, .hy = 2, .hz = 0.5, .layer = .world });
@@ -905,7 +905,7 @@ test "physics3d: in the editor's edit mode the bodies of the scene are made and 
     const cam = w.spawn(.{
         Transform3D{ .pos = .{ .x = 9, .y = 9, .z = 9 } },
         camera3d.Camera3D{},
-        camera3d.ThirdPersonOrbit{ .target = hero, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = .{ .y = 1.5 }, .damping = .none },
+        camera3d.CameraSwingArm3D{ .target = hero, .length = 6, .pitch = 0, .yaw = 0, .target_offset = .{ .y = 1.5 }, .position_lag = .none },
     });
     const wall = spawnStatic(.{ .w = &w, .x = 0, .y = 2, .z = 3.5, .hx = 5, .hy = 2, .hz = 0.5, .layer = .world });
     const parent = w.spawn(.{ Transform3D{ .pos = .{ .x = 20, .y = 5, .z = 0 } }, Body3D{}, Collider{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate } });
@@ -941,7 +941,7 @@ test "physics3d: in the editor's edit mode a kinematic body and a character body
     const cam = w.spawn(.{
         Transform3D{},
         camera3d.Camera3D{},
-        camera3d.ThirdPersonOrbit{ .target = target, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = .{ .y = 1.5 }, .damping = .none },
+        camera3d.CameraSwingArm3D{ .target = target, .length = 6, .pitch = 0, .yaw = 0, .target_offset = .{ .y = 1.5 }, .position_lag = .none },
     });
     const door = w.spawn(.{
         Transform3D{ .pos = .{ .x = 30, .y = 2, .z = 0 } },

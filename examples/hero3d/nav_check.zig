@@ -78,7 +78,7 @@ const room_scene: [:0]const u8 =
     \\        .{ .id = 9, .name = "orbit camera", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 3, 9 } },
     \\            .Camera3D = .{ .fov_deg = 55, .far = 160, .priority = 1 },
-    \\            .ThirdPersonOrbit = .{ .target = 2, .pivot_offset = .{ 0, 0.7, 0 }, .pitch_deg = 18.335, .distance = 4.2, .collision_radius = 0.2 },
+    \\            .CameraSwingArm3D = .{ .target = 2, .target_offset = .{ 0, 0.7, 0 }, .pitch_deg = 18.335, .length = 4.2, .collision_radius = 0.2 },
     \\        } },
     \\        .{ .id = 10, .name = "first person camera", .components = .{
     \\            .Transform3D = .{ .pos = .{ 0, 1.6, 3 } },

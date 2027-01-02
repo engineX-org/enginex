@@ -1739,12 +1739,12 @@ const rig_scene_text =
     \\        .{ .id = 8, .name = "orbit", .components = .{
     \\            .Transform3D = .{ .pos = .{ 9, 9, 9 } },
     \\            .Camera3D = .{},
-    \\            .ThirdPersonOrbit = .{ .target = 1, .yaw_deg = 30, .pitch_deg = 20, .distance = 5 },
+    \\            .CameraSwingArm3D = .{ .target = 1, .yaw_deg = 30, .pitch_deg = 20, .length = 5 },
     \\        } },
     \\        .{ .id = 9, .name = "lost", .components = .{
     \\            .Transform3D = .{ .pos = .{ -3, 2, 4 } },
     \\            .Camera3D = .{ .enabled = false },
-    \\            .ThirdPersonOrbit = .{},
+    \\            .CameraSwingArm3D = .{},
     \\        } },
     \\    },
     \\}
@@ -1782,7 +1782,7 @@ test "editor: in edit mode an orbit camera is previewed where its rig puts it, w
     try std.testing.expectError(error.IsDerived, h.ed.camera_preview.alignToView(h.ed));
     try expectVec(Vec3.v(9, 9, 9), h.local(orbit).pos, 0);
 
-    try h.ed.doc.setField(orbit, "ThirdPersonOrbit", "distance", @as(f32, 3));
+    try h.ed.doc.setField(orbit, "CameraSwingArm3D", "length", @as(f32, 3));
     h.settle();
     try expectNear(3, h.gx.viewRequest(gfx.preview_view_set).view3d.?.pos.sub(pivot).length(), 1e-4);
     try h.ed.doc.undo();
@@ -1794,7 +1794,7 @@ test "editor: in edit mode an orbit camera is previewed where its rig puts it, w
     try expectVec(Vec3.v(-3, 2, 4), h.gx.viewRequest(gfx.preview_view_set).view3d.?.pos, 1e-5);
     var nb: [600]u8 = undefined;
     var bad: usize = 0;
-    const notes = h.notesOf(camera3d.ThirdPersonOrbit, lost, &nb, &bad);
+    const notes = h.notesOf(camera3d.CameraSwingArm3D, lost, &nb, &bad);
     try std.testing.expectEqual(@as(usize, 1), bad);
     try std.testing.expect(std.mem.find(u8, notes, "the rig does not place the camera") != null);
 
@@ -2213,6 +2213,7 @@ test "editor: adding a component in the Inspector survives the game building a n
     } else return error.NoPointLight;
     try std.testing.expect(h.ed.inspector.add_button.x > 0);
     h.click(h.ed.inspector.add_button);
+    h.typeText("PointLight3D");
     try std.testing.expect(h.ed.inspector.add_option[light].x > 0);
     const before = h.game.world;
     h.click(h.ed.inspector.add_option[light]);
@@ -2326,6 +2327,7 @@ test "editor: + Entity in a prefab tab adds a node under the root, Save writes i
     h.settle();
     const point_light = try registryIndex(h, "PointLight3D");
     h.click(h.ed.inspector.add_button);
+    h.typeText("PointLight3D");
     try expectPoint(h.ed.inspector.add_option[point_light]);
     h.click(h.ed.inspector.add_option[point_light]);
     try std.testing.expect(h.game.world.has(render3d_comps.PointLight3D, h.ed.doc.entity(light).?));
@@ -4116,7 +4118,7 @@ test "editor: the collision_layer of a Terrain3D is picked from None and the lay
     try std.testing.expectEqualStrings("collision_layer: the Collider3D of the game has no layer 'wrold'", note.of(doc, &nb));
 }
 
-test "editor: the collision_layers of a ThirdPersonOrbit is a tick box per layer of the game's Collider3D, several are ticked at once, Save writes the mask and undo takes each click back" {
+test "editor: the collision_layers of a CameraSwingArm3D is a tick box per layer of the game's Collider3D, several are ticked at once, Save writes the mask and undo takes each click back" {
     if (!debug.compiled) return error.SkipZigTest;
     var h = try Harness.create(.{ .gpa = alloc, .text = rig_scene_text, .install = camera3d.install });
     defer h.deinit();
@@ -4125,16 +4127,16 @@ test "editor: the collision_layers of a ThirdPersonOrbit is a tick box per layer
     const orbit = h.sid("orbit");
     doc.select(orbit);
     h.settle();
-    scrollInspectorTo(h, "ThirdPersonOrbit");
+    scrollInspectorTo(h, "CameraSwingArm3D");
     const mask = struct {
         fn of(d: *doc_mod.Doc, sid: u32) u64 {
-            return d.world().get(camera3d.ThirdPersonOrbit, d.entity(sid).?).?.collision_layers;
+            return d.world().get(camera3d.CameraSwingArm3D, d.entity(sid).?).?.collision_layers;
         }
     };
     const every = p3.LayerMask.everything.bits;
     try std.testing.expectEqual(every, mask.of(doc, orbit));
 
-    h.click(try markCentre(h, "bits:ThirdPersonOrbit.collision_layers"));
+    h.click(try markCentre(h, "bits:CameraSwingArm3D.collision_layers"));
     h.settle();
     const marks = &h.ed.inspector.marks;
     try std.testing.expect(marks.rect("bit:0") != null and marks.rect("bit:1") != null and marks.rect("bit:2") == null);
@@ -4640,4 +4642,110 @@ test "editor: the Add menu adds each builtin mesh where the Scene view looks, na
     try std.testing.expectEqualStrings("builtin:capsule", mesh.mesh);
     const hint = &fields_mod.locate(&h.ed.doc.reg.entries[h.ed.doc.reg.indexOf(render3d_comps.Mesh3D).?].fields, "mesh").?.field.hint;
     try std.testing.expectEqual(scene.AssetKind.model, hint.asset.?);
+}
+
+fn typeNumber(h: *Harness, key: []const u8, text: [:0]const u8) !void {
+    h.mouseTo(try markCentre(h, key));
+    for (0..2) |_| {
+        h.button(.{ .b = 0, .down = true });
+        h.button(.{ .b = 0, .down = false });
+    }
+    h.settle();
+    h.press(c.ImGuiKey_Backspace);
+    h.typeText(text);
+    h.press(c.ImGuiKey_Enter);
+    h.settle();
+}
+
+const shake_scene_text =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "box a", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 2, 0, 1 } },
+    \\            .Mesh3D = .{ .mesh = "builtin:cube" },
+    \\        } },
+    \\        .{ .id = 8, .name = "arm", .components = .{
+    \\            .Transform3D = .{},
+    \\            .Camera3D = .{},
+    \\            .CameraSwingArm3D = .{ .target = 1, .length = 5 },
+    \\            .CameraShake3D = .{},
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: the Inspector edits the length, socket offset, follow rotation and rotation lag of a CameraSwingArm3D and the decay and seed of a CameraShake3D by clicks and typing, the preview follows the arm, Save writes each field and undo takes each edit back" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var h = try Harness.create(.{ .gpa = alloc, .text = shake_scene_text, .install = camera3d.install });
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    const sid = h.sid("arm");
+    const w = doc.world();
+    doc.select(sid);
+    h.settle();
+    scrollInspectorTo(h, "CameraSwingArm3D");
+    const arm = struct {
+        fn of(d: *doc_mod.Doc, s: u32) camera3d.CameraSwingArm3D {
+            return d.world().get(camera3d.CameraSwingArm3D, d.entity(s).?).?.*;
+        }
+    };
+    const root = Vec3.v(2, 1.4, 1);
+
+    h.ed.camera_preview.on = true;
+    h.ed.camera_preview.pick = sid;
+    h.settle();
+    try expectNear(5, h.gx.viewRequest(gfx.preview_view_set).view3d.?.pos.sub(root).length(), 1e-4);
+
+    try typeNumber(h, "num:CameraSwingArm3D.length", "7");
+    try expectNear(7, arm.of(doc, sid).length, 0);
+    try expectNear(7, h.gx.viewRequest(gfx.preview_view_set).view3d.?.pos.sub(root).length(), 1e-4);
+    try typeNumber(h, "num:CameraSwingArm3D.socket_offset", "0.5");
+    try expectVec(Vec3.v(0.5, 0, 0), arm.of(doc, sid).socket_offset, 0);
+    h.click(try markCentre(h, "value:CameraSwingArm3D.follow_rotation"));
+    h.settle();
+    try std.testing.expect(arm.of(doc, sid).follow_rotation);
+    h.click(try markCentre(h, "variant:CameraSwingArm3D.rotation_lag"));
+    h.settle();
+    h.click(try markCentre(h, "opt:exp_per_second"));
+    h.settle();
+    try std.testing.expect(arm.of(doc, sid).rotation_lag == .exp_per_second);
+
+    scrollInspectorTo(h, "CameraShake3D");
+    try typeNumber(h, "num:CameraShake3D.decay", "3");
+    try typeNumber(h, "num:CameraShake3D.seed", "9");
+    const shake = w.get(camera3d.CameraShake3D, doc.entity(sid).?).?;
+    try expectNear(3, shake.decay, 0);
+    try std.testing.expectEqual(@as(u32, 9), shake.seed);
+
+    {
+        const saved = try doc.sceneBytes();
+        defer alloc.free(saved);
+        for ([_][]const u8{ ".socket_offset = .{ 0.5, 0, 0 }", ".length = 7", ".follow_rotation = true", ".rotation_lag = .{ .exp_per_second = ", ".CameraShake3D = .{ .decay = 3, .seed = 9 }" }) |want| {
+            std.testing.expect(std.mem.find(u8, saved, want) != null) catch |err| {
+                log.err("no '{s}' in:\n{s}\n", .{ want, saved });
+                return err;
+            };
+        }
+    }
+    for (0..6) |_| try doc.undo();
+    try std.testing.expectEqual(@as(f32, 5), arm.of(doc, sid).length);
+    try std.testing.expect(!arm.of(doc, sid).follow_rotation and arm.of(doc, sid).rotation_lag == .none);
+    try std.testing.expectEqual(camera3d.CameraShake3D{}, w.get(camera3d.CameraShake3D, doc.entity(sid).?).?.*);
+}
+
+test "editor: the Scene view draws the arm of a CameraSwingArm3D from its target to the camera with the sphere of its probe, on top of the camera's frustum" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = shake_scene_text, .install = camera3d.install });
+    defer h.deinit();
+    const w = h.ed.doc.world();
+    const e = h.ed.doc.entity(h.sid("arm")).?;
+    const with_arm = sceneViewVertices(h);
+    const pose = camera3d.rigPose(w, e).?;
+    w.remove(e, camera3d.CameraSwingArm3D);
+    w.get(tr.Transform3D, e).?.* = .{ .pos = pose.pos, .rot = pose.rot };
+    try expectVec(pose.pos, scene3.worldOf(w, e).?.pos, 0);
+    const frustum_only = sceneViewVertices(h);
+    try std.testing.expect(frustum_only > 0 and frustum_only < with_arm);
 }

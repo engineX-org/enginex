@@ -101,7 +101,7 @@ fn runInstalled(order: [5]Module, game_first: bool, times: usize) !u64 {
     _ = w.spawn(.{ Transform3D{}, Body3D{ .kind = .static }, Collider{ .shape = .{ .box = .{ .x = 30, .y = 0.5, .z = 30 } }, .layer = .world } });
     const hero = w.spawn(.{ Transform3D{ .pos = Vec3.v(-5, 3, 0) }, Body3D{}, Collider{ .shape = .{ .sphere = 0.5 }, .layer = .hero }, Hero{} });
     const marker = w.spawn(.{ Transform3D{ .pos = Vec3.v(0, 0, 0) }, Marker{} });
-    _ = w.spawn(.{ Transform3D{}, camera3d.Camera3D{}, camera3d.ThirdPersonOrbit{ .target = marker, .distance = 5, .damping = .none } });
+    _ = w.spawn(.{ Transform3D{}, camera3d.Camera3D{}, camera3d.CameraSwingArm3D{ .target = marker, .length = 5, .position_lag = .none } });
     const agent = w.spawn(.{ Transform3D{ .pos = Vec3.v(0, 1, -10) }, steering.SteerAgent{}, steering.SteerGoal{ .kind = .seek, .point = .{ .x = 5, .y = 5 } } });
 
     var h: det.StateHash = .{};
@@ -139,7 +139,7 @@ test "camera3d: installDefaults in a 3D build gives a world that propagates tran
     @import("enginex.zig").installDefaults(&w);
     const parent = w.spawn(.{Transform3D{ .pos = Vec3.v(100, 0, 0) }});
     const child = w.spawn(.{ Transform3D{ .pos = Vec3.v(10, 0, 0) }, tr.ChildOf{ .parent = parent } });
-    _ = w.spawn(.{ Transform3D{}, camera3d.Camera3D{}, camera3d.ThirdPersonOrbit{ .target = child, .distance = 5, .damping = .none } });
+    _ = w.spawn(.{ Transform3D{}, camera3d.Camera3D{}, camera3d.CameraSwingArm3D{ .target = child, .length = 5, .position_lag = .none } });
     for (0..30) |_| w.update(dt);
     try std.testing.expectEqual(@as(f32, 110), w.get(tr.GlobalTransform3D, child).?.pos.x);
     try std.testing.expect(camera3d.current(&w).pos.x > 50);

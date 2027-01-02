@@ -67,7 +67,7 @@ const options: app.Options = .{
         .{ .path = "scenes/orbit.scene", .bytes =
         \\.{ .version = 1, .entities = .{
         \\    .{ .id = 1, .name = "hero", .components = .{ .Transform3D = .{ .pos = .{ 2, 0, 1 } } } },
-        \\    .{ .id = 2, .name = "cam", .components = .{ .Transform3D = .{ .pos = .{ 9, 8, 7 } }, .Camera3D = .{}, .ThirdPersonOrbit = .{ .target = 1, .distance = 5 } } },
+        \\    .{ .id = 2, .name = "cam", .components = .{ .Transform3D = .{ .pos = .{ 9, 8, 7 } }, .Camera3D = .{}, .CameraSwingArm3D = .{ .target = 1, .length = 5 } } },
         \\} }
         },
         .{ .path = "prefabs/rock.scene", .bytes = ".{ .version = 1, .components = .{ .Transform2D = .{ .pos = .{ 4, 0 } } } }" },

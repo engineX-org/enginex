@@ -50,7 +50,7 @@ numbers, `.pos = .{ x, y, z }`. A rotation is written in degrees as
 | `MorphWeights`                                | Blends the morph targets of a mesh.                             | [Morph targets](../animation/morph-targets.md)       |
 | `JointAttachment`                             | Holds an entity to a joint of a skinned model.                  | [Joint attachments](../animation/attachments.md)     |
 | `IkRig`                                       | Inverse kinematics and constraints on a skeleton.               | [Skeletal animation](../animation/skeletal.md)       |
-| `Camera3D`, `ThirdPersonOrbit`, `FirstPerson` | The view, and the orbit and first-person rigs.                  | [3D cameras](cameras.md)                             |
+| `Camera3D`, `CameraSwingArm3D`, `FirstPerson`, `CameraShake3D` | The view, the swing arm and first-person rigs, and camera shake. | [3D cameras](cameras.md)                             |
 
 `render3d.components` is the list of all of them that a scene file can hold.
 
