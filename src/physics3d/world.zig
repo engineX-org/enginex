@@ -48,8 +48,6 @@ pub const Config = struct {
     /// Threads used by the step, the calling thread included, at most the ECS workers plus one.
     /// null: all of them. 1 runs the step on the calling thread only.
     workers: ?u32 = null,
-    /// Layers the camera probe collides with.
-    camera_mask: LayerMask = .everything,
     /// Bytes of the temp allocator of one step. It falls back to malloc when a step needs more.
     temp_bytes: u32 = 64 * 1024 * 1024,
 };
@@ -62,6 +60,13 @@ pub const Hit = struct {
     normal: Vec3,
     /// Fraction of `from -> to` (or of the cast motion) where the hit is.
     fraction: f32,
+};
+
+/// Entities a shape cast passes over, asked for each body it meets: `skips` returns true for the
+/// entity of a body the cast goes through. It runs during the cast, on the thread that casts.
+pub const Skip = struct {
+    ctx: *const anyopaque,
+    skips: *const fn (ctx: *const anyopaque, e: Entity) bool,
 };
 
 pub const QueryOptions = struct {
@@ -213,6 +218,8 @@ const QueryCtx = struct {
     bits: u64 = 0,
     triggers: bool = false,
     ignore: u32 = 0xFFFFFFFF,
+    skip: ?Skip = null,
+    phys: ?*const Physics3D = null,
     sphere: ?*jc.JPH_Shape = null,
     sphere_r: f32 = 0,
 };
@@ -238,7 +245,6 @@ pub const Physics3D = struct {
     collision_steps: i32,
     gravity: Vec3,
     masks: [layers.max_layers]u64,
-    camera_mask: LayerMask,
     /// Jolt threads used by the step (1 = the calling thread only).
     workers: u32 = 1,
     nthreads: usize = 1,
@@ -356,7 +362,6 @@ pub const Physics3D = struct {
             .collision_steps = @intCast(c.collision_steps),
             .gravity = c.gravity,
             .masks = c.masks,
-            .camera_mask = c.camera_mask,
             .raw = raw,
             .acts = acts,
             .obj_filters = ofs,
@@ -776,13 +781,15 @@ pub const Physics3D = struct {
 
     // ------------------------------------------------------------------ queries
 
-    fn setQuery(p: *const Physics3D, mask: LayerMask, opt: QueryOptions) struct { of: *jc.JPH_ObjectLayerFilter, bf: *jc.JPH_BodyFilter } {
+    fn setQuery(p: *const Physics3D, o: struct { mask: LayerMask, opt: QueryOptions, skip: ?Skip = null }) struct { of: *jc.JPH_ObjectLayerFilter, bf: *jc.JPH_BodyFilter } {
         const t = jobs.thread_index;
         const q = &p.qctx[t];
-        q.bits = mask.bits;
-        q.triggers = mask.triggers;
+        q.bits = o.mask.bits;
+        q.triggers = o.mask.triggers;
+        q.skip = o.skip;
+        q.phys = p;
         q.ignore = 0xFFFFFFFF;
-        if (opt.ignore) |ig| q.ignore = p.ignoreIdOf(ig);
+        if (o.opt.ignore) |ig| q.ignore = p.ignoreIdOf(ig);
         return .{ .of = p.obj_filters[t], .bf = p.body_filters[t] };
     }
 
@@ -819,7 +826,7 @@ pub const Physics3D = struct {
     /// The closest collider the segment `from -> to` crosses, among the layers in `mask`. A ray that
     /// starts inside a convex collider hits it at fraction 0.
     pub fn raycast(p: *const Physics3D, from: Vec3, to: Vec3, mask: LayerMask, opt: QueryOptions) ?Hit {
-        const f = p.setQuery(mask, opt);
+        const f = p.setQuery(.{ .mask = mask, .opt = opt });
         const origin = v3(from);
         const dir = v3(to.sub(from));
         var settings: jc.JPH_RayCastSettings = .{ .backFaceModeTriangles = jc.JPH_BackFaceMode_IgnoreBackFaces, .backFaceModeConvex = jc.JPH_BackFaceMode_IgnoreBackFaces, .treatConvexAsSolid = true };
@@ -862,11 +869,11 @@ pub const Physics3D = struct {
 
     /// Sweeps `shape` placed at `pos` and `rot` along `motion` and returns the first thing it hits.
     /// `Hit.fraction` is the fraction of `motion` travelled. A shape that starts inside something
-    /// reports fraction 0.
-    pub fn shapeCast(p: *Physics3D, o: struct { shape: Shape, pos: Vec3, rot: Quat, motion: Vec3, mask: LayerMask, ignore: ?Entity = null }) ?Hit {
+    /// reports fraction 0. It passes through the bodies of `ignore` and of the entities `skip` names.
+    pub fn shapeCast(p: *Physics3D, o: struct { shape: Shape, pos: Vec3, rot: Quat, motion: Vec3, mask: LayerMask, ignore: ?Entity = null, skip: ?Skip = null }) ?Hit {
         const qs = p.queryShape(o.shape) orelse return null;
         defer qs.release();
-        const f = p.setQuery(o.mask, .{ .ignore = o.ignore });
+        const f = p.setQuery(.{ .mask = o.mask, .opt = .{ .ignore = o.ignore }, .skip = o.skip });
         var m: jc.JPH_RMat4 = undefined;
         const pv = v3(o.pos);
         const rv = q4(o.rot);
@@ -909,7 +916,7 @@ pub const Physics3D = struct {
     pub fn overlap(p: *Physics3D, o: struct { shape: Shape, pos: Vec3, rot: Quat, mask: LayerMask, ignore: ?Entity = null, out: []Entity }) usize {
         const qs = p.queryShape(o.shape) orelse return 0;
         defer qs.release();
-        const f = p.setQuery(o.mask, .{ .ignore = o.ignore });
+        const f = p.setQuery(.{ .mask = o.mask, .opt = .{ .ignore = o.ignore } });
         var m: jc.JPH_RMat4 = undefined;
         const pv = v3(o.pos);
         const rv = q4(o.rot);
@@ -1042,7 +1049,10 @@ const objlayer_procs: jc.JPH_ObjectLayerFilter_Procs = .{ .ShouldCollide = objLa
 
 fn bodyShould(ud: ?*anyopaque, id: u32) callconv(.c) bool {
     const q: *const QueryCtx = @ptrCast(@alignCast(ud.?));
-    return id != q.ignore;
+    if (id == q.ignore) return false;
+    const skip = q.skip orelse return true;
+    const e = q.phys.?.entityOf(id) orelse return true;
+    return !skip.skips(skip.ctx, e);
 }
 
 fn bodyShouldLocked(_: ?*anyopaque, _: ?*const jc.JPH_Body) callconv(.c) bool {

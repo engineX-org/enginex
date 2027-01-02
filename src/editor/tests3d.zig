@@ -4066,6 +4066,65 @@ test "editor: the collision_layer of a Terrain3D is picked from None and the lay
     try std.testing.expectEqualStrings("collision_layer: the Collider3D of the game has no layer 'wrold'", note.of(doc, &nb));
 }
 
+test "editor: the collision_layers of a ThirdPersonOrbit is a tick box per layer of the game's Collider3D, several are ticked at once, Save writes the mask and undo takes each click back" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var h = try Harness.create(.{ .gpa = alloc, .text = rig_scene_text, .install = camera3d.install });
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    const orbit = h.sid("orbit");
+    doc.select(orbit);
+    h.settle();
+    scrollInspectorTo(h, "ThirdPersonOrbit");
+    const mask = struct {
+        fn of(d: *doc_mod.Doc, sid: u32) u64 {
+            return d.world().get(camera3d.ThirdPersonOrbit, d.entity(sid).?).?.collision_layers;
+        }
+    };
+    const every = p3.LayerMask.everything.bits;
+    try std.testing.expectEqual(every, mask.of(doc, orbit));
+
+    h.click(try markCentre(h, "bits:ThirdPersonOrbit.collision_layers"));
+    h.settle();
+    const marks = &h.ed.inspector.marks;
+    try std.testing.expect(marks.rect("bit:0") != null and marks.rect("bit:1") != null and marks.rect("bit:2") == null);
+    h.click(try markCentre(h, "bits-none"));
+    h.settle();
+    try std.testing.expectEqual(@as(u64, 0), mask.of(doc, orbit));
+    h.click(try markCentre(h, "bit:0"));
+    h.settle();
+    try std.testing.expectEqual(@as(u64, 0b01), mask.of(doc, orbit));
+    h.click(try markCentre(h, "bit:1"));
+    h.settle();
+    try std.testing.expectEqual(@as(u64, 0b11), mask.of(doc, orbit));
+    var sb: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("all", FieldRows.bitsSummary(&.{ "world", "trigger" }, 2, mask.of(doc, orbit), &sb));
+    h.click(try markCentre(h, "bit:1"));
+    h.settle();
+    try std.testing.expectEqual(@as(u64, 0b01), mask.of(doc, orbit));
+    h.press(c.ImGuiKey_Escape);
+    h.settle();
+    {
+        const saved = try doc.sceneBytes();
+        defer alloc.free(saved);
+        try std.testing.expect(std.mem.find(u8, saved, ".collision_layers = 1") != null);
+    }
+
+    try doc.undo();
+    try std.testing.expectEqual(@as(u64, 0b11), mask.of(doc, orbit));
+    try doc.undo();
+    try std.testing.expectEqual(@as(u64, 0b01), mask.of(doc, orbit));
+    try doc.undo();
+    try std.testing.expectEqual(@as(u64, 0), mask.of(doc, orbit));
+    try doc.undo();
+    try std.testing.expectEqual(every, mask.of(doc, orbit));
+    {
+        const saved = try doc.sceneBytes();
+        defer alloc.free(saved);
+        try std.testing.expect(std.mem.find(u8, saved, "collision_layers") == null);
+    }
+}
+
 const turned_terrain_scene =
     \\.{
     \\    .version = 1,

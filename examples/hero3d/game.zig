@@ -625,7 +625,7 @@ pub const Sim = struct {
         s.prefabs = scene.Prefabs.init(.{ .gpa = gpa, .reg = opt.registry, .source = s.edited.source() });
 
         const w = &s.world;
-        p3.install(w, .{ .layers = layers, .camera_layers = L.mask(&.{.world}), .workers = if (opt.workers) |n| n else null });
+        p3.install(w, .{ .layers = layers, .workers = if (opt.workers) |n| n else null });
         c3.install(w);
         p3.installCameraCollision(w);
         render3d.install(w);

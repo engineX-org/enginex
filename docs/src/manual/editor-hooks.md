@@ -138,6 +138,7 @@ each field:
 | `.pick = ...` | The value comes from a list, below. |
 | `.reported = true` | With `pick`: the component's `sceneNotes` says when the value is wrong, so the Inspector adds no line of its own. |
 | `.bits = "light2d"` | An integer that is a set of bits, shown as a checkbox per bit. |
+| `.layers_of = "Collider3D"` | An integer that is a set of collision layers, shown as a checkbox per layer of the collider type registered under that name. |
 
 The hint of a list field is the hint of its elements, and a struct inside a
 list keeps its own hints. A tagged union gives its variants' values hints in
@@ -200,6 +201,11 @@ name show their number.
 | `steering.agent_bits` | An agent's `layers` and `mask` |
 
 A `Camera2D.mask` is named after the layers of the render graph.
+
+A field with a `layers_of` hint is the same row of checkboxes, named by the
+tags of the layer enum the game made the collider type with, read from the
+scene registry. `ThirdPersonOrbit.collision_layers` has
+`.layers_of = "Collider3D"`.
 
 ## Context preview
 

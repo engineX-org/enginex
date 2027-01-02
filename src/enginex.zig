@@ -87,6 +87,7 @@ test {
     _ = @import("timer_tests.zig");
     if (profile.has3d) _ = @import("behaviour_tests3d.zig");
     if (profile.has3d) _ = @import("interpolation_tests3d.zig");
+    if (profile.has3d) _ = @import("camera_collision_tests3d.zig");
     _ = @import("det/tests.zig");
     _ = @import("det/statehash.zig");
     _ = @import("anim/tests.zig");

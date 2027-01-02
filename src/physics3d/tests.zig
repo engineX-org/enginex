@@ -767,10 +767,10 @@ test "physics3d: cameraProbe stops a camera in front of a wall" {
     _ = spawnStatic(.{ .w = &w, .x = 0, .y = 2, .z = -3, .hx = 5, .hy = 2, .hz = 0.5, .layer = .world }); // wall, face at z = -2.5
     tick(&w, 1);
     // From the pivot at the origin, backwards (+z is behind the wall's far side; -z is the wall).
-    const d = p3.cameraProbe(&w, .{ .y = 2 }, .{ .y = 2, .z = -6 }, 0.25);
+    const d = p3.cameraProbe(.{ .w = &w, .from = .{ .y = 2 }, .to = .{ .y = 2, .z = -6 }, .radius = 0.25, .mask = L.mask(&.{.world}) });
     try std.testing.expectApproxEqAbs(@as(f32, 2.25), d, 0.02);
     // Nothing in the way: the whole distance.
-    const free = p3.cameraProbe(&w, .{ .y = 2 }, .{ .y = 2, .z = 6 }, 0.25);
+    const free = p3.cameraProbe(.{ .w = &w, .from = .{ .y = 2 }, .to = .{ .y = 2, .z = 6 }, .radius = 0.25, .mask = L.mask(&.{.world}) });
     try std.testing.expectApproxEqAbs(@as(f32, 6), free, 0.001);
 }
 

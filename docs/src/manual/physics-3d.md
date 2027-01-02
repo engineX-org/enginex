@@ -22,11 +22,10 @@ the file as a grid of checkboxes, see
 [In the editor](project-settings.md#in-the-editor).
 
 `install` also takes `.gravity` (default `-9.81` on y), `.workers` (Jolt
-threads, the calling one included, null for all), `.camera_layers` (what the
-camera probe hits, by default every layer but triggers) and `.max_bodies`
-(32768). It installs `transform.install3D` too, and calling it again does
-nothing. The step runs in the set `.physics`, after `.transform` and before
-`.camera`, whatever order the modules are installed in.
+threads, the calling one included, null for all) and `.max_bodies` (32768).
+It installs `transform.install3D` too, and calling it again does nothing. The
+step runs in the set `.physics`, after `.transform` and before `.camera`,
+whatever order the modules are installed in.
 
 ## Bodies and colliders
 
@@ -124,8 +123,9 @@ is gone.
 - `shapeCast` sweeps a shape along `motion` and returns the first hit.
 - `overlap` writes the entities whose colliders overlap a shape, in order of
   entity bits, and returns how many it wrote.
-- `cameraProbe(world, from, to, radius)` returns how far a sphere travels from
-  `from` towards `to` before it touches something on the `.camera_layers`.
+- `cameraProbe(.{ .w, .from, .to, .radius, .mask, .target })` returns how far
+  a sphere travels from `from` towards `to` before it touches a collider of
+  `mask`. It passes through `target` and the entities below it.
 - `teleport(world, e, pos, rot)` moves an entity and its children to a world
   position, and rotation when `rot` is not `null`, without sweeping and without
   interpolating from the old place (`transform.teleport3D`).
@@ -138,6 +138,23 @@ out of walls. The rig casts a sphere from its pivot towards where it wants to
 be, pulls in at once when something is in the way, and eases back out at
 `recover_speed` when the way clears. It installs `camera3d` when the world has
 not.
+
+The sphere stops only at the colliders on the camera's own
+`ThirdPersonOrbit.collision_layers`, every layer by default. It passes through
+triggers, the camera's target and the entities below the target, so the
+player's own collider never pulls the camera in. The Inspector shows the mask
+as a box per layer of the game's `Collider3D`, and a game changes it at any
+time; the next tick uses it.
+
+The mask does not follow the collision matrix. A lake surface on a `water`
+layer that no body collides with lets the hero walk into the lake, and still
+keeps a camera whose mask names `water` above the surface when the player
+turns it to look up from below. When the hero dives, the game takes `water`
+out of the mask and the camera follows under the surface:
+
+```zig
+{{#include ../../snippets/physics_3d.zig:camera}}
+```
 
 ## Each tick
 

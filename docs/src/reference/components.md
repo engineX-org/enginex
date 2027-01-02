@@ -455,6 +455,7 @@ Only in 3D games.
 | `max_pitch_deg` | f32 | `80` | The highest pitch that `look` allows, in degrees. |
 | `damping` | Damping (`.none`, `.lerp_per_second`, `.exp_per_second`) | `.{ .exp_per_second = 12 }` | How the pivot follows a moving target. |
 | `collision_radius` | f32 | `0.25` | Radius of the sphere cast against the world; the camera stays this far from walls. |
+| `collision_layers` | u64 | `2305843009213693951` | The collision layers the camera pulls in for, one bit per layer of the game (`L.mask(&.{ .world, .water }).bits`), every layer by default. Triggers, the target and the entities below the target never stop it. A change counts from the next tick. |
 | `recover_speed` | f32 | `6` | How fast the camera moves back out after a collision pulled it in, metres per second. |
 
 ## FirstPerson
