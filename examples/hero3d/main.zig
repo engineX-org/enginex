@@ -197,6 +197,7 @@ const Game = struct {
             g.sim.world.update(0);
             c3.snap(&g.sim.world);
         }
+        if (!headless) ctx.gfx.addToGraph(.taa) catch |err| e.log.warn("hero3d: no temporal antialiasing: {s}\n", .{@errorName(err)});
         g.bindControls(ctx);
         return g;
     }

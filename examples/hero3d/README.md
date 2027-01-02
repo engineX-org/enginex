@@ -10,6 +10,15 @@ colliders made from their models. The orbit camera keeps out of walls. The
 level is `hero3d.scene`, with prefabs in `prefabs/`, so it is data. The
 collision layers that touch are in `project.zon`.
 
+The grass is not in the scene file. The ground entity has a `Meadow`
+component, and the system `tuftSystem` in `game.zig` scatters that many tufts
+over it. The system is added with `edit = true`, so the editor runs it in edit
+mode too: the tufts show in the Scene view under Generated in the Hierarchy,
+and they move when `Meadow` or the ground's transform changes in the
+Inspector. The game also adds temporal antialiasing to its render graph in
+`create` with `ctx.gfx.addToGraph(.taa)`, which the editor's views draw with
+as well.
+
 ## Run
 
 From the repository root:

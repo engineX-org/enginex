@@ -3,6 +3,7 @@ const fileio = @import("../fileio.zig");
 const Hierarchy = @import("Hierarchy.zig");
 const scene = @import("../scene/scene.zig");
 const sel = @import("selection_tests.zig");
+const sprite2d = @import("../sprite2d.zig");
 const std = @import("std");
 const tr = @import("../transform.zig");
 const Workspace = @import("Workspace.zig");
@@ -31,12 +32,12 @@ fn spawned(r: *sel.Rig, name: []const u8) !ecs.Entity {
     return error.TestUnexpectedResult;
 }
 
-test "editor: during Play the Hierarchy lists the entities the game spawned in code under Runtime by ChildOf, the Inspector reads one live, and the saved scene holds none of them" {
+test "editor: the Hierarchy lists the entities the game spawned in code below the scene, in edit mode and during Play, by ChildOf, the Inspector reads one live, and the saved scene holds none of them" {
     const r = try sel.Rig.openWith(.{ .spawn = spawnSquad });
     defer r.close();
     const ed = r.ed;
     const h = &ed.hierarchy;
-    try expectEqual(@as(usize, 0), h.runtime_total);
+    try expectEqual(@as(usize, 3), h.runtime_total);
 
     try ed.doc.play();
     r.settle();
@@ -74,7 +75,7 @@ test "editor: during Play the Hierarchy lists the entities the game spawned in c
 
     ed.doc.stop();
     r.settle();
-    try expectEqual(@as(usize, 0), h.runtime_total);
+    try expectEqual(@as(usize, 3), h.runtime_total);
     try expect(ed.doc.runtimeSelected() == null);
     try expect(!r.marked("runtime"));
     try ed.doc.save();
@@ -83,6 +84,55 @@ test "editor: during Play the Hierarchy lists the entities the game spawned in c
     try expectEqual(@as(usize, 5), std.mem.count(u8, saved, ".id = "));
     try expect(std.mem.find(u8, saved, "squad") == null);
     try expect(std.mem.find(u8, saved, "scout") == null);
+}
+
+const Marker = struct {};
+
+fn markLamps(w: *ecs.World) void {
+    const lamps = w.query(.{ scene.SceneId, sel.Lamp }).count();
+    if (w.query(.{Marker}).count() == lamps) return;
+    var cmd = w.commands();
+    var old = w.query(.{Marker}).chunks();
+    while (old.next()) |ch| {
+        for (ch.entities()) |e| cmd.destroy(e);
+    }
+    for (0..lamps) |i| _ = cmd.spawn(.{ Marker{}, scene.Name{ .str = "marker" }, tr.Transform2D{ .pos = .{ .x = @floatFromInt(i * 20), .y = 40 } }, sprite2d.Sprite2D{ .texture = "dot.png" } });
+}
+
+fn installMarkers(w: *ecs.World) void {
+    sprite2d.install(w);
+    w.addSystemWith(.update, .{ .name = "markers", .edit = true }, markLamps);
+}
+
+test "editor: the sprites a 2D edit system spawns are listed under Generated, draw in the Scene view, and are not saved" {
+    const r = try sel.Rig.openWith(.{ .spawn = installMarkers, .textures_without_file = &.{.{ .path = "dot.png", .image = .{ .w = 4, .h = 4 } }} });
+    defer r.close();
+    const ed = r.ed;
+    try expect(ed.gx.setupHeadless(.{ .name = "render.zon", .path = "tools/enginex/templates/2d/src/render.zon" }));
+    r.settle();
+    const w = ed.doc.world();
+    const lamps = w.query(.{ scene.SceneId, sel.Lamp }).count();
+    try expect(lamps > 0);
+    try expectEqual(lamps, w.query(.{Marker}).count());
+    try expectEqual(lamps, ed.hierarchy.runtime_total);
+    try expectEqual(.generated, ed.hierarchy.runtime_title);
+
+    const cv = ed.gx.layer("world");
+    cv.reset();
+    w.runRenderHooks(1);
+    try expectEqual(w.query(.{sprite2d.Sprite2D}).count() * 6, cv.verts.items.len);
+    try expect(cv.verts.items.len >= lamps * 6);
+
+    try ed.doc.save();
+    const saved = try r.scratch.read(sel.scene_path);
+    defer fileio.alloc.free(saved);
+    try expect(std.mem.find(u8, saved, "marker") == null);
+    try expect(std.mem.find(u8, saved, "dot.png") == null);
+
+    try ed.doc.play();
+    ed.doc.world().update(1.0 / 60.0);
+    r.settle();
+    try expectEqual(.runtime, ed.hierarchy.runtime_title);
 }
 
 test "editor: the Runtime section draws only the rows in view of five thousand spawned entities" {

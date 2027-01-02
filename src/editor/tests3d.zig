@@ -180,6 +180,8 @@ const Game3 = struct {
     files: scene.LayeredSource = .{ .first = scene.Source.none, .second = scene.Source.none },
     on_disk: bool = false,
     nav: bool = false,
+    /// Adds the game's own systems to each world it makes.
+    install: ?*const fn (w: *ecs.World) void = null,
     reg: scene.Registry,
     shapes: debug.Shapes = .{},
     link: ecs.RunLink = .{ .gpa = alloc },
@@ -202,6 +204,7 @@ const Game3 = struct {
         g.world = w;
         tr.install3D(g.world);
         render3d_render.install(g.world);
+        if (g.install) |install| install(g.world);
         if (g.nav) {
             render3d_collider.install(g.world, Layer);
             nav3d.install(g.world);
@@ -287,7 +290,11 @@ pub const Harness = struct {
         return create(.{ .gpa = alloc, .text = text, .disk = true });
     }
 
-    pub fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{}, asset_root: []const u8 = "", scratch_assets: bool = false, grid: ?f32 = null }) !*Harness {
+    pub fn createDiskWith(o: struct { text: []const u8, install: *const fn (w: *ecs.World) void }) !*Harness {
+        return create(.{ .gpa = alloc, .text = o.text, .disk = true, .install = o.install });
+    }
+
+    pub fn create(o: struct { gpa: std.mem.Allocator, text: []const u8, disk: bool = false, nav: bool = false, files: []const scene.EmbeddedFile = &.{}, asset_root: []const u8 = "", scratch_assets: bool = false, grid: ?f32 = null, install: ?*const fn (w: *ecs.World) void = null }) !*Harness {
         const h = try o.gpa.create(Harness);
         errdefer o.gpa.destroy(h);
         h.gpa = o.gpa;
@@ -306,6 +313,7 @@ pub const Harness = struct {
         h.game.disk = .{ .root = source_dir };
         h.game.on_disk = o.disk;
         h.game.nav = o.nav;
+        h.game.install = o.install;
         h.game.reg = Game3.registry(o.nav);
         h.game.shapes = .{};
         h.gx = try gfx.Gfx.create(.{ .gpa = alloc, .headless = true });
@@ -364,6 +372,7 @@ pub const Harness = struct {
         ed.closeIdleEdit();
         ed.tabs.applyRequests(ed);
         context_mod.attach3D(ed.doc.context, ed.gx);
+        ed.doc.updateEdit(1.0 / 60.0) catch |err| @panic(@errorName(err));
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = scene3.is3d(&ed.doc, ed.items.items);
         if (h.shortcuts) ed.shortcuts();
@@ -897,6 +906,7 @@ test "editor: a moved object is saved and comes back from the file" {
     defer alloc.destroy(other);
     other.source = .{ .files = &prefab_files };
     other.nav = false;
+    other.install = null;
     other.reg = Game3.registry(false);
     other.shapes = .{};
     other.link = .{ .gpa = alloc };
@@ -3203,6 +3213,287 @@ test "editor: the Inspector shows a Mesh3D's tint and edits its params, one undo
     };
     try doc.undo();
     try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, doc.world().get(render3d_comps.Mesh3D, doc.entity(1).?).?.params);
+}
+
+const Flag = struct {};
+const Ticks = struct { n: u32 = 0 };
+
+fn flagSystem(w: *ecs.World) void {
+    var boxes: usize = 0;
+    var scene_meshes = w.query(.{ scene.SceneId, render3d_comps.Mesh3D }).chunks();
+    while (scene_meshes.next()) |ch| boxes += ch.entities().len;
+    var flags: usize = 0;
+    var old = w.query(.{Flag}).chunks();
+    while (old.next()) |ch| flags += ch.entities().len;
+    if (flags == boxes) return;
+    var cmd = w.commands();
+    old = w.query(.{Flag}).chunks();
+    while (old.next()) |ch| {
+        for (ch.entities()) |e| cmd.destroy(e);
+    }
+    var placed = w.query(.{ scene.SceneId, render3d_comps.Mesh3D, tr.Transform3D }).chunks();
+    while (placed.next()) |ch| {
+        for (ch.slice(tr.Transform3D)) |x| _ = cmd.spawn(.{ Flag{}, scene.Name{ .str = "flag" }, tr.Transform3D{ .pos = x.pos.add(Vec3.v(0, 3, 0)) }, render3d_comps.Mesh3D{ .mesh = "builtin:cube" } });
+    }
+}
+
+fn tickSystem(w: *ecs.World) void {
+    w.resource(Ticks).?.n += 1;
+}
+
+fn installFlags(w: *ecs.World) void {
+    w.insertResource(Ticks{});
+    w.addSystemWith(.update, .{ .name = "flags", .edit = true }, flagSystem);
+    w.addSystem(.update, tickSystem);
+}
+
+fn flagCount(h: *Harness) usize {
+    var n: usize = 0;
+    var it = h.ed.doc.world().query(.{Flag}).chunks();
+    while (it.next()) |ch| n += ch.entities().len;
+    return n;
+}
+
+fn sceneMeshCount(h: *Harness) usize {
+    var n: usize = 0;
+    var it = h.ed.doc.world().query(.{ scene.SceneId, render3d_comps.Mesh3D }).chunks();
+    while (it.next()) |ch| n += ch.entities().len;
+    return n;
+}
+
+test "editor: what an edit system generates shows under the scene in edit mode, cannot be edited, follows a delete, an undo, Play and Stop, and is not saved" {
+    var h = try Harness.createDiskWith(.{ .text = scene_text, .install = installFlags });
+    defer h.deinit();
+    h.hierarchy = true;
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    h.settle();
+    const boxes = sceneMeshCount(h);
+    try std.testing.expect(boxes > 1);
+    try std.testing.expectEqual(boxes, flagCount(h));
+    try std.testing.expectEqual(boxes, h.ed.hierarchy.runtime_total);
+    const ticks_in_edit = doc.world().resource(Ticks).?.n;
+    h.settle();
+    try std.testing.expectEqual(ticks_in_edit, doc.world().resource(Ticks).?.n);
+    try std.testing.expect(doc.world().resource(ecs.EditMode).?.on);
+    try std.testing.expect(!doc.dirty);
+
+    var flags = doc.world().query(.{Flag}).chunks();
+    const flag = flags.next().?.entities()[0];
+    doc.selectRuntime(flag);
+    h.settle();
+    try std.testing.expect(doc.runtimeSelected().?.eql(flag));
+    try std.testing.expectEqual(@as(usize, 0), doc.selection.items.len);
+    try std.testing.expect(doc.primary() == null);
+
+    try doc.deleteEntities(&.{h.sid("box b")});
+    h.settle();
+    try std.testing.expectEqual(boxes - 1, flagCount(h));
+    try std.testing.expect(doc.runtimeSelected() == null);
+    try doc.undo();
+    h.settle();
+    try std.testing.expectEqual(boxes, flagCount(h));
+
+    try doc.save();
+    const saved = try h.scratch.read("scenes/t3.scene");
+    defer fileio.alloc.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, "flag") == null);
+    try std.testing.expect(std.mem.find(u8, saved, "box b") != null);
+
+    try doc.play();
+    const ticks_at_play = doc.world().resource(Ticks).?.n;
+    doc.world().update(1.0 / 60.0);
+    h.settle();
+    try std.testing.expect(!doc.world().resource(ecs.EditMode).?.on);
+    try std.testing.expectEqual(ticks_at_play + 1, doc.world().resource(Ticks).?.n);
+    try std.testing.expectEqual(boxes, flagCount(h));
+    doc.stop();
+    h.settle();
+    try std.testing.expectEqual(boxes, flagCount(h));
+    try std.testing.expect(doc.world().resource(ecs.EditMode).?.on);
+    for (0..h.ed.console.len()) |i| try std.testing.expect(h.ed.console.at(i).level != .err);
+}
+
+const Nudge = struct { after: u32, frames: u32 = 0 };
+
+fn nudgeSystem(w: *ecs.World) void {
+    if (!w.resource(ecs.EditMode).?.on) return;
+    const nudge = w.resource(Nudge).?;
+    nudge.frames += 1;
+    if (nudge.frames <= nudge.after) return;
+    var it = w.query(.{ scene.Name, *tr.Transform3D }).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(scene.Name), ch.slice(tr.Transform3D)) |n, *x| if (std.mem.eql(u8, n.str, "box a")) {
+            x.pos.x = 41;
+        };
+    }
+}
+
+fn installNudge(w: *ecs.World) void {
+    w.insertResource(Nudge{ .after = 0 });
+    w.addSystemWith(.update, .{ .name = "nudge", .edit = true }, nudgeSystem);
+}
+
+fn installLateNudge(w: *ecs.World) void {
+    w.insertResource(Nudge{ .after = 4 });
+    w.addSystemWith(.update, .{ .name = "nudge", .edit = true }, nudgeSystem);
+}
+
+fn editWriteReports(h: *const Harness) usize {
+    var n: usize = 0;
+    for (0..h.ed.console.len()) |i| {
+        const line = h.ed.console.at(i);
+        if (line.level == .err and std.mem.startsWith(u8, line.slice(), "an edit system changed Transform3D.pos of scene entity #")) n += 1;
+    }
+    return n;
+}
+
+test "editor: an edit system that changes a saved value of a scene entity is reported once, the scene keeps its value, and the tab is not marked unsaved" {
+    var h = try Harness.createDiskWith(.{ .text = scene_text, .install = installNudge });
+    defer h.deinit();
+    const x = h.local(h.sid("box a")).pos.x;
+    try std.testing.expect(x != 41);
+    for (0..40) |_| h.frame();
+    try std.testing.expectEqual(@as(usize, 1), editWriteReports(h));
+    try std.testing.expectEqual(x, h.local(h.sid("box a")).pos.x);
+    try std.testing.expect(!h.ed.doc.dirty);
+}
+
+test "editor: an edit system that changes a saved value on a later frame of the same revision is reported, and Save writes the scene's value" {
+    var h = try Harness.createDiskWith(.{ .text = scene_text, .install = installLateNudge });
+    defer h.deinit();
+    const doc = &h.ed.doc;
+    const x = h.local(h.sid("box a")).pos.x;
+    const revision = doc.revision;
+    h.frame();
+    try std.testing.expectEqual(@as(usize, 0), editWriteReports(h));
+    for (0..8) |_| h.frame();
+    try std.testing.expectEqual(revision, doc.revision);
+    try std.testing.expectEqual(@as(usize, 1), editWriteReports(h));
+    try std.testing.expectEqual(x, h.local(h.sid("box a")).pos.x);
+
+    try doc.save();
+    const saved = try h.scratch.read("scenes/t3.scene");
+    defer fileio.alloc.free(saved);
+    try std.testing.expect(std.mem.find(u8, saved, "41") == null);
+    try std.testing.expectEqual(@as(usize, 1), editWriteReports(h));
+
+    try doc.play();
+    doc.stop();
+    for (0..12) |_| h.frame();
+    try std.testing.expectEqual(@as(usize, 2), editWriteReports(h));
+    try std.testing.expectEqual(x, h.local(h.sid("box a")).pos.x);
+}
+
+const Tamper = enum { add, remove, destroy };
+const Tampering = struct { how: Tamper };
+
+fn tamperSystem(w: *ecs.World) void {
+    if (!w.resource(ecs.EditMode).?.on) return;
+    var found: ?ecs.Entity = null;
+    var it = w.query(.{ scene.Name, scene.SceneId }).chunks();
+    while (it.next()) |ch| {
+        for (ch.entities(), ch.slice(scene.Name)) |e, n| if (std.mem.eql(u8, n.str, "box a")) {
+            found = e;
+        };
+    }
+    const box = found orelse return;
+    switch (w.resource(Tampering).?.how) {
+        .add => w.add(box, camera3d.Camera3D{}),
+        .remove => w.remove(box, render3d_comps.Mesh3D),
+        .destroy => w.destroy(box),
+    }
+}
+
+fn installAdd(w: *ecs.World) void {
+    w.insertResource(Tampering{ .how = .add });
+    w.addSystemWith(.update, .{ .name = "tamper", .edit = true }, tamperSystem);
+}
+
+fn installRemove(w: *ecs.World) void {
+    w.insertResource(Tampering{ .how = .remove });
+    w.addSystemWith(.update, .{ .name = "tamper", .edit = true }, tamperSystem);
+}
+
+fn installDestroy(w: *ecs.World) void {
+    w.insertResource(Tampering{ .how = .destroy });
+    w.addSystemWith(.update, .{ .name = "tamper", .edit = true }, tamperSystem);
+}
+
+fn errorsStarting(h: *const Harness, text: []const u8) usize {
+    var n: usize = 0;
+    for (0..h.ed.console.len()) |i| {
+        const line = h.ed.console.at(i);
+        if (line.level == .err and std.mem.startsWith(u8, line.slice(), text)) n += 1;
+    }
+    return n;
+}
+
+test "editor: an edit system cannot add a component to a scene entity, remove one or destroy the entity: each is dropped and reported once, and Save writes the scene as it was" {
+    var plain = try Harness.createDisk(scene_text);
+    defer plain.deinit();
+    const own = try plain.ed.doc.sceneBytes();
+    defer alloc.free(own);
+    const Case = struct { install: *const fn (w: *ecs.World) void, report: []const u8 };
+    for ([_]Case{
+        .{ .install = installAdd, .report = "an edit system added or removed Camera3D on scene entity #1." },
+        .{ .install = installRemove, .report = "an edit system added or removed Mesh3D on scene entity #1." },
+        .{ .install = installDestroy, .report = "an edit system destroyed scene entity #1." },
+    }) |case| {
+        var h = try Harness.createDiskWith(.{ .text = scene_text, .install = case.install });
+        defer h.deinit();
+        const doc = &h.ed.doc;
+        for (0..10) |_| h.frame();
+        try std.testing.expectEqual(@as(usize, 1), errorsStarting(h, case.report));
+        const box = doc.entity(h.sid("box a")).?;
+        try std.testing.expect(doc.world().has(render3d_comps.Mesh3D, box));
+        try std.testing.expect(!doc.world().has(camera3d.Camera3D, box));
+        try std.testing.expect(!doc.dirty);
+        try doc.save();
+        const saved = try h.scratch.read("scenes/t3.scene");
+        defer fileio.alloc.free(saved);
+        try std.testing.expectEqualStrings(own, saved);
+    }
+}
+
+const Renamer = struct { mine: ?[]u8 = null };
+
+fn renameSystem(w: *ecs.World) void {
+    const held = w.resource(Renamer).?;
+    const to: []const u8 = if (w.resource(ecs.EditMode).?.on) "builtin:ground" else "builtin:cube";
+    var it = w.query(.{ scene.Name, *render3d_comps.Mesh3D }).chunks();
+    while (it.next()) |ch| {
+        for (ch.slice(scene.Name), ch.slice(render3d_comps.Mesh3D)) |n, *mesh| {
+            if (!std.mem.eql(u8, n.str, "box a")) continue;
+            if (held.mine) |old| alloc.free(old);
+            held.mine = alloc.dupe(u8, to) catch @panic("oom");
+            mesh.mesh = held.mine.?;
+        }
+    }
+}
+
+fn installRename(w: *ecs.World) void {
+    w.insertResource(Renamer{});
+    w.addSystemWith(.update, .{ .name = "rename", .edit = true }, renameSystem);
+}
+
+test "editor: a string an edit system replaces with its own allocation, freeing the one before, gets the document's text back from the document's copy" {
+    var h = try Harness.createDiskWith(.{ .text = scene_text, .install = installRename });
+    defer h.deinit();
+    const doc = &h.ed.doc;
+    defer if (doc.world().resource(Renamer).?.mine) |mine| alloc.free(mine);
+    for (0..10) |_| h.frame();
+    const box = doc.entity(h.sid("box a")).?;
+    try std.testing.expectEqualStrings("builtin:cube", doc.world().get(render3d_comps.Mesh3D, box).?.mesh);
+    try std.testing.expectEqual(@as(usize, 1), errorsStarting(h, "an edit system changed Mesh3D.mesh of scene entity #1."));
+    var plain = try Harness.createDisk(scene_text);
+    defer plain.deinit();
+    const own = try plain.ed.doc.sceneBytes();
+    defer alloc.free(own);
+    try doc.save();
+    const saved = try h.scratch.read("scenes/t3.scene");
+    defer fileio.alloc.free(saved);
+    try std.testing.expectEqualStrings(own, saved);
 }
 
 const terrain_scene =

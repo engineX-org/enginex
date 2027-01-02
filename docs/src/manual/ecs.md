@@ -161,6 +161,60 @@ contradicts itself panics at the call that closes the cycle and names both
 systems and their sets. Every `install` of the engine is idempotent: a second
 call on the same world does nothing.
 
+## Systems in the editor's edit mode
+
+While a scene is edited, the game does not tick and its systems do not run.
+A system added with `edit = true` is the exception. The editor runs it once a
+frame on the edited world, in its phase and set, with `world.updateEdit`. It
+is for a system that makes what the game shows from what the scene holds,
+such as grass it scatters over a ground entity:
+
+```zig
+{{#include ../../snippets/ecs.zig:edit}}
+```
+
+The same system runs in every tick of the running game, so one piece of code
+makes the entities in the editor and in the game.
+
+What an edit system can rely on:
+
+- The entities of the scene with the values the Inspector shows, and every
+  resource the game inserted in `install` or `create`.
+- `ecs.Time` with a `dt` of 0. `real_dt` is the time of the editor's frame.
+- The resource `ecs.EditMode`, whose `on` is true in the edit update and
+  false in a tick of the running game.
+- The models of `Mesh3D` entities it spawns are loaded, because the
+  renderer's own model loading is an edit system.
+
+What it cannot rely on:
+
+- Physics, animation, navigation, cameras, timers, rules and scripts. They do
+  not run in edit mode, so a ray cast, a collision event or an animated pose
+  is not there. Read the scene's own data, such as a terrain's heights.
+- Being called once. It runs every frame and again after every rebuild of
+  the scene, so it checks what it made before it makes it again. A slow edit
+  system slows the editor.
+- Entities it spawned before a rebuild. Undo, a change of tab, Play and Stop
+  build the world again, and the system makes its entities again on the next
+  frame.
+
+An edit system spawns entities and changes the entities it spawned. It must
+not change a saved value of a scene entity. Every frame the editor compares
+the saved fields of the scene's entities before and after the edit systems
+and puts back each value a system changed, so Save, Play and a change of tab
+read the scene's own values. The Console names the component, the field and
+the entity of the first such change after each build of the scene. Fields
+that are runtime state, such as the loaded model of a `Mesh3D`, are left to
+the systems.
+
+The same holds for the shape of a scene entity. When an edit system destroys
+one, or adds a saved component to it or removes one from it, the world drops
+the change and the Console reports it. This covers every entity with a scene
+id, also the entities of another scene that the game loaded beside the open
+one.
+[Generated and runtime entities](editor.md#generated-and-runtime-entities)
+describes how the editor shows what an edit system spawned.
+
 ## Scripts
 
 A script is a component with `start`, `update` or `onDestroy` hooks. The hooks

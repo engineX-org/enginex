@@ -13,3 +13,9 @@ pub const Time = struct {
     /// The world is paused (`World.pause`).
     paused: bool = false,
 };
+
+/// A resource of every world. `on` is true while the editor runs the world in edit mode (`World.updateEdit`), where
+/// only the systems added with `edit = true` run, and false in every update of a running game.
+pub const EditMode = struct {
+    on: bool = false,
+};

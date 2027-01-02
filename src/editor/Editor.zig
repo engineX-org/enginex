@@ -670,6 +670,7 @@ fn hookFrame(ctx: *anyopaque, dt: f64) void {
     e.syncKeyboard();
     if (e.freeze_preview) e.gx.frame_dt = 0;
     e.closeIdleEdit();
+    e.report("edit systems", e.doc.updateEdit(@floatCast(dt)));
     e.doc.forgetShapes();
     e.report("list", e.doc.list(&e.items));
     e.is3d = profile.has3d and scene3.is3d(&e.doc, e.items.items);

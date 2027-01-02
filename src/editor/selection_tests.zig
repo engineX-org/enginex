@@ -205,6 +205,7 @@ pub const Rig = struct {
         c.igNewFrame();
         if (ed.doc.mode == .edit) tr.propagate2D(ed.doc.world());
         ed.closeIdleEdit();
+        ed.doc.updateEdit(1.0 / 60.0) catch |err| @panic(@errorName(err));
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = false;
         ed.shortcuts();

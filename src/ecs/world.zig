@@ -6,6 +6,7 @@ const clock = @import("../clock.zig");
 const cmds = @import("commands.zig");
 const cpu = @import("../platform/cpu.zig");
 const debug = @import("../debug.zig");
+const EditMode = @import("time.zig").EditMode;
 const events = @import("events.zig");
 const gfx = @import("../gfx.zig");
 const jobs = @import("jobs.zig");
@@ -136,6 +137,12 @@ pub const World = struct {
     /// The sets whose systems do not run while the world is paused.
     paused_sets: system.SetMask = .empty,
     pause_request: ?struct { paused: bool, sets: system.SetMask } = null,
+    in_update_edit: bool = false,
+    /// What the edit systems must leave as it is, which the editor sets before `updateEdit`: an entity with the
+    /// component `marker` is not destroyed, and it neither gets nor loses `marker` or a component of `saved`, nor
+    /// has one overwritten through `add`. Such a change is dropped and `edit_refused` names the first one.
+    edit_keep: ?EditKeep = null,
+    edit_refused: ?EditRefused = null,
     sys_running: bool = false,
     exclusive_running: bool = false,
     iter_locks: std.atomic.Value(u32) = .init(0),
@@ -161,6 +168,7 @@ pub const World = struct {
         };
         _ = w.findOrCreateArchetype(.{});
         w.insertResource(Time{});
+        w.insertResource(EditMode{});
         return w;
     }
 
@@ -436,7 +444,7 @@ pub const World = struct {
         w.assertStructural();
         const s = w.slotOf(e) orelse return;
         const a = w.archetypes.items[s.arch];
-        if (!a.mask.has(id)) return;
+        if (!a.mask.has(id) or w.refusedInEdit(e, a, id)) return;
         var dst_id = a.edge_rem[id];
         if (dst_id == none_arch) {
             dst_id = w.findOrCreateArchetype(a.mask.without(id));
@@ -459,6 +467,7 @@ pub const World = struct {
     pub fn destroyUnchecked(w: *World, e: Entity) void {
         const s = w.slotOf(e) orelse return;
         const a = w.archetypes.items[s.arch];
+        if (w.refusedInEdit(e, a, null)) return;
         if (a.mask.intersects(w.destroy_mask)) script.runDestroyHooks(w, a, e, s.chunk, s.row);
         if (a.has_deinit) a.callDeinits(s.chunk, s.row);
         if (a.swapRemove(&w.chunk_pool, s.chunk, s.row)) |m| {
@@ -513,6 +522,7 @@ pub const World = struct {
     fn addRaw(w: *World, e: Entity, id: u16, bytes: []const u8) bool {
         const s = w.slotOf(e) orelse return false;
         const a = w.archetypes.items[s.arch];
+        if (w.refusedInEdit(e, a, id)) return false;
         if (a.mask.has(id)) {
             const col = a.col_slot[id];
             if (col != none_col) {
@@ -544,7 +554,7 @@ pub const World = struct {
         const id = reg.components.of(T);
         const s = w.slotOf(e) orelse return;
         const a = w.archetypes.items[s.arch];
-        if (!a.mask.has(id)) return;
+        if (!a.mask.has(id) or w.refusedInEdit(e, a, id)) return;
         var dst_id = a.edge_rem[id];
         if (dst_id == none_arch) {
             dst_id = w.findOrCreateArchetype(a.mask.without(id));
@@ -744,10 +754,29 @@ pub const World = struct {
         w.addSystemWith(phase, .{ .set = set, .name = name }, f);
     }
 
+    pub const EditKeep = struct { marker: u16, saved: Mask };
+
+    /// A change `edit_keep` refused: the entity, and the component an edit system added or removed, or null when
+    /// it destroyed the entity.
+    pub const EditRefused = struct { e: Entity, id: ?u16 };
+
+    fn refusedInEdit(w: *World, e: Entity, a: *const Archetype, id: ?u16) bool {
+        if (!w.in_update_edit) return false;
+        const keep = w.edit_keep orelse return false;
+        if (!a.mask.has(keep.marker)) return false;
+        if (id) |changed| if (changed != keep.marker and !keep.saved.has(changed)) return false;
+        if (w.edit_refused == null) w.edit_refused = .{ .e = e, .id = id };
+        return true;
+    }
+
     pub const SystemOptions = struct {
         set: Set = .game,
         name: []const u8 = "",
         timed: bool = false,
+        /// The system also runs in the editor's edit mode (`updateEdit`), every frame, with a `Time.dt` of 0. It is
+        /// for a system that makes what the game shows from what the scene holds, such as entities it generates. It
+        /// must give the same result when it runs again on a world it has already run on.
+        edit: bool = false,
     };
 
     pub fn addSystemWith(w: *World, comptime phase: Phase, comptime o: SystemOptions, comptime f: anytype) void {
@@ -755,6 +784,7 @@ pub const World = struct {
         var s = system.init(w, f);
         s.set = o.set;
         s.name = o.name;
+        s.edit = o.edit;
         if (o.timed and prof.enabled) s.zone_id = prof.zoneIdFor("sys." ++ o.name);
         const pi = @backingInt(phase);
         w.systems[pi].append(w.alloc, s) catch @panic("ecs: out of memory (systems)");
@@ -881,7 +911,7 @@ pub const World = struct {
             }
             start = end;
         }
-        if (phase == .update and !w.paused_sets.isSet(@backingInt(Set.game))) script.runAll(w);
+        if (phase == .update and !w.in_update_edit and !w.paused_sets.isSet(@backingInt(Set.game))) script.runAll(w);
         w.sys_running = false;
         for (w.systems[pi].items) |*s| {
             if (s.zone_id == system.System.no_zone) continue;
@@ -923,9 +953,26 @@ pub const World = struct {
             w.pause_request = null;
         }
         const game_dt = if (w.paused) 0 else dt;
+        w.resource(EditMode).?.on = false;
         const now = w.resource(Time).?;
         now.* = .{ .dt = game_dt, .real_dt = real_dt, .elapsed = now.elapsed + game_dt, .real_elapsed = now.real_elapsed + real_dt, .paused = w.paused };
         inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), game_dt);
+        for (w.event_queues.items, w.event_ends.items) |q, end| end(q);
+    }
+
+    /// The update of the editor's edit mode: runs every phase in order with a sync point after each, but only the
+    /// systems added with `edit = true`, whatever is paused. Scripts do not run. `Time.dt` is 0 and game time
+    /// stands still; `real_dt` is the frame's time and `Time.real_elapsed` counts it. The resource `EditMode` is
+    /// on until the next `update`.
+    pub fn updateEdit(w: *World, real_dt: f32) void {
+        if (@import("builtin").mode.runtimeSafety()) w.checkRenderHooksAddress() catch @panic("ecs: a world with render hooks was moved");
+        w.in_update_edit = true;
+        defer w.in_update_edit = false;
+        w.edit_refused = null;
+        w.resource(EditMode).?.on = true;
+        const now = w.resource(Time).?;
+        now.* = .{ .dt = 0, .real_dt = real_dt, .elapsed = now.elapsed, .real_elapsed = now.real_elapsed + real_dt, .paused = w.paused };
+        inline for (@typeInfo(Phase).@"enum".field_names) |name| w.runPhase(@field(Phase, name), 0);
         for (w.event_queues.items, w.event_ends.items) |q, end| end(q);
     }
 };

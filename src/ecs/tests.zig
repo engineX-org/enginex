@@ -1000,3 +1000,42 @@ test "ecs: insertCreate builds a resource where the world keeps it" {
     try std.testing.expectEqual(@intFromPtr(again), again.self_addr);
     try std.testing.expectEqual(@as(u32, 9), again.value);
 }
+
+const Runs = struct { edit: u32 = 0, game: u32 = 0, dt_in_edit: f32 = -1, edit_mode_seen: bool = false };
+
+fn editCounted(runs: ecs.ResMut(Runs), time: Res(ecs.Time), mode: Res(ecs.EditMode)) void {
+    runs.ptr.edit += 1;
+    if (mode.ptr.on) {
+        runs.ptr.dt_in_edit = time.ptr.dt;
+        runs.ptr.edit_mode_seen = true;
+    }
+}
+
+fn gameCounted(runs: ecs.ResMut(Runs)) void {
+    runs.ptr.game += 1;
+}
+
+test "ecs: updateEdit runs only the systems added with edit, with a dt of 0 and EditMode on, and update runs them all with EditMode off" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    w.insertResource(Runs{});
+    w.addSystemWith(.update, .{ .name = "edit", .edit = true }, editCounted);
+    w.addSystem(.update, gameCounted);
+    w.pause(&.{.game});
+
+    w.updateEdit(0.25);
+    w.updateEdit(0.25);
+    const runs = w.resource(Runs).?;
+    try std.testing.expectEqual(@as(u32, 2), runs.edit);
+    try std.testing.expectEqual(@as(u32, 0), runs.game);
+    try std.testing.expect(runs.edit_mode_seen);
+    try std.testing.expectEqual(@as(f32, 0), runs.dt_in_edit);
+    try std.testing.expectEqual(@as(f64, 0), w.time().elapsed);
+    try std.testing.expectEqual(@as(f64, 0.5), w.time().real_elapsed);
+
+    w.unpause();
+    w.update(0.5);
+    try std.testing.expectEqual(@as(u32, 3), runs.edit);
+    try std.testing.expectEqual(@as(u32, 1), runs.game);
+    try std.testing.expect(!w.resource(ecs.EditMode).?.on);
+}
