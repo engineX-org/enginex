@@ -6,6 +6,7 @@ const data_files = @import("../data_files.zig");
 const doc_mod = @import("doc.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fileio = @import("../fileio.zig");
+const fixed_text = @import("../fixed_text.zig");
 const ig = @import("ig.zig");
 const keys = @import("shortcuts.zig");
 const m = @import("../math.zig");
@@ -203,6 +204,9 @@ block: [2]u16 = .{ 1, 1 },
 orient: tilemap2d.Orient = .{},
 /// The tile of the Tile Palette that a press began on, while the drag that picks a block lasts.
 drag_from: ?u16 = null,
+/// Why the fields of the Tile Palette refused the last edit; empty after one they took.
+refused: [200]u8 = undefined,
+refused_len: usize = 0,
 mode: Mode = .pick,
 new_set: NewSet = .{},
 stroke: ?Stroke = null,
@@ -557,7 +561,8 @@ pub fn newSet(s: *TilePaint, o: struct { ed: *Editor, key: []const u8 }) ?[]cons
 /// The Tile Palette panel: the tools, and the tile set of the primary's `TileMap2D` cut into its
 /// tiles. A click on a tile makes it the picked tile and turns the brush on unless the line, the
 /// rectangle or the fill is. A drag over tiles picks the block of tiles between the press and the
-/// pointer. A new pick is not flipped and not turned. With Collision on, a click changes the `collision` of the tile instead:
+/// pointer. A new pick is not flipped and not turned. The fields above the tiles edit the tile set and
+/// the picked tile: see `setFields` and `tileFields`. With Collision on, a click changes the `collision` of the tile instead:
 /// none, then the whole tile, then its lower half, and a tile with another rect keeps it. With
 /// One-way or Trigger on, a click turns that flag of the tile on or off and the other flag off. Each
 /// change rewrites the entry of the tile in the tile set file as one undo step. A hovered tile shows
@@ -610,6 +615,14 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
         if (s.block[0] * s.block[1] == 1) ig.textColoredf(dim, "tile {d} {s}{s}", .{ s.tile, picked.name, way }) else ig.textColoredf(dim, "{d} x {d} tiles from {d}{s}", .{ s.block[0], s.block[1], s.tile, way });
     } else ig.textColoredf(dim, "no tile", .{});
     s.marks.mark("picked", .{});
+    if (s.setFields(.{ .ed = ed, .set = ts })) |edit| return s.change(.{ .ed = ed, .set = ts, .what = .{ .field = edit.field }, .label = edit.label });
+    if (ts.tile(s.tile)) |picked| {
+        if (s.tileFields(picked)) |edit| return s.change(.{ .ed = ed, .set = ts, .what = .{ .tile = edit.tile }, .label = edit.label });
+    }
+    if (s.refused_len != 0) {
+        ig.textColoredf(red, "{s}", .{s.refused[0..s.refused_len]});
+        s.marks.mark("tile_refused", .{});
+    }
     const tex = ed.run_assets.texture(ts.file.atlas);
     const size = ts.tileSize().scale(s.zoom);
     _ = c.igBeginChild("##tiles", ig.v2(0, 0), 0, c.ImGuiWindowFlags_HorizontalScrollbar);
@@ -648,6 +661,7 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
         if (s.mode == .pick and c.igIsItemActivated()) {
             s.drag_from = index;
             s.orient = .{};
+            s.refused_len = 0;
         }
         if (s.drag_from != null and c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) dragged_to = index;
         const marked: ?m.Rect = switch (s.mode) {
@@ -677,12 +691,12 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
         };
         if (c.igIsItemHovered(0)) {
             const tile = &ts.tiles[i];
-            var cb: [128]u8 = undefined;
+            var cb: [160]u8 = undefined;
             const collision: []const u8 = switch (tile.collision) {
                 .none => "none",
                 .full => "full",
                 .rect => |r| if (s.mode == .collision and !r.eql(lower_half))
-                    ig.labelf(&cb, "rect {d} {d} {d} {d}, a rect of its own that a click leaves as it is", .{ r.pos.x, r.pos.y, r.size.x, r.size.y })
+                    ig.labelf(&cb, "rect {d} {d} {d} {d}, a rect of its own that a click leaves as it is and the fields above change", .{ r.pos.x, r.pos.y, r.size.x, r.size.y })
                 else
                     ig.labelf(&cb, "rect {d} {d} {d} {d}", .{ r.pos.x, r.pos.y, r.size.x, r.size.y }),
             };
@@ -719,13 +733,191 @@ pub fn draw(s: *TilePaint, ed: *Editor) void {
             tile.one_way = false;
         },
     }
-    const what = s.mode.label();
-    const on_disk = ed.run_assets.files.read(ts.path) orelse return ed.console.err("{s}: cannot read {s}", .{ what, ts.path });
+    s.change(.{ .ed = ed, .set = ts, .what = .{ .tile = tile }, .label = s.mode.label() });
+}
+
+/// What `change` writes into a tile set file: the entry of a tile, or a top level field.
+const Change = union(enum) { tile: tilemap2d.Tile, field: tilemap2d.TileSetFile.Field };
+
+/// Writes `what` into the file of `set`, as one undo step called `label`, and leaves every other byte of
+/// the file. A collision rect with no area inside the tile is refused. So is a field whose value leaves
+/// the atlas with no tile, or with fewer tiles than the entries of the file name. `refused` says why.
+/// The scene is built again, so `set` is gone when this returns.
+fn change(s: *TilePaint, o: struct { ed: *Editor, set: *const tilemap2d.TileSet, what: Change, label: []const u8 }) void {
+    const ed = o.ed;
+    s.refused_len = 0;
+    var why: std.Io.Writer = .fixed(&s.refused);
+    defer s.refused_len = why.buffered().len;
+    switch (o.what) {
+        .tile => |tile| switch (tile.collision) {
+            .rect => |r| {
+                const inside = r.pos.x >= 0 and r.pos.y >= 0 and r.size.x > 0 and r.size.y > 0 and r.pos.x + r.size.x <= 1 and r.pos.y + r.size.y <= 1;
+                if (!inside) return fixed_text.print(&why, "A rect of {d} {d} {d} {d} is refused: it is in tile units and needs an area inside 0 0 1 1.", .{ r.pos.x, r.pos.y, r.size.x, r.size.y });
+            },
+            .none, .full => {},
+        },
+        .field => |field| {
+            var file = o.set.file;
+            switch (field) {
+                .atlas => |v| file.atlas = v,
+                .normal_atlas => |v| file.normal_atlas = v,
+                .tile_size => |v| file.tile_size = v,
+                .margin => |v| file.margin = v,
+                .spacing => |v| file.spacing = v,
+            }
+            if (file.atlas.len == 0 or !ed.run_assets.files.has(file.atlas)) return fixed_text.print(&why, "The asset folder has no image {s}.", .{file.atlas});
+            const image = ed.run_assets.texture(file.atlas).size();
+            const columns, const rows = file.grid(image);
+            if (columns == 0 or rows == 0) return fixed_text.print(&why, "Refused: {s} is {d} x {d} texels and would hold no tile of {d} x {d} with a margin of {d} and a spacing of {d}.", .{ file.atlas, image.x, image.y, file.tile_size[0], file.tile_size[1], file.margin, file.spacing });
+            var lost: usize = 0;
+            for (o.set.file.tiles) |tile| {
+                if (tile.index >= columns * rows) lost += 1;
+            }
+            if (lost != 0) return fixed_text.print(&why, "Refused: the set would hold {d} x {d} tiles, and {d} tile {s} of tile {d} and above would be lost. Clear them first.", .{ columns, rows, lost, if (lost == 1) "entry" else "entries", columns * rows });
+        },
+    }
+    const on_disk = ed.run_assets.files.read(o.set.path) orelse return ed.console.err("{s}: cannot read {s}", .{ o.label, o.set.path });
     defer fileio.alloc.free(on_disk);
-    const text = ed.gpa.dupeSentinel(u8, on_disk, 0) catch return ed.report(what, error.OutOfMemory);
+    const text = ed.gpa.dupeSentinel(u8, on_disk, 0) catch return ed.report(o.label, error.OutOfMemory);
     defer ed.gpa.free(text);
     var diag: scene.Diag = .{};
-    const edited = tilemap2d.TileSetFile.withTile(.{ .gpa = ed.gpa, .name = ts.path, .text = text, .tile = tile, .diag = &diag }) catch return ed.console.err("{s}: {s}", .{ what, diag.message() });
+    const edited = switch (o.what) {
+        .tile => |tile| tilemap2d.TileSetFile.withTile(.{ .gpa = ed.gpa, .name = o.set.path, .text = text, .tile = tile, .diag = &diag }),
+        .field => |field| tilemap2d.TileSetFile.withField(.{ .gpa = ed.gpa, .name = o.set.path, .text = text, .field = field, .diag = &diag }),
+    } catch return ed.console.err("{s}: {s}", .{ o.label, diag.message() });
     defer ed.gpa.free(edited);
-    ed.report(what, ed.doc.commitFiles(.{ .edits = &.{.{ .set = null, .root = .assets, .path = ts.path, .text = edited }}, .label = what }));
+    ed.report(o.label, ed.doc.commitFiles(.{ .edits = &.{.{ .set = null, .root = .assets, .path = o.set.path, .text = edited }}, .label = o.label }));
+}
+
+/// The fields of the tile set, above the tiles of the Tile Palette: its atlas and normal atlas, each with
+/// a list of the images, the size of a tile, the margin and the spacing, and how many tiles the atlas
+/// holds. Returns the field an edit that ended in this frame gives, with the name of the undo step, or
+/// null.
+fn setFields(s: *TilePaint, o: struct { ed: *Editor, set: *const tilemap2d.TileSet }) ?struct { field: tilemap2d.TileSetFile.Field, label: []const u8 } {
+    const Field = tilemap2d.TileSetFile.Field;
+    const ed = o.ed;
+    const file = &o.set.file;
+    const w = &s.marks;
+    var field: ?Field = null;
+    var label: []const u8 = "";
+    inline for (.{ "atlas", "normal_atlas" }, .{ file.atlas, file.normal_atlas }, .{ "Tile set atlas", "Tile set normal atlas" }, .{ "The image of the tiles.", "A normal map laid out like the atlas, for lit maps. None is flat." }) |name, now, step, tip| {
+        var lb: [240]u8 = undefined;
+        const shown = if (now.len == 0) "(none)" else now;
+        if (w.button("set_" ++ name, .{}, ig.labelf(&lb, "{s}: {s}###set_" ++ name, .{ name, shown }))) _ = c.igOpenPopup("pick_" ++ name, 0);
+        if (c.igIsItemHovered(0)) c.igSetTooltip(tip);
+        if (c.igBeginPopup("pick_" ++ name, 0)) {
+            if (ed.assets.listPicker(.{ .ed = ed, .list = ed.assets.collect(ed, .images), .hint = &.{}, .current = now, .pictures = .image, .none = comptime std.mem.eql(u8, name, "normal_atlas"), .marks = w })) |chosen| {
+                if (!std.mem.eql(u8, chosen, now)) {
+                    field = @unionInit(Field, name, chosen);
+                    label = step;
+                }
+                c.igCloseCurrentPopup();
+            }
+            c.igEndPopup();
+        }
+        c.igSameLine();
+    }
+    ig.textColoredf(dim, "{d} x {d} tiles", .{ o.set.columns, o.set.count / o.set.columns });
+    w.mark("set_count", .{});
+    inline for (.{ "tile w", "tile h", "margin", "spacing" }, .{ "set_tile_w", "set_tile_h", "set_margin", "set_spacing" }, .{ file.tile_size[0], file.tile_size[1], file.margin, file.spacing }, 0..) |title, key, now, part| {
+        if (part != 0) c.igSameLine();
+        if (w.floatField(key, .{}, title ++ "##" ++ key, @floatFromInt(now), 52, "%.0f")) |typed| {
+            const value: u32 = @intFromFloat(std.math.clamp(@round(typed), 0, 65535));
+            field = switch (part) {
+                0 => .{ .tile_size = .{ value, file.tile_size[1] } },
+                1 => .{ .tile_size = .{ file.tile_size[0], value } },
+                2 => .{ .margin = value },
+                else => .{ .spacing = value },
+            };
+            label = switch (part) {
+                0, 1 => "Tile set tile size",
+                2 => "Tile set margin",
+                else => "Tile set spacing",
+            };
+        }
+        if (c.igIsItemHovered(0)) c.igSetTooltip(switch (part) {
+            0, 1 => "Texels of a tile.",
+            2 => "Texels around the tiles at the edge of the image.",
+            else => "Texels between two tiles of the image.",
+        });
+    }
+    return .{ .field = field orelse return null, .label = label };
+}
+
+/// The fields of the picked tile, above the tiles of the Tile Palette: its name, value, `walkable`,
+/// collision with the numbers of a rect, `one_way` and `trigger`. Returns the tile as an edit that ended
+/// in this frame leaves it, with the name of the undo step, or null.
+fn tileFields(s: *TilePaint, tile: *const tilemap2d.Tile) ?struct { tile: tilemap2d.Tile, label: []const u8 } {
+    var out = tile.*;
+    var label: ?[]const u8 = null;
+    const w = &s.marks;
+    ig.textColoredf(dim, "tile {d}", .{tile.index});
+    c.igSameLine();
+    if (w.textField("tile_name", .{}, "name##tile_name", tile.name, 110)) |name| {
+        out.name = name;
+        label = "Tile name";
+    }
+    if (c.igIsItemHovered(0)) c.igSetTooltip("A short name for the game, such as spikes.");
+    c.igSameLine();
+    if (w.floatField("tile_value", .{}, "value##tile_value", @floatFromInt(tile.value), 60, "%.0f")) |value| {
+        out.value = @intFromFloat(std.math.clamp(@round(value), -2147483648.0, 2147483520.0));
+        label = "Tile value";
+    }
+    if (c.igIsItemHovered(0)) c.igSetTooltip("A whole number for the game, such as a damage.");
+    c.igSameLine();
+    if (w.checkbox("tile_walkable", .{}, "walkable##tile_walkable", tile.walkable)) |on| {
+        out.walkable = on;
+        label = "Tile walkable";
+    }
+    if (c.igIsItemHovered(0)) c.igSetTooltip("An agent of the 2D navigation may walk on the tile.");
+    const kinds = [_][]const u8{ "none", "full", "rect" };
+    const kind: usize = switch (tile.collision) {
+        .none => 0,
+        .full => 1,
+        .rect => 2,
+    };
+    if (w.combo("tile_collision", .{}, "collision##tile_collision", kinds[kind], &kinds, 70)) |picked| {
+        if (picked != kind) {
+            out.collision = switch (picked) {
+                0 => .none,
+                1 => .full,
+                else => .{ .rect = lower_half },
+            };
+            label = "Tile collision";
+        }
+    }
+    if (c.igIsItemHovered(0)) c.igSetTooltip("What of the tile blocks bodies: nothing, the whole tile, or a rect in tile units.");
+    switch (tile.collision) {
+        .rect => |r| inline for (.{ "x", "y", "w", "h" }, .{ r.pos.x, r.pos.y, r.size.x, r.size.y }, 0..) |axis, now, part| {
+            c.igSameLine();
+            if (w.floatField("tile_rect_" ++ axis, .{}, axis ++ "##tile_rect", now, 52, "%.3f")) |value| {
+                var rect = r;
+                switch (part) {
+                    0 => rect.pos.x = value,
+                    1 => rect.pos.y = value,
+                    2 => rect.size.x = value,
+                    else => rect.size.y = value,
+                }
+                out.collision = .{ .rect = rect };
+                label = "Tile collision";
+            }
+            if (c.igIsItemHovered(0)) c.igSetTooltip("The rect in tile units, inside 0 0 1 1: x and y of its top left corner, then its width and height.");
+        },
+        .none, .full => {},
+    }
+    c.igSameLine();
+    if (w.checkbox("tile_one_way", .{}, "one-way##tile_one_way", tile.one_way)) |on| {
+        out.one_way = on;
+        if (on) out.trigger = false;
+        label = "Tile one-way";
+    }
+    if (c.igIsItemHovered(0)) c.igSetTooltip("The tile is a platform that a character passes from below. A trigger tile stops being one.");
+    c.igSameLine();
+    if (w.checkbox("tile_trigger", .{}, "trigger##tile_trigger", tile.trigger)) |on| {
+        out.trigger = on;
+        if (on) out.one_way = false;
+        label = "Tile trigger";
+    }
+    if (c.igIsItemHovered(0)) c.igSetTooltip("The tile blocks nothing and sends the trigger events of the map's entity. A platform tile stops being one.");
+    return .{ .tile = out, .label = label orelse return null };
 }
