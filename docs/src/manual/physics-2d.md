@@ -50,6 +50,36 @@ above it and moving down. Dynamic bodies treat it as an ordinary solid. A tile
 of a [tile map](2d/tile-maps.md#platforms-and-triggers) can be a platform or a
 trigger in the same way.
 
+## Forces, impulses and locks
+
+Five methods of `Body2D` push a dynamic body, as in
+[3D physics](physics-3d.md#forces-impulses-and-locks):
+
+- `addForce(force)` pushes it through its center of mass.
+- `addTorque(torque)` turns it about its center of mass. A positive torque
+  turns it the way a positive `angular_velocity` does.
+- `addForceAt(.{ .force, .point })` pushes it at a world point. A point off the
+  center of mass also turns it.
+- `addImpulse(impulse)` adds impulse over mass to its velocity, on top of a
+  `velocity` the game wrote in the same tick.
+- `addImpulseAt(.{ .impulse, .point })` does the same at a world point. A point
+  off the center of mass also changes the angular velocity.
+
+```zig
+{{#include ../../snippets/physics_2d.zig:forces}}
+```
+
+What a tick adds acts in the physics step of that tick and is then cleared, so
+a force that lasts is added every tick, from a system in `.update` or a
+script's `update`. A frame that runs several ticks applies a force added once
+to one tick only. While the world is paused (`dt` of 0) what was added waits for
+the next step. Static, kinematic and character bodies ignore the five methods.
+
+`lock_translation` is a `physics2d.AxisLocks`, an `x` and a `y` flag for each
+axis the body may not move along. `lock_rotation` is a `physics2d.RotationLock`,
+whose one flag `z` stops the body turning, as the same field of 3D physics does
+for each of its axes. The Inspector shows every flag as a tick box.
+
 ## Collision hooks
 
 A script component on the entity gets hooks:
@@ -97,7 +127,8 @@ without interpolation from its old place.
 Game code and scripts set `Body2D.velocity` in `.update`. In `.post_update` the
 physics systems run in the set `.physics`:
 
-1. Sync new bodies, and apply teleports and velocity writes of game code.
+1. Sync new bodies, and apply teleports, velocity writes, forces and impulses
+   of game code.
 2. Move characters, on all workers.
 3. Drive kinematic bodies.
 4. Step Box2D on the ECS workers.

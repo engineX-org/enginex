@@ -1,7 +1,7 @@
 //! The 3D physics systems. One tick, in `.post_update` (after game code and scripts ran in `.update`):
 //!
 //!   syncBodies       create Jolt bodies for new entities, destroy those that lost a component, apply
-//!                    teleports and velocity writes of game code
+//!                    teleports, velocity writes, forces and impulses of game code
 //!   syncTerrains     build the height field body of each `Terrain3D` with a collision layer, again when it changed
 //!   moveCharacters   move_and_slide for every `.character` body (Jolt's CharacterVirtual)
 //!   driveKinematics  integrate `.kinematic` bodies and hand their new place to Jolt as a target
@@ -94,6 +94,7 @@ pub fn Pipeline(Layer: type) type {
                 .linear_damping = b.linear_damping,
                 .angular_damping = b.angular_damping,
                 .lock_rotation = b.lock_rotation,
+                .lock_translation = b.lock_translation,
                 .bullet = b.bullet,
                 .can_sleep = b.can_sleep,
             };
@@ -148,12 +149,13 @@ pub fn Pipeline(Layer: type) type {
                 cmd.remove(e, tr.ChildOf);
             }
 
+            const stepping = !edit and w.time().dt > 0;
             const q_sync = w.query(.{ Transform3D, ?Global, *Body3D, ?tr.ChildOf });
             var it_sync = q_sync.chunks();
             while (it_sync.next()) |ch| {
                 const gs = ch.slice(Global);
                 const cs = ch.slice(tr.ChildOf);
-                for (ch.slice(Transform3D), ch.slice(Body3D), 0..) |t, *b, i| syncOne(.{ .p = p, .t = if (gs.len > 0) gs[i].local() else t, .b = b, .parented = cs.len > 0 and !cs[i].parent.isNull(), .edit = edit });
+                for (ch.slice(Transform3D), ch.slice(Body3D), 0..) |t, *b, i| syncOne(.{ .p = p, .t = if (gs.len > 0) gs[i].local() else t, .b = b, .parented = cs.len > 0 and !cs[i].parent.isNull(), .edit = edit, .stepping = stepping });
             }
         }
 
@@ -223,6 +225,11 @@ pub fn Pipeline(Layer: type) type {
                 o.b.rt = .{ .alive = true, .phys = o.p, .layer = d.layer, .body = made.inner, .character = made.character, .last_pos = o.t.pos, .last_rot = o.t.rot, .last_vel = o.b.velocity, .last_av = o.b.angular_velocity };
                 return;
             }
+            if (d.kind == .dynamic and !d.is_trigger and world_mod.allowedDofs(d.lock_translation, d.lock_rotation) == 0) {
+                log.err("physics3d: entity {d} is a dynamic body that locks every axis of translation and rotation; it is not built (unlock one axis, or make it static)\n", .{o.e.index});
+                o.b.rt.failed = true;
+                return;
+            }
             const id = o.p.createBody(o.e, d) orelse {
                 log.warn("physics3d: entity {d} has a shape Jolt cannot build (a hull needs 4 points that are not coplanar, a mesh needs triangles)\n", .{o.e.index});
                 o.b.rt.failed = true;
@@ -243,12 +250,15 @@ inline fn movedFrom(t: Transform3D, rt: anytype, parented: bool) bool {
 }
 
 /// `t` is the world transform of the body.
-fn syncOne(o: struct { p: *Physics3D, t: Transform3D, b: *Body3D, parented: bool, edit: bool }) void {
+fn syncOne(o: struct { p: *Physics3D, t: Transform3D, b: *Body3D, parented: bool, edit: bool, stepping: bool }) void {
     const p = o.p;
     const t = o.t;
     const b = o.b;
     const rt = &b.rt;
     if (!rt.alive) return;
+    defer if (o.stepping or o.edit or b.kind != .dynamic) {
+        rt.pushes = .{};
+    };
     const kind: BodyKind = if (o.edit and b.kind == .kinematic) .static else b.kind;
     switch (kind) {
         .static, .dynamic => {
@@ -270,6 +280,34 @@ fn syncOne(o: struct { p: *Physics3D, t: Transform3D, b: *Body3D, parented: bool
                     var v = v3(b.angular_velocity);
                     jc.JPH_BodyInterface_SetAngularVelocity(p.body_if_nolock, rt.body, &v);
                     rt.last_av = b.angular_velocity;
+                }
+                // Jolt applies a force in the coming step and clears it after.
+                const pushes = rt.pushes;
+                if (o.stepping) {
+                    var torque = pushes.torque;
+                    var angular: Vec3 = .zero;
+                    if (pushes.has_at) {
+                        var com: jc.JPH_RVec3 = undefined;
+                        jc.JPH_BodyInterface_GetCenterOfMassPosition(p.body_if_nolock, rt.body, &com);
+                        const lever = pushes.at_ref.sub(.{ .x = @floatCast(com.x), .y = @floatCast(com.y), .z = @floatCast(com.z) });
+                        torque = torque.add(pushes.at_moment).add(lever.cross(pushes.at_force));
+                        angular = pushes.at_angular.add(lever.cross(pushes.at_impulse));
+                    }
+                    const force = pushes.force.add(pushes.at_force);
+                    if (!sameV(force, .zero) or !sameV(torque, .zero)) {
+                        var f = v3(force);
+                        var tq = v3(torque);
+                        jc.JPH_BodyInterface_AddForceAndTorque(p.body_if_nolock, rt.body, &f, &tq);
+                    }
+                    const impulse = pushes.impulse.add(pushes.at_impulse);
+                    if (!sameV(impulse, .zero)) {
+                        var i = v3(impulse);
+                        jc.JPH_BodyInterface_AddImpulse(p.body_if_nolock, rt.body, &i);
+                    }
+                    if (!sameV(angular, .zero)) {
+                        var a = v3(angular);
+                        jc.JPH_BodyInterface_AddAngularImpulse(p.body_if_nolock, rt.body, &a);
+                    }
                 }
             }
         },

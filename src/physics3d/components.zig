@@ -24,11 +24,21 @@ pub const BodyKind = enum(u8) {
     character,
 };
 
+/// The world axes a dynamic body may not move along or turn about (`Body3D.lock_translation` and
+/// `Body3D.lock_rotation`).
+pub const AxisLocks = struct {
+    x: bool = false,
+    y: bool = false,
+    z: bool = false,
+
+    pub const all: AxisLocks = .{ .x = true, .y = true, .z = true };
+};
+
 /// A rigid body. The shape comes from `Collider3D` on the same entity. A body is created on the first
 /// tick it has `Transform3D`, `Body3D` and `Collider3D`, and destroyed with the entity or when either
-/// of `Body3D` and `Collider3D` is removed. Edits to the collider, `kind`, damping, `gravity_scale`
-/// and the flags after creation are picked up by setting `rebuild`. It derives a `PrevTransform3D`, so the
-/// body moves smoothly between ticks.
+/// of `Body3D` and `Collider3D` is removed. Edits to the collider, `kind`, damping, `gravity_scale`,
+/// the locks and the flags after creation are picked up by setting `rebuild`. It derives a
+/// `PrevTransform3D`, so the body moves smoothly between ticks.
 pub const Body3D = struct {
     pub const scene_group = "Physics";
     pub const scene_needs = .{ .install = @import("physics3d.zig"), .call = "physics3d.install", .partners = .{"Collider3D"} };
@@ -50,8 +60,12 @@ pub const Body3D = struct {
     linear_damping: f32 = 0,
     /// Dynamic bodies only. Slows the body's spin over time, at this rate per second. 0 does not slow it.
     angular_damping: f32 = 0.05,
-    /// Dynamic bodies: the body never rotates (a pushable crate that must not tip over).
-    lock_rotation: bool = false,
+    /// Dynamic bodies only: the world axes the body does not turn about. x and z keep a pushed crate
+    /// upright while it still turns about y; all three stop it turning at all.
+    lock_rotation: AxisLocks = .{},
+    /// Dynamic bodies only: the world axes the body does not move along. A body that locks all six
+    /// axes is not built and the log says so: make it static instead.
+    lock_translation: AxisLocks = .{},
     /// Continuous collision for fast small bodies (Jolt's linear cast motion quality).
     bullet: bool = false,
     /// A body at rest may sleep: it is not simulated until something wakes it. False keeps it awake.
@@ -81,7 +95,65 @@ pub const Body3D = struct {
         last_rot: Quat = .{},
         last_vel: Vec3 = .{},
         last_av: Vec3 = .{},
+        pushes: Pushes = .{},
     };
+
+    pub const Pushes = struct {
+        force: Vec3 = .{},
+        torque: Vec3 = .{},
+        impulse: Vec3 = .{},
+        at_force: Vec3 = .{},
+        at_moment: Vec3 = .{},
+        at_impulse: Vec3 = .{},
+        at_angular: Vec3 = .{},
+        at_ref: Vec3 = .{},
+        has_at: bool = false,
+    };
+
+    /// Pushes a dynamic body through its center of mass with `force` newtons. What a tick adds with
+    /// this and the other pushes acts in the physics step of that tick (in `.post_update`) and is then
+    /// cleared: a force that lasts is added every tick, from a system in `.update` or a script, and a
+    /// frame that runs several ticks applies a force added once to one tick only. While the world is
+    /// paused (`dt` of 0) it waits for the next step; in the editor's edit mode it is dropped.
+    /// Kinematic, static and character bodies ignore it.
+    pub fn addForce(self: *Body3D, force: Vec3) void {
+        self.rt.pushes.force = self.rt.pushes.force.add(force);
+    }
+
+    /// Turns a dynamic body with `torque` newton meters about the world axes through its center of mass.
+    pub fn addTorque(self: *Body3D, torque: Vec3) void {
+        self.rt.pushes.torque = self.rt.pushes.torque.add(torque);
+    }
+
+    /// Pushes a dynamic body with `force` newtons at the world point `point`: a point off the center
+    /// of mass also turns it.
+    pub fn addForceAt(self: *Body3D, o: struct { force: Vec3, point: Vec3 }) void {
+        const pushes = &self.rt.pushes;
+        if (!pushes.has_at) {
+            pushes.at_ref = o.point;
+            pushes.has_at = true;
+        }
+        pushes.at_force = pushes.at_force.add(o.force);
+        pushes.at_moment = pushes.at_moment.add(o.point.sub(pushes.at_ref).cross(o.force));
+    }
+
+    /// Adds `impulse` newton seconds over the mass to the velocity of a dynamic body before the
+    /// step, on top of a `velocity` written in the same tick.
+    pub fn addImpulse(self: *Body3D, impulse: Vec3) void {
+        self.rt.pushes.impulse = self.rt.pushes.impulse.add(impulse);
+    }
+
+    /// As `addImpulse`, at the world point `point`: a point off the center of mass also changes the
+    /// angular velocity.
+    pub fn addImpulseAt(self: *Body3D, o: struct { impulse: Vec3, point: Vec3 }) void {
+        const pushes = &self.rt.pushes;
+        if (!pushes.has_at) {
+            pushes.at_ref = o.point;
+            pushes.has_at = true;
+        }
+        pushes.at_impulse = pushes.at_impulse.add(o.impulse);
+        pushes.at_angular = pushes.at_angular.add(o.point.sub(pushes.at_ref).cross(o.impulse));
+    }
 
     /// Destroys the Jolt body, character included. The ECS runs it when the component goes away.
     pub fn deinit(self: *Body3D) void {

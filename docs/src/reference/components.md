@@ -476,7 +476,7 @@ Only in 3D games.
 
 ## Body3D
 
-A rigid body. The shape comes from `Collider3D` on the same entity. A body is created on the first tick it has `Transform3D`, `Body3D` and `Collider3D`, and destroyed with the entity or when either of `Body3D` and `Collider3D` is removed. Edits to the collider, `kind`, damping, `gravity_scale` and the flags after creation are picked up by setting `rebuild`. It derives a `PrevTransform3D`, so the body moves smoothly between ticks.
+A rigid body. The shape comes from `Collider3D` on the same entity. A body is created on the first tick it has `Transform3D`, `Body3D` and `Collider3D`, and destroyed with the entity or when either of `Body3D` and `Collider3D` is removed. Edits to the collider, `kind`, damping, `gravity_scale`, the locks and the flags after creation are picked up by setting `rebuild`. It derives a `PrevTransform3D`, so the body moves smoothly between ticks.
 
 Only in 3D games.
 
@@ -488,7 +488,8 @@ Only in 3D games.
 | `gravity_scale` | f32 | `1` | Dynamic bodies only. Characters and kinematic bodies are not affected by gravity. |
 | `linear_damping` | f32 | `0` | Dynamic bodies only. Slows the body's movement over time, at this rate per second. 0 does not slow it. |
 | `angular_damping` | f32 | `0.05` | Dynamic bodies only. Slows the body's spin over time, at this rate per second. 0 does not slow it. |
-| `lock_rotation` | bool | `false` | Dynamic bodies: the body never rotates (a pushable crate that must not tip over). |
+| `lock_rotation` | AxisLocks | `.{ .x = false, .y = false, .z = false }` | Dynamic bodies only: the world axes the body does not turn about. x and z keep a pushed crate upright while it still turns about y; all three stop it turning at all. |
+| `lock_translation` | AxisLocks | `.{ .x = false, .y = false, .z = false }` | Dynamic bodies only: the world axes the body does not move along. A body that locks all six axes is not built and the log says so: make it static instead. |
 | `bullet` | bool | `false` | Continuous collision for fast small bodies (Jolt's linear cast motion quality). |
 | `can_sleep` | bool | `true` | A body at rest may sleep: it is not simulated until something wakes it. False keeps it awake. |
 
@@ -648,7 +649,7 @@ A cinematic move along a polyline at constant speed, over `duration` seconds. Wh
 
 ## Body2D
 
-A rigid body. The shape comes from `Collider2D` on the same entity. A body is created on the first tick it has `Transform2D`, `Body2D` and `Collider2D`, and destroyed with the entity or when either of `Body2D` and `Collider2D` is removed. Edits to `Collider2D`, `kind`, `gravity_scale`, `lock_rotation`, damping or `bullet` after creation are picked up by setting `rebuild`. It derives a `PrevTransform2D`, so the body moves smoothly between ticks.
+A rigid body. The shape comes from `Collider2D` on the same entity. A body is created on the first tick it has `Transform2D`, `Body2D` and `Collider2D`, and destroyed with the entity or when either of `Body2D` and `Collider2D` is removed. Edits to `Collider2D`, `kind`, `gravity_scale`, the locks, damping or `bullet` after creation are picked up by setting `rebuild`. It derives a `PrevTransform2D`, so the body moves smoothly between ticks.
 
 The editor offers it only in 2D games.
 
@@ -660,7 +661,8 @@ The editor offers it only in 2D games.
 | `gravity_scale` | f32 | `1` | Dynamic bodies only. Characters and kinematic bodies are not affected by gravity. |
 | `linear_damping` | f32 | `0` | Dynamic bodies only. Slows the body's movement over time, at this rate per second. 0 does not slow it. |
 | `angular_damping` | f32 | `0` | Dynamic bodies only. Slows the body's spin over time, at this rate per second. 0 does not slow it. |
-| `lock_rotation` | bool | `false` | Dynamic bodies only: the body never rotates. |
+| `lock_rotation` | RotationLock | `.{ .z = false }` | Dynamic bodies only: `z` stops the body turning. |
+| `lock_translation` | AxisLocks | `.{ .x = false, .y = false }` | Dynamic bodies only: the axes the body does not move along. |
 | `bullet` | bool | `false` | Continuous collision against dynamic and kinematic bodies, for fast small bodies. |
 | `can_sleep` | bool | `true` | A body at rest may sleep: it is not simulated until something wakes it. False keeps it awake. |
 

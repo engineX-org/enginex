@@ -73,6 +73,30 @@ fn walk(world: *e.ecs.World, hero: e.ecs.Entity, speed_x: f32) void {
 }
 // ANCHOR_END: walk
 
+// ANCHOR: forces
+fn shove(world: *e.ecs.World, crate: e.ecs.Entity) void {
+    const body = world.get(Body3D, crate).?;
+    const top = world.get(Transform3D, crate).?.pos.add(.{ .y = 0.5 });
+    body.addForceAt(.{ .force = .{ .x = 12000 }, .point = top });
+    body.addTorque(.{ .y = 8000 });
+}
+
+fn kick(world: *e.ecs.World, crate: e.ecs.Entity) void {
+    const corner = world.get(Transform3D, crate).?.pos.add(.{ .x = 0.5, .y = -0.5 });
+    world.get(Body3D, crate).?.addImpulseAt(.{ .impulse = .{ .y = 3000 }, .point = corner });
+}
+// ANCHOR_END: forces
+
+// ANCHOR: locks
+fn spawnSled(world: *e.ecs.World) e.ecs.Entity {
+    return world.spawn(.{
+        Transform3D{ .pos = .{ .x = -8, .y = 0.5 } },
+        Body3D{ .lock_rotation = .{ .x = true, .z = true } },
+        L.Collider3D{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate },
+    });
+}
+// ANCHOR_END: locks
+
 // ANCHOR: queries
 fn groundBelow(world: *e.ecs.World, hero: e.ecs.Entity, from: physics3d.Vec3) ?physics3d.Hit {
     return physics3d.raycast(world, from, from.add(.{ .y = -20 }), L.mask(&.{.world}), .{ .ignore = hero });
@@ -149,4 +173,24 @@ test "3d physics: an orbit camera stays above a lake while its mask names water,
     dive(&world, camera);
     for (0..60) |_| world.update(dt);
     try std.testing.expect(e.camera3d.current(&world).pos.y < -1);
+}
+
+test "3d physics: a sled shoved at its top edge every tick slides and turns without tipping, and a kick lifts it" {
+    var world = try e.ecs.World.init(.{ .gpa = gpa, .threads = 0, .link = null });
+    defer world.deinit();
+    installPhysics(&world);
+    _ = spawnLevel(&world);
+    const sled = spawnSled(&world);
+    for (0..30) |_| world.update(dt);
+    for (0..60) |_| {
+        shove(&world, sled);
+        world.update(dt);
+    }
+    const t = world.get(Transform3D, sled).?;
+    try std.testing.expect(t.pos.x > -7);
+    try std.testing.expect(t.rot.rotate(.up).y > 0.999);
+    try std.testing.expect(@abs(t.rot.y) > 0.1);
+    kick(&world, sled);
+    world.update(dt);
+    try std.testing.expect(world.get(Body3D, sled).?.velocity.y > 2);
 }

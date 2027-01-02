@@ -31,7 +31,8 @@
 //!     const p = world.resource(physics3d.Physics3D).?;
 //!     if (p.raycast(.{ .y = 10 }, .{ .y = -10 }, L.mask(&.{.world}), .{})) |hit| _ = hit.point;
 //!
-//! Per tick: game code and scripts set `Body3D.velocity` in `.update`; in `.post_update` the physics
+//! Per tick: game code and scripts set `Body3D.velocity` or call `Body3D.addForce` and the other pushes
+//! in `.update`; in `.post_update` the physics
 //! systems move characters (move_and_slide), step Jolt, write the bodies' new places to
 //! `Transform3D`, raise events and call the script hooks. The head of `systems.zig` lists the exact
 //! order.
@@ -85,6 +86,7 @@ pub const ChildOf = pose.ChildOf;
 pub const PrevTransform3D = pose.PrevTransform3D;
 pub const GlobalTransform3D = pose.GlobalTransform3D;
 pub const Body3D = comps.Body3D;
+pub const AxisLocks = comps.AxisLocks;
 pub const BodyKind = comps.BodyKind;
 pub const CharacterState3D = comps.CharacterState3D;
 pub const GroundState = comps.GroundState;
@@ -207,8 +209,8 @@ pub fn addMesh(w: *ecs.World, vertices: []const Vec3, indices: []const u32) Mesh
     return physics(w).addMesh(vertices, indices);
 }
 
-/// How many bodies Jolt could not build a shape for (the ones that logged the "cannot build" warning).
-/// Zero for a healthy world.
+/// How many bodies the layer could not build: a shape Jolt cannot build (the "cannot build" warning) or
+/// a dynamic body that locks every axis (an error). Zero for a healthy world.
 pub fn unbuiltShapes(w: *ecs.World) u32 {
     var n: u32 = 0;
     var it = w.query(.{Body3D}).chunks();

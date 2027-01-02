@@ -182,6 +182,18 @@ fn fromQ(q: jc.JPH_Quat) Quat {
     return .{ .x = q.x, .y = q.y, .z = q.z, .w = q.w };
 }
 
+/// Jolt's allowed degrees of freedom of a body that locks these world axes. Jolt needs at least one.
+pub fn allowedDofs(translation: components.AxisLocks, rotation: components.AxisLocks) jc.JPH_AllowedDOFs {
+    var dofs: jc.JPH_AllowedDOFs = 0;
+    if (!translation.x) dofs |= jc.JPH_AllowedDOFs_TranslationX;
+    if (!translation.y) dofs |= jc.JPH_AllowedDOFs_TranslationY;
+    if (!translation.z) dofs |= jc.JPH_AllowedDOFs_TranslationZ;
+    if (!rotation.x) dofs |= jc.JPH_AllowedDOFs_RotationX;
+    if (!rotation.y) dofs |= jc.JPH_AllowedDOFs_RotationY;
+    if (!rotation.z) dofs |= jc.JPH_AllowedDOFs_RotationZ;
+    return dofs;
+}
+
 // ------------------------------------------------------------------ process-wide Jolt state
 
 // zlinter-disable-next-line no_global_vars - Jolt registers its allocator, factory and types once per process: this counts the worlds that need them
@@ -599,12 +611,14 @@ pub const Physics3D = struct {
         gravity_scale: f32,
         linear_damping: f32,
         angular_damping: f32,
-        lock_rotation: bool,
+        lock_rotation: components.AxisLocks,
+        lock_translation: components.AxisLocks,
         bullet: bool,
         can_sleep: bool,
     };
 
-    /// Creates the rigid body of a static, kinematic or dynamic entity (or a trigger of any kind).
+    /// Creates the rigid body of a static, kinematic or dynamic entity (or a trigger of any kind). A
+    /// dynamic body must leave one axis of `allowedDofs` free.
     pub fn createBody(p: *Physics3D, e: Entity, d: BodyDesc) ?u32 {
         const made = p.makeShape(d.shape, d.offset) orelse return null;
         defer made.release();
@@ -642,7 +656,7 @@ pub const Physics3D = struct {
             mp.mass = @max(jc.JPH_Shape_GetVolume(shape) * d.density, 0.001);
             jc.JPH_BodyCreationSettings_SetMassPropertiesOverride(bcs, &mp);
             jc.JPH_BodyCreationSettings_SetOverrideMassProperties(bcs, jc.JPH_OverrideMassProperties_CalculateInertia);
-            if (d.lock_rotation) jc.JPH_BodyCreationSettings_SetAllowedDOFs(bcs, jc.JPH_AllowedDOFs_TranslationX | jc.JPH_AllowedDOFs_TranslationY | jc.JPH_AllowedDOFs_TranslationZ);
+            jc.JPH_BodyCreationSettings_SetAllowedDOFs(bcs, allowedDofs(d.lock_translation, d.lock_rotation));
             if (d.bullet) jc.JPH_BodyCreationSettings_SetMotionQuality(bcs, jc.JPH_MotionQuality_LinearCast);
         }
         const id = jc.JPH_BodyInterface_CreateAndAddBody(p.body_if_nolock, bcs, jc.JPH_Activation_Activate);

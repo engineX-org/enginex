@@ -54,10 +54,52 @@ kinematic bodies only. Sizes are in meters and do not follow
 blocks, and it also sees bodies that sleep.
 
 A body's shape is fixed when Jolt makes it. After an edit to the collider,
-`kind`, damping, `gravity_scale` or the flags, set `Body3D.rebuild = true`.
-`physics3d.unbuiltShapes(&world)` counts the bodies whose shape Jolt could not
-build, a hull of points on one line for example. Each of them logs a warning,
-and a healthy world has none.
+`kind`, damping, `gravity_scale`, the locks or the flags, set
+`Body3D.rebuild = true`. `physics3d.unbuiltShapes(&world)` counts the bodies
+the layer could not build: a shape Jolt cannot build, a hull of points on one
+line for example, and a body that locks every axis. Each of them logs why, and
+a healthy world has none.
+
+## Forces, impulses and locks
+
+Five methods of `Body3D` push a dynamic body:
+
+- `addForce(force)` pushes it through its center of mass, in newtons.
+- `addTorque(torque)` turns it about the world axes through its center of mass,
+  in newton meters.
+- `addForceAt(.{ .force, .point })` pushes it at a world point. A point off the
+  center of mass also turns it.
+- `addImpulse(impulse)` adds impulse over mass to its velocity, on top of a
+  `velocity` the game wrote in the same tick.
+- `addImpulseAt(.{ .impulse, .point })` does the same at a world point. A point
+  off the center of mass also changes the angular velocity, so one call kicks a
+  body into a spin.
+
+```zig
+{{#include ../../snippets/physics_3d.zig:forces}}
+```
+
+What a tick adds acts in the physics step of that tick and is then cleared. A
+force that lasts, such as a thruster or buoyancy, is added again every tick,
+from a system in `.update` or a script's `update`. A frame that runs several
+ticks runs a system or a script in each, but applies a force added once, from
+the frame's render callback for example, to one tick only. While the world is
+paused (`dt` of 0) what was added waits for the next step. In the editor's edit
+mode it is dropped. Static, kinematic and character bodies ignore the five
+methods.
+
+`lock_rotation` and `lock_translation` are `physics3d.AxisLocks`: an `x`, `y`
+and `z` flag for each world axis the body may not turn about or move along. A
+crate with rotation locked on `x` and `z` slides upright when it is pushed high,
+and still turns about `y`. `AxisLocks.all` locks all three. A dynamic body
+needs one free axis: one that locks all six is not built, and the log says so.
+Make it static instead.
+
+```zig
+{{#include ../../snippets/physics_3d.zig:locks}}
+```
+
+The Inspector shows the locks as a tick box per axis.
 
 ## Characters
 
@@ -162,8 +204,8 @@ Game code and scripts set `Body3D.velocity` in `.update`. In `.post_update`
 the physics systems run in the set `.physics`:
 
 1. Bring the world transforms up to date.
-2. Make new bodies, drop the ones that lost a component, and apply teleports
-   and velocity writes.
+2. Make new bodies, drop the ones that lost a component, and apply teleports,
+   velocity writes, forces and impulses.
 3. Move characters.
 4. Drive kinematic bodies.
 5. Step Jolt on the ECS workers. No extra threads start.
