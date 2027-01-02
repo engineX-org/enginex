@@ -121,12 +121,12 @@ fn spawnOrbitCamera(world: *e.ecs.World, hero: e.ecs.Entity) e.ecs.Entity {
     return world.spawn(.{
         Transform3D{},
         e.camera3d.Camera3D{},
-        e.camera3d.ThirdPersonOrbit{ .target = hero, .distance = 6, .collision_layers = L.mask(&.{ .world, .water }).bits },
+        e.camera3d.CameraSwingArm3D{ .target = hero, .length = 6, .collision_layers = L.mask(&.{ .world, .water }).bits },
     });
 }
 
 fn dive(world: *e.ecs.World, camera: e.ecs.Entity) void {
-    world.get(e.camera3d.ThirdPersonOrbit, camera).?.collision_layers = L.mask(&.{.world}).bits;
+    world.get(e.camera3d.CameraSwingArm3D, camera).?.collision_layers = L.mask(&.{.world}).bits;
 }
 // ANCHOR_END: camera
 
@@ -165,9 +165,9 @@ test "3d physics: an orbit camera stays above a lake while its mask names water,
     _ = spawnLake(&world);
     const hero = world.spawn(.{Transform3D{ .pos = .{ .y = 1 } }});
     const camera = spawnOrbitCamera(&world, hero);
-    const orbit = world.get(e.camera3d.ThirdPersonOrbit, camera).?;
+    const orbit = world.get(e.camera3d.CameraSwingArm3D, camera).?;
     orbit.pitch = std.math.degreesToRadians(@as(f32, -40));
-    orbit.damping = .none;
+    orbit.position_lag = .none;
     for (0..2) |_| world.update(dt);
     try std.testing.expect(e.camera3d.current(&world).pos.y > 0);
     dive(&world, camera);

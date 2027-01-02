@@ -15,7 +15,7 @@ const text = e.text;
 const Body3D = physics3d.Body3D;
 const CharacterState3D = physics3d.CharacterState3D;
 const Quat = e.math3d.Quat;
-const ThirdPersonOrbit = e.camera3d.ThirdPersonOrbit;
+const CameraSwingArm3D = e.camera3d.CameraSwingArm3D;
 const Transform3D = e.transform.Transform3D;
 const Vec3 = e.math3d.Vec3;
 
@@ -110,9 +110,9 @@ fn flatSpeed(v: Vec3) f32 {
 // ANCHOR: camera
 /// Turns every orbit camera by `d`, the look input of a tick in radians.
 pub fn look(world: *e.ecs.World, d: m.Vec2) void {
-    var it = world.query(.{*ThirdPersonOrbit}).chunks();
+    var it = world.query(.{*CameraSwingArm3D}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(ThirdPersonOrbit)) |*orbit| orbit.look(d);
+        for (ch.slice(CameraSwingArm3D)) |*orbit| orbit.look(d);
     }
 }
 
@@ -120,9 +120,9 @@ pub fn look(world: *e.ecs.World, d: m.Vec2) void {
 /// camera, so forward runs away from the camera.
 pub fn fromCamera(world: *e.ecs.World, right: f32, forward: f32, jump: bool) Move {
     var yaw: f32 = 0;
-    var it = world.query(.{ThirdPersonOrbit}).chunks();
+    var it = world.query(.{CameraSwingArm3D}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(ThirdPersonOrbit)) |orbit| yaw = orbit.yaw;
+        for (ch.slice(CameraSwingArm3D)) |orbit| yaw = orbit.yaw;
     }
     const s = det.sin(yaw);
     const c = det.cos(yaw);

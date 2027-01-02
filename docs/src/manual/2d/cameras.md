@@ -153,5 +153,5 @@ index. Cameras pick one with `.output`, and `camera2d.viewAt(world, output,
 alpha)` returns its view. The passes of the [render graph](../render-graph.md)
 run once per output. A brain holds up to 4 outputs.
 
-3D games use `Camera3D` and `CameraBrain3D` with `ThirdPersonOrbit` and
+3D games use `Camera3D` and `CameraBrain3D` with `CameraSwingArm3D` and
 `FirstPerson`, as [3D cameras](../3d/cameras.md) explains.

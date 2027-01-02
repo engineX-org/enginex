@@ -177,7 +177,7 @@ pub const Autopilot = struct {
         hashAnimator(&ha, wd.get(e.render3d.Animator3D, sim.hero).?.*);
         var hcam: StateHash = .{};
         hcam.update(wd.get(tr.Transform3D, sim.orbit_cam).?.*);
-        hcam.update(wd.get(e.camera3d.ThirdPersonOrbit, sim.orbit_cam).?.*);
+        hcam.update(wd.get(e.camera3d.CameraSwingArm3D, sim.orbit_cam).?.*);
         var hcr: StateHash = .{};
         var cit = wd.query(.{ game.Crystal, tr.Transform3D }).chunks();
         while (cit.next()) |ch| {

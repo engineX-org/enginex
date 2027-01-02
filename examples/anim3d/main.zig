@@ -102,9 +102,9 @@ const App = struct {
         if (a.flags.face_cam and a.ticks == 1) {
             const orbit = g.orbit();
             orbit.target = g.human;
-            orbit.pivot_offset = .{ .y = 1.56 };
-            orbit.min_distance = 0.5;
-            orbit.distance = 0.55;
+            orbit.target_offset = .{ .y = 1.56 };
+            orbit.min_length = 0.5;
+            orbit.length = 0.55;
             orbit.pitch = 0.05;
             orbit.yaw = -0.3;
         }

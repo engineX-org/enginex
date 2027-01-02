@@ -108,9 +108,9 @@ pub const Check = struct {
         const pivot = w.spawn(.{ e.transform.Transform3D{}, e.transform.PrevTransform3D{} });
         const orbit = g.orbit();
         orbit.target = pivot;
-        orbit.pivot_offset = .{ .y = 0.9 };
-        orbit.distance = 4.2;
-        orbit.min_distance = 2;
+        orbit.target_offset = .{ .y = 0.9 };
+        orbit.length = 4.2;
+        orbit.min_length = 2;
         orbit.pitch = 0.1;
         orbit.yaw = 0;
         return true;

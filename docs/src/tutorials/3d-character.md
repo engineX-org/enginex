@@ -118,8 +118,8 @@ and the step](3d-character/step1.jpg)
 
 ## Step 2: an orbit camera
 
-The camera of the template stays where it is. A `ThirdPersonOrbit` circles the
-hero instead, and the controls turn with it.
+The camera of the template stays where it is. A `CameraSwingArm3D` holds the
+camera on an arm behind the hero instead, and the controls turn with it.
 [3D cameras](../manual/3d/cameras.md) explains the rigs.
 
 Add the functions that turn the camera and turn the controls with it:
@@ -145,9 +145,9 @@ the keyboard.
 In the editor, `zig build run -- --editor`:
 
 1. Select `camera` in the Hierarchy.
-2. In the Inspector, click Add component and pick `ThirdPersonOrbit`.
-3. Pick `player` as its `target`. Set `pivot_offset` to 0, 0.9, 0,
-   `pitch_deg` to 20, `distance` to 5 and `collision_radius` to 0.2.
+2. In the Inspector, click Add component and pick `CameraSwingArm3D`.
+3. Pick `player` as its `target`. Set `target_offset` to 0, 0.9, 0,
+   `pitch_deg` to 20, `length` to 5 and `collision_radius` to 0.2.
 4. Press Ctrl+S to save the scene.
 
 The camera entity in the scene file is then:
@@ -156,7 +156,7 @@ The camera entity in the scene file is then:
 {{#include ../../tutorials/3d-character/src/scenes/main.scene:camera}}
 ```
 
-The orbit places the camera itself, so the `Transform3D` of the camera is only
+The arm places the camera itself, so the `Transform3D` of the camera is only
 where it starts. Run the game: the camera follows the hero from behind, and W
 runs away from it whichever way you turn it.
 

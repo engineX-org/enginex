@@ -454,7 +454,7 @@ fn setFocus(world: *ecs.World, z: f32, y: f32) void {
 }
 
 fn setYaw(world: *ecs.World, yaw: f32) void {
-    world.get(e.camera3d.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.yaw = yaw;
+    world.get(e.camera3d.CameraSwingArm3D, common.byName(world, "orbit camera").?).?.yaw = yaw;
 }
 
 // ------------------------------------------------------------------------------ pictures

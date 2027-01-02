@@ -248,7 +248,7 @@ const Game = struct {
         if (sim.firstPerson()) {
             sim.world.get(c3.FirstPerson, sim.fp_cam).?.look(.{ .x = look.x, .y = -look.y });
         } else {
-            const orbit = sim.world.get(c3.ThirdPersonOrbit, sim.orbit_cam).?;
+            const orbit = sim.world.get(c3.CameraSwingArm3D, sim.orbit_cam).?;
             orbit.look(look);
             orbit.zoom(-in.mouseScroll() * 0.4);
         }

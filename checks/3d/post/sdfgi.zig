@@ -576,7 +576,7 @@ pub const Check = struct {
             // The first frames with SDFGI on, at the default settings, and the first frames after a camera teleport.
             T.warm_set => {
                 // No damping, so that the camera does not move while the light settles.
-                world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.damping = .{ .exp_per_second = 1.0e6 };
+                world.get(c3.CameraSwingArm3D, common.byName(world, "orbit camera").?).?.position_lag = .{ .exp_per_second = 1.0e6 };
                 setView(world, view_room);
                 setSun(.{ .world = world });
                 setSunIntensity(world, room_sun);
@@ -594,7 +594,7 @@ pub const Check = struct {
             T.warm_ref => self.shot(gx, .warm_ref),
             T.tele_set => {
                 // No damping: the camera is in the box in the frame after the jump.
-                world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?.damping = .{ .exp_per_second = 1.0e6 };
+                world.get(c3.CameraSwingArm3D, common.byName(world, "orbit camera").?).?.position_lag = .{ .exp_per_second = 1.0e6 };
                 place(world, "box lamp", Vec3.v(box_c.x, box_c.y - 1.5, box_c.z - 0.3));
                 if (envOf(world)) |env| env.sdfgi_read_sky_light = true;
             },
@@ -1390,10 +1390,10 @@ fn moverAt(k: u32) Vec3 {
 
 fn setView(world: *ecs.World, v: View) void {
     place(world, "focus", v.focus);
-    const orbit = world.get(c3.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?;
+    const orbit = world.get(c3.CameraSwingArm3D, common.byName(world, "orbit camera").?).?;
     orbit.yaw = v.yaw;
     orbit.pitch = v.pitch;
-    orbit.distance = v.distance;
+    orbit.length = v.distance;
     world.get(c3.Camera3D, common.byName(world, "orbit camera").?).?.fov_deg = v.fov;
 }
 

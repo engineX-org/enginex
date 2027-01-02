@@ -517,7 +517,7 @@ fn setCamera(world: *ecs.World, x: e.camera3d.Exposure) void {
 /// Turns the orbit camera to `deg` degrees from the dark wall toward the bright one.
 fn face(world: *ecs.World, deg: f32) void {
     const ent = common.byName(world, "orbit camera") orelse return;
-    if (world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = std.math.degreesToRadians(deg);
+    if (world.get(e.camera3d.CameraSwingArm3D, ent)) |o| o.yaw = std.math.degreesToRadians(deg);
 }
 
 fn setSsao(o: struct { gfx: *gfx.Gfx, on: bool }) void {

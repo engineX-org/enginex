@@ -87,7 +87,7 @@ Angles in files are degrees, in one form only.
   of `Quat.fromEuler`: roll about +z, then pitch about +x, positive looking
   up, then yaw about +y, positive turning left seen from above.
 - Other angles are `_deg` fields too: `yaw_deg` and `pitch_deg` of
-  `ThirdPersonOrbit` and `FirstPerson`, `angular_velocity_deg` of the bodies
+  `CameraSwingArm3D` and `FirstPerson`, `angular_velocity_deg` of the bodies
   and `wander_turn_deg` of `SteerGoal`.
 
 ```zig

@@ -175,14 +175,14 @@ is gone.
 Masks come from `L.mask`. Triggers are skipped unless the mask has
 `.withTriggers()`.
 
-`physics3d.installCameraCollision(&world)` keeps the orbit cameras of the world
-out of walls. The rig casts a sphere from its pivot towards where it wants to
-be, pulls in at once when something is in the way, and eases back out at
-`recover_speed` when the way clears. It installs `camera3d` when the world has
-not.
+`physics3d.installCameraCollision(&world)` keeps the swing arm cameras of the
+world out of walls. The arm casts a sphere from its root towards where the
+camera wants to be. It pulls the camera in at once when something is in the
+way, and eases back out at `recover_speed` when the way clears. It installs
+`camera3d` when the world has not.
 
 The sphere stops only at the colliders on the camera's own
-`ThirdPersonOrbit.collision_layers`, every layer by default. It passes through
+`CameraSwingArm3D.collision_layers`, every layer by default. It passes through
 triggers, the camera's target and the entities below the target, so the
 player's own collider never pulls the camera in. The Inspector shows the mask
 as a box per layer of the game's `Collider3D`, and a game changes it at any

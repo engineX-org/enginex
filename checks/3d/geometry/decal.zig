@@ -650,7 +650,7 @@ fn grade(gx: *gfx.Gfx) void {
 
 fn setYaw(world: *ecs.World, yaw: f32) void {
     const ent = common.byName(world, "orbit camera") orelse return;
-    if (world.get(e.camera3d.ThirdPersonOrbit, ent)) |o| o.yaw = yaw;
+    if (world.get(e.camera3d.CameraSwingArm3D, ent)) |o| o.yaw = yaw;
 }
 
 // ------------------------------------------------------------------------------ measuring

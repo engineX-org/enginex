@@ -266,8 +266,8 @@ pub const Game = struct {
         an.playLoop(if (on) human_talk_clip else human_idle_clip, 0.3);
     }
 
-    pub fn orbit(g: *Game) *c3.ThirdPersonOrbit {
-        return g.world.get(c3.ThirdPersonOrbit, g.cam).?;
+    pub fn orbit(g: *Game) *c3.CameraSwingArm3D {
+        return g.world.get(c3.CameraSwingArm3D, g.cam).?;
     }
 
     pub fn walker(g: *Game) *Walker {

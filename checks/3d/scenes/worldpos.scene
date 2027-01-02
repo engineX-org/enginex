@@ -7,7 +7,7 @@
             .components = .{
                 .Transform3D = .{ .pos = .{ 0, 5, 6 } },
                 .Camera3D = .{ .fov_deg = 55, .far = 60, .priority = 1 },
-                .ThirdPersonOrbit = .{ .target = 3, .pivot_offset = .{ 0, 0, 0 }, .pitch_deg = 40, .distance = 8, .collision_radius = 0.05 },
+                .CameraSwingArm3D = .{ .target = 3, .target_offset = .{ 0, 0, 0 }, .pitch_deg = 40, .length = 8, .collision_radius = 0.05 },
             },
         },
         .{

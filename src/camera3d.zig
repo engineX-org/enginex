@@ -1,5 +1,6 @@
 //! 3D cameras in the style of the 2D rig (`enginex.camera2d`): a camera is an entity with `Camera3D`
-//! and a `Transform3D`, optionally steered by a rig (`ThirdPersonOrbit` or `FirstPerson`). A brain
+//! and a `Transform3D`, optionally steered by a rig (`CameraSwingArm3D` or `FirstPerson`) and shaken by
+//! `CameraShake3D`. A brain
 //! resource picks the enabled camera with the highest `priority`, blends from the previous one
 //! with the same `Blend` and `Ease` types, and hands the renderer the view.
 //!
@@ -8,17 +9,17 @@
 //!     const cam = world.spawn(.{
 //!         Transform3D{},
 //!         camera3d.Camera3D{ .fov_deg = 60 },
-//!         camera3d.ThirdPersonOrbit{ .target = hero, .pivot_offset = .{ .y = 1.4 }, .distance = 4 },
+//!         camera3d.CameraSwingArm3D{ .target = hero, .target_offset = .{ .y = 1.4 }, .length = 4 },
 //!     });
 //!     // each tick, before world.update: feed the rig
-//!     world.get(camera3d.ThirdPersonOrbit, cam).?.look(ctx.input.look(dt));
+//!     world.get(camera3d.CameraSwingArm3D, cam).?.look(ctx.input.look(dt));
 //!     // in the render callback, the view the engine drew this frame:
 //!     const view = camera3d.viewAt(&world, alpha);
 //!
 //! Cameras are roots: a rig writes the world transform into `Transform3D`.
 //!
-//! Collision: a third-person camera pulls in when something on its `collision_layers` stands between the
-//! pivot and where it wants to be. The engine does not know the physics world, so it calls a plain function
+//! Collision: a swing arm pulls the camera in when something on its `collision_layers` stands between the
+//! arm's root and where the camera wants to be. The engine does not know the physics world, so it calls a plain function
 //! you give the brain (`CameraBrain3D.collision`), which the physics step implements with a sphere cast
 //! (`physics3d.installCameraCollision`). It returns how far along the segment the way is free (0..1), or
 //! null when it is clear.
@@ -201,45 +202,59 @@ pub const Camera3D = struct {
     }
 };
 
-/// A camera that circles a target entity. `yaw` turns about +y (0 looks along -z), `pitch` is the
-/// elevation of the camera above the pivot (positive looks down on the target), both in radians. Files
-/// hold them as `yaw_deg` and `pitch_deg`. Feed it with `look` and `zoom`; the system damps the pivot's
-/// follow and the distance.
-pub const ThirdPersonOrbit = struct {
+/// An arm from a target entity to the camera, which sits at its end and looks back along it at the
+/// target. `yaw` turns the arm about +y (0 puts the camera behind a target that looks along -z),
+/// `pitch` raises it above the target (positive looks down on the target), both in radians. Files
+/// hold them as `yaw_deg` and `pitch_deg`. The arm lags behind the target by `position_lag` and turns
+/// by `rotation_lag`, and pulls in when something on its `collision_layers` stands in the way.
+///
+/// A third-person camera feeds it with `look` and `zoom`. A top-down or fixed-angle camera is an arm
+/// the game does not feed: a pitch of 60 to 90 degrees and `follow_rotation` off keep its angle
+/// whatever the target does.
+pub const CameraSwingArm3D = struct {
     pub const scene_group = "Camera";
     pub const scene_dims = .@"3d";
     pub const scene_hints = .{
         .target = .{ .pick = .{ .entity_with = .{ .component = tr.Transform3D } } },
         .collision_layers = .{ .layers_of = "Collider3D" },
     };
-    /// The entity to circle. With null, or a destroyed entity, the pivot stays where it last was; while there
-    /// never was a target the camera is not placed at all.
+    /// The entity the arm starts from. With null, or a destroyed entity, the arm's root stays where it
+    /// last was; while there never was a target the camera is not placed at all.
     target: Entity = Entity.null_entity,
-    /// Added to the target's world position: the point the camera orbits (head height).
-    pivot_offset: Vec3 = .{ .y = 1.4 },
-    /// Shifts the camera sideways in its own frame (over the shoulder).
-    shoulder: f32 = 0,
+    /// Added to the target's world position, in world axes: the root of the arm, the point the camera
+    /// looks at (head height).
+    target_offset: Vec3 = .{ .y = 1.4 },
+    /// Added at the camera's end of the arm, in the camera's own axes: x moves it right (over the
+    /// shoulder), y up and z back. The probe sweeps to this point too.
+    socket_offset: Vec3 = .{},
     yaw: f32 = 0,
-    /// The yaw in degrees, the file's twin of `yaw`: about +y, 0 looks along -z and positive turns left.
+    /// The yaw in degrees, the file's twin of `yaw`: about +y, 0 puts the camera behind a target that
+    /// looks along -z and positive turns the view left.
     yaw_deg: f32 = 0,
     pitch: f32 = 0.35,
     /// The pitch in degrees, the file's twin of `pitch`. Positive looks down on the target.
     pitch_deg: f32 = std.math.radiansToDegrees(@as(f32, 0.35)),
-    /// How far the camera sits from the pivot, in metres. A collision can pull it closer.
-    distance: f32 = 4,
-    /// The smallest `distance` that `zoom` allows, in metres.
-    min_distance: f32 = 1,
-    /// The largest `distance` that `zoom` allows, in metres.
-    max_distance: f32 = 12,
+    /// How long the arm is, in metres: the distance from its root to the camera. A collision can pull
+    /// the camera closer.
+    length: f32 = 4,
+    /// The shortest `length` that `zoom` allows, in metres.
+    min_length: f32 = 1,
+    /// The longest `length` that `zoom` allows, in metres.
+    max_length: f32 = 12,
     /// The lowest pitch that `look` allows, in degrees.
     min_pitch_deg: f32 = -20,
     /// The highest pitch that `look` allows, in degrees.
     max_pitch_deg: f32 = 80,
-    /// How the pivot follows a moving target.
-    damping: Damping = .{ .exp_per_second = 12 },
-    /// Radius of the sphere cast against the world; the camera stays this far from walls.
+    /// Turn the arm with the target's heading, its turn about +y: `yaw` then counts from the way the
+    /// target faces, so the camera stays behind it as it turns. The target's pitch and roll never
+    /// tilt the arm.
+    follow_rotation: bool = false,
+    position_lag: Damping = .{ .exp_per_second = 12 },
+    /// How the arm turns toward its yaw and pitch, and the target's heading with `follow_rotation`.
+    rotation_lag: Damping = .none,
+    /// Radius of the sphere cast from the root to the camera; the camera stays this far from walls.
     collision_radius: f32 = 0.25,
-    /// The collision layers the camera pulls in for, one bit per layer of the game (`L.mask(&.{ .world, .water }).bits`),
+    /// The collision layers the arm pulls in for, one bit per layer of the game (`L.mask(&.{ .world, .water }).bits`),
     /// every layer by default. Triggers, the target and the entities below the target never stop it. A change
     /// counts from the next tick.
     collision_layers: u64 = layers.LayerMask.everything.bits,
@@ -250,30 +265,81 @@ pub const ThirdPersonOrbit = struct {
     pub const scene_skip = .{"rt"};
     pub const scene_runtime = .{ "yaw", "pitch" };
     pub const Runtime = struct {
-        pivot: Vec3 = .{},
-        have_pivot: bool = false,
-        /// Distance after collision.
-        eff_distance: f32 = 0,
+        root: Vec3 = .{},
+        have_root: bool = false,
+        rot: Quat = .{},
+        /// The target's heading the arm last saw, kept while the target is gone.
+        heading: f32 = 0,
+        eff_length: f32 = 0,
     };
 
-    /// Turns the camera. `d.x` is yaw (positive turns right), `d.y` pitch (positive looks down on
-    /// the target), both in radians.
-    pub fn look(o: *ThirdPersonOrbit, d: m.Vec2) void {
-        o.yaw -= d.x;
-        o.pitch = std.math.clamp(o.pitch + d.y, std.math.degreesToRadians(o.min_pitch_deg), std.math.degreesToRadians(o.max_pitch_deg));
+    /// Turns the arm. `d.x` is yaw (positive turns the view right), `d.y` pitch (positive looks down
+    /// on the target), both in radians.
+    pub fn look(a: *CameraSwingArm3D, d: m.Vec2) void {
+        a.yaw -= d.x;
+        a.pitch = std.math.clamp(a.pitch + d.y, std.math.degreesToRadians(a.min_pitch_deg), std.math.degreesToRadians(a.max_pitch_deg));
     }
 
-    /// Moves toward (negative) or away from (positive) the target.
-    pub fn zoom(o: *ThirdPersonOrbit, delta: f32) void {
-        o.distance = std.math.clamp(o.distance + delta, o.min_distance, o.max_distance);
+    /// Makes the arm shorter (negative) or longer (positive).
+    pub fn zoom(a: *CameraSwingArm3D, delta: f32) void {
+        a.length = std.math.clamp(a.length + delta, a.min_length, a.max_length);
     }
 
-    pub fn rotation(o: *const ThirdPersonOrbit) Quat {
-        return Quat.fromEuler(-o.pitch, o.yaw, 0);
+    fn aim(a: *const CameraSwingArm3D, heading: f32) Quat {
+        return Quat.fromEuler(-a.pitch, if (a.follow_rotation) a.yaw + heading else a.yaw, 0);
     }
 
-    pub fn sceneNotes(o: *const ThirdPersonOrbit, w: *ecs.World, _: Entity, out: *scene.Notes) void {
-        if (targetPoint(w, o.target, o.pivot_offset) == null) out.problem("target: no entity with a Transform3D is set, so the rig does not place the camera and it stays at its Transform3D", .{});
+    fn socket(a: *const CameraSwingArm3D, root: Vec3, rot: Quat, length: f32) Vec3 {
+        return root.add(rot.rotate(Vec3.v(a.socket_offset.x, a.socket_offset.y, a.socket_offset.z + length)));
+    }
+
+    pub fn sceneNotes(a: *const CameraSwingArm3D, w: *ecs.World, _: Entity, out: *scene.Notes) void {
+        if (targetPoint(w, a.target, a.target_offset) == null) out.problem("target: no entity with a Transform3D is set, so the rig does not place the camera and it stays at its Transform3D", .{});
+    }
+};
+
+/// Trauma-based shake of any `Camera3D`, the 3D twin of `CameraShake2D`. `trauma` (0..1) decays by
+/// `decay` per second. Each tick the view moves by `amplitude` (metres, in the camera's own axes) and
+/// turns by `rotation_amplitude_deg` (pitch, yaw and roll), each scaled by `trauma^2` and by smooth value
+/// noise in -1..1 of its own channel, read at `phase`. `phase` advances by `frequency` per second and
+/// starts again at 0 once the trauma is gone. The noise comes from `seed`, so a shake is the same for the
+/// same seed, trauma and tick rate. `camera3d.viewAt` adds the shake to the view and does not interpolate
+/// it between ticks; `camera3d.current` leaves it out. Add trauma with `camera3d.addTrauma`.
+pub const CameraShake3D = struct {
+    pub const scene_group = "Camera";
+    pub const scene_dims = .@"3d";
+    pub const scene_skip = .{ "trauma", "offset", "rotation", "phase" };
+    trauma: f32 = 0,
+    /// Trauma lost per second. Trauma 1 at decay 1.6 dies out in 0.625 seconds.
+    decay: f32 = 1.6,
+    /// The largest move on each axis of the camera, in metres, reached at trauma 1.
+    amplitude: Vec3 = .{ .x = 0.12, .y = 0.08, .z = 0 },
+    /// The largest turn in pitch (x), yaw (y) and roll (z), in degrees, reached at trauma 1.
+    rotation_amplitude_deg: Vec3 = .{ .x = 1.5, .y = 1.5, .z = 3 },
+    /// How fast the noise changes: the lattice points of the noise it passes per second.
+    frequency: f32 = 18,
+    seed: u32 = 0,
+    /// The move of the last tick, in the camera's axes (read-only).
+    offset: Vec3 = .{},
+    /// The turn of the last tick, in the camera's axes (read-only).
+    rotation: Quat = .{},
+    phase: f32 = 0,
+
+    fn step(s: *CameraShake3D, dt: f32) void {
+        s.trauma = @max(s.trauma - dt * s.decay, 0);
+        if (s.trauma == 0) {
+            s.phase = 0;
+            s.offset = .{};
+            s.rotation = .{};
+            return;
+        }
+        s.phase += s.frequency * dt;
+        const sq = s.trauma * s.trauma;
+        var n: [6]f32 = undefined;
+        for (&n, 0..) |*v, i| v.* = m.valueNoise1(s.phase, s.seed +% @as(u32, @intCast(i)) *% 0x9e3779b9) * sq;
+        s.offset = .{ .x = n[0] * s.amplitude.x, .y = n[1] * s.amplitude.y, .z = n[2] * s.amplitude.z };
+        const r = s.rotation_amplitude_deg.scale(std.math.pi / 180.0);
+        s.rotation = Quat.fromEuler(n[3] * r.x, n[4] * r.y, n[5] * r.z);
     }
 };
 
@@ -317,7 +383,7 @@ pub const FirstPerson = struct {
 };
 
 /// What the brain calls to keep a camera out of walls: a sphere of `radius` swept from `from` to
-/// `to` that hits the colliders of `layers` (`ThirdPersonOrbit.collision_layers`) and passes over
+/// `to` that hits the colliders of `layers` (`CameraSwingArm3D.collision_layers`) and passes over
 /// `target` and the entities below it. Return the fraction (0..1) of the way the sphere gets before it
 /// hits something, or null when the way is clear.
 pub const CollisionFn = *const fn (ctx: ?*anyopaque, probe: Probe) ?f32;
@@ -388,6 +454,10 @@ pub const CameraBrain3D = struct {
     valid: bool = false,
     blend: Blending = .{},
     collision: ?CollisionHook = null,
+    /// Multiplies every `addTrauma`. 0 turns shake off (an accessibility setting).
+    shake_scale: f32 = 1,
+    /// The shake of the live camera this tick, in its own axes. Null when it has no `CameraShake3D`.
+    shake: ?Shake = null,
     /// Ticks run so far; stamps `Camera3D.rt.enabled_tick`.
     tick: u32 = 0,
     /// Counts the cuts (a view that jumped instead of moving); temporal effects start again when it changes.
@@ -401,25 +471,34 @@ pub const CameraBrain3D = struct {
         curve: Ease = .smooth,
     };
 
+    pub const Shake = struct { offset: Vec3, rotation: Quat };
+
+    /// The view `alpha` of the way through the tick (0..1): the views of the last two ticks are
+    /// interpolated, and the shake of the current tick is added on top.
     pub fn interpolated(b: *const CameraBrain3D, alpha: f32) View3D {
-        return View3D.mix(b.prev, b.cur, alpha);
+        var v = View3D.mix(b.prev, b.cur, alpha);
+        const s = b.shake orelse return v;
+        v.pos = v.pos.add(v.rot.rotate(s.offset));
+        v.rot = v.rot.mul(s.rotation);
+        return v;
     }
 
-    fn reach(b: *const CameraBrain3D, o: *const ThirdPersonOrbit, pivot: Vec3) f32 {
-        const hook = b.collision orelse return o.distance;
-        const want = pivot.add(o.rotation().rotate(Vec3.v(o.shoulder, 0, o.distance)));
-        const f = hook.cast(hook.ctx, .{ .from = pivot, .to = want, .radius = o.collision_radius, .layers = o.collision_layers, .target = o.target }) orelse return o.distance;
-        return std.math.clamp(o.distance * f, 0.05, o.distance);
+    fn reach(b: *const CameraBrain3D, a: *const CameraSwingArm3D, root: Vec3, rot: Quat) f32 {
+        const hook = b.collision orelse return a.length;
+        const f = hook.cast(hook.ctx, .{ .from = root, .to = a.socket(root, rot, a.length), .radius = a.collision_radius, .layers = a.collision_layers, .target = a.target }) orelse return a.length;
+        return std.math.clamp(a.length * f, 0.05, a.length);
     }
 
     fn showNow(b: *CameraBrain3D, cand: ?Cand) void {
         const c = cand orelse {
             b.live = Entity.null_entity;
+            b.shake = null;
             b.prev = b.cur;
             return;
         };
         if (!b.valid or !b.live.eql(c.e)) b.cuts +%= 1;
         b.live = c.e;
+        b.shake = null;
         b.blend.active = false;
         b.prev = c.view;
         b.cur = c.view;
@@ -446,9 +525,29 @@ pub fn current(w: *ecs.World) View3D {
     return brain(w).cur;
 }
 
-/// The live view `alpha` of the way through the tick. The brain has no view before the first tick or `snap`.
+/// The live view `alpha` of the way through the tick, with the live camera's shake. The brain has no view
+/// before the first tick or `snap`.
 pub fn viewAt(w: *ecs.World, alpha: f32) View3D {
     return brain(w).interpolated(alpha);
+}
+
+/// Adds trauma (0..1, clamped at 1) to the live camera, scaled by `CameraBrain3D.shake_scale`. A camera
+/// without `CameraShake3D` ignores it.
+pub fn addTrauma(w: *ecs.World, amount: f32) void {
+    const live = brain(w).live;
+    if (!live.isNull()) addTraumaTo(w, live, amount);
+}
+
+/// Adds trauma to camera `e`, whether or not it is live.
+pub fn addTraumaTo(w: *ecs.World, e: Entity, amount: f32) void {
+    const s = w.get(CameraShake3D, e) orelse return;
+    s.trauma = @min(s.trauma + amount * brain(w).shake_scale, 1.0);
+}
+
+/// 0 turns every shake off, 1 is full strength. For an accessibility option. Trauma already
+/// accumulated still plays out.
+pub fn setShakeScale(w: *ecs.World, scale: f32) void {
+    brain(w).shake_scale = scale;
 }
 
 /// Places every camera now and cuts the view.
@@ -460,7 +559,7 @@ pub fn update(w: *ecs.World) void {
     run(.{ .w = w, .dt = w.time().dt, .snapping = false });
 }
 
-const Cand = struct { e: Entity, cam: Camera3D, view: View3D };
+const Cand = struct { e: Entity, cam: Camera3D, view: View3D, shake: ?CameraBrain3D.Shake = null };
 
 fn better(a: Cand, b: Cand) bool {
     if (a.cam.priority != b.cam.priority) return a.cam.priority > b.cam.priority;
@@ -473,16 +572,19 @@ fn dampFactor(d: Damping, dt: f32, snapping: bool) f32 {
 }
 
 /// Where the rig of camera `e` puts it when the view cuts to it, as `snap` and the first tick of a game
-/// do: a `ThirdPersonOrbit` at its distance from its target, pulled in by the brain's collision hook, or a
-/// `FirstPerson` at its target's eye, else where the camera is. It reads the transforms as they are now
-/// and writes nothing. Null when no rig places the camera: it holds none, or its orbit has no target.
+/// do: a `CameraSwingArm3D` at rest, with no lag, its length from its target and pulled in by the brain's
+/// collision hook, or a `FirstPerson` at its target's eye, else where the camera is. It reads the
+/// transforms as they are now and writes nothing. Null when no rig places the camera: it holds none, or
+/// its arm has no target.
 pub fn rigPose(w: *ecs.World, e: Entity) ?tr.GlobalTransform3D {
     const own = tr.computeWorld3D(w, e) orelse return null;
-    if (w.get(ThirdPersonOrbit, e)) |o| {
-        const pivot = placeOf(w, o.target, o.pivot_offset) orelse return null;
-        const rot = o.rotation();
-        const dist = if (w.resource(CameraBrain3D)) |b| b.reach(o, pivot) else o.distance;
-        return .{ .pos = pivot.add(rot.rotate(Vec3.v(o.shoulder, 0, dist))), .rot = rot, .scale = own.scale };
+    if (w.get(CameraSwingArm3D, e)) |a| {
+        if (a.target.isNull() or !w.isAlive(a.target)) return null;
+        const g = tr.computeWorld3D(w, a.target) orelse return null;
+        const root = g.pos.add(a.target_offset);
+        const rot = a.aim(g.rot.toEuler().y);
+        const length = if (w.resource(CameraBrain3D)) |b| b.reach(a, root, rot) else a.length;
+        return .{ .pos = a.socket(root, rot, length), .rot = rot, .scale = own.scale };
     }
     const f = w.get(FirstPerson, e) orelse return null;
     return .{ .pos = placeOf(w, f.target, f.eye_offset) orelse own.pos, .rot = f.rotation(), .scale = own.scale };
@@ -511,14 +613,19 @@ fn run(o: struct { w: *ecs.World, dt: f32, snapping: bool }) void {
                 cam.rt.was_enabled = true;
                 cam.rt.enabled_tick = b.tick;
             }
+            var shake: ?CameraBrain3D.Shake = null;
             if (!edit) {
-                if (o.w.get(ThirdPersonOrbit, e)) |orbit| stepOrbit(.{ .w = o.w, .b = b, .o = orbit, .xf = xf, .dt = o.dt, .snapping = o.snapping });
+                if (o.w.get(CameraSwingArm3D, e)) |arm| stepArm(.{ .w = o.w, .b = b, .a = arm, .xf = xf, .dt = o.dt, .snapping = o.snapping });
                 if (o.w.get(FirstPerson, e)) |f| stepFirstPerson(o.w, f, xf);
+                if (o.w.get(CameraShake3D, e)) |s| {
+                    if (!o.snapping) s.step(o.dt);
+                    if (s.trauma > 0) shake = .{ .offset = s.offset, .rotation = s.rotation };
+                }
             }
             // A camera under a parent still reports its world transform.
             const placed = tr.computeWorld3D(o.w, e) orelse tr.GlobalTransform3D.of(xf.*);
             const g = if (edit) rigPose(o.w, e) orelse placed else placed;
-            const cand = Cand{ .e = e, .cam = cam.*, .view = cam.view(g) };
+            const cand = Cand{ .e = e, .cam = cam.*, .view = cam.view(g), .shake = shake };
             if (best == null or better(cand, best.?)) best = cand;
         }
     }
@@ -532,27 +639,31 @@ fn targetPoint(w: *ecs.World, target: Entity, offset: Vec3) ?Vec3 {
     return g.pos.add(offset);
 }
 
-fn stepOrbit(args: struct { w: *ecs.World, b: *CameraBrain3D, o: *ThirdPersonOrbit, xf: *tr.Transform3D, dt: f32, snapping: bool }) void {
-    if (targetPoint(args.w, args.o.target, args.o.pivot_offset)) |want| {
-        if (!args.o.rt.have_pivot or args.snapping) {
-            args.o.rt.pivot = want;
-            args.o.rt.have_pivot = true;
-            args.o.rt.eff_distance = args.o.distance;
+fn stepArm(args: struct { w: *ecs.World, b: *CameraBrain3D, a: *CameraSwingArm3D, xf: *tr.Transform3D, dt: f32, snapping: bool }) void {
+    const a = args.a;
+    const cut = !a.rt.have_root or args.snapping;
+    if (targetPoint(args.w, a.target, a.target_offset)) |want| {
+        if (a.follow_rotation) a.rt.heading = tr.world3D(args.w, a.target).?.rot.toEuler().y;
+        if (cut) {
+            a.rt.root = want;
+            a.rt.have_root = true;
+            a.rt.eff_length = a.length;
         } else {
-            args.o.rt.pivot = args.o.rt.pivot.lerp(want, dampFactor(args.o.damping, args.dt, args.snapping));
+            a.rt.root = a.rt.root.lerp(want, dampFactor(a.position_lag, args.dt, args.snapping));
         }
     }
-    if (!args.o.rt.have_pivot) return;
-    const rot = args.o.rotation();
-    const dist = args.b.reach(args.o, args.o.rt.pivot);
+    if (!a.rt.have_root) return;
+    const want_rot = a.aim(a.rt.heading);
+    a.rt.rot = if (cut or a.rotation_lag == .none) want_rot else Quat.slerp(a.rt.rot, want_rot, a.rotation_lag.factor(args.dt));
+    const length = args.b.reach(a, a.rt.root, a.rt.rot);
     // Pull in at once, ease back out.
-    if (args.snapping or dist < args.o.rt.eff_distance) {
-        args.o.rt.eff_distance = dist;
+    if (args.snapping or length < a.rt.eff_length) {
+        a.rt.eff_length = length;
     } else {
-        args.o.rt.eff_distance = @min(dist, args.o.rt.eff_distance + args.o.recover_speed * args.dt);
+        a.rt.eff_length = @min(length, a.rt.eff_length + a.recover_speed * args.dt);
     }
-    args.xf.pos = args.o.rt.pivot.add(rot.rotate(Vec3.v(args.o.shoulder, 0, args.o.rt.eff_distance)));
-    args.xf.rot = rot;
+    args.xf.pos = a.socket(a.rt.root, a.rt.rot, a.rt.eff_length);
+    args.xf.rot = a.rt.rot;
 }
 
 fn stepFirstPerson(w: *ecs.World, f: *FirstPerson, xf: *tr.Transform3D) void {
@@ -563,6 +674,7 @@ fn stepFirstPerson(w: *ecs.World, f: *FirstPerson, xf: *tr.Transform3D) void {
 fn resolve(b: *CameraBrain3D, cand: ?Cand, dt: f32, snapping: bool) void {
     const c = cand orelse {
         b.live = Entity.null_entity;
+        b.shake = null;
         b.prev = b.cur;
         return;
     };
@@ -584,6 +696,7 @@ fn resolve(b: *CameraBrain3D, cand: ?Cand, dt: f32, snapping: bool) void {
         b.blend.active = false;
         b.cuts +%= 1;
     }
+    b.shake = c.shake;
     var final = c.view;
     if (b.blend.active) {
         if (!started) b.blend.t += dt;
@@ -609,14 +722,14 @@ fn testWorld() !ecs.World {
     return w;
 }
 
-test "camera3d: the orbit rig keeps its distance, follows the target and clamps pitch" {
+test "camera3d: the swing arm keeps its length, follows the target and clamps pitch" {
     var w = try testWorld();
     defer w.deinit();
     const hero = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(5, 0, 5) }});
     const cam = w.spawn(.{
         tr.Transform3D{},
         Camera3D{},
-        ThirdPersonOrbit{ .target = hero, .distance = 4, .pitch = 0.3, .damping = .none, .pivot_offset = Vec3.v(0, 1, 0) },
+        CameraSwingArm3D{ .target = hero, .length = 4, .pitch = 0.3, .position_lag = .none, .target_offset = Vec3.v(0, 1, 0) },
     });
     w.update(1.0 / 60.0);
     snap(&w);
@@ -628,7 +741,7 @@ test "camera3d: the orbit rig keeps its distance, follows the target and clamps 
     // The camera looks at the pivot.
     try testing.expect(v.forward().dot(pivot.sub(v.pos).normalized()) > 0.9999);
     // Pitch is clamped by `look`.
-    const o = w.get(ThirdPersonOrbit, cam).?;
+    const o = w.get(CameraSwingArm3D, cam).?;
     o.look(m.Vec2.v(0, 100));
     try testing.expectApproxEqAbs(std.math.degreesToRadians(@as(f32, 80)), o.pitch, 1e-5);
     o.look(m.Vec2.v(0, -100));
@@ -646,14 +759,14 @@ fn wallAt3(_: ?*anyopaque, p: Probe) ?f32 {
     return (7 - p.from.z) / (p.to.z - p.from.z);
 }
 
-test "camera3d: the collision hook pulls the orbit camera in, and it eases back out" {
+test "camera3d: the collision hook pulls the swing arm in, and it eases back out" {
     var w = try testWorld();
     defer w.deinit();
     const hero = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(0, 0, 5) }});
     _ = w.spawn(.{
         tr.Transform3D{},
         Camera3D{},
-        ThirdPersonOrbit{ .target = hero, .distance = 4, .pitch = 0, .damping = .none, .pivot_offset = .{} },
+        CameraSwingArm3D{ .target = hero, .length = 4, .pitch = 0, .position_lag = .none, .target_offset = .{} },
     });
     brain(&w).collision = .{ .cast = wallAt3 };
     w.update(1.0 / 60.0);

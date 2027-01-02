@@ -101,11 +101,11 @@ pub const sdfgi = struct {
                 world.get(tr.Transform3D, ent).?.pos = Vec3.v(3.0 * @cos(t), 1.2, -3.0 + 2.0 * @sin(t));
             }
             if (std.mem.endsWith(u8, run, "teleport") and frames == 40) {
-                const orbit = world.get(e.camera3d.ThirdPersonOrbit, common.byName(world, "orbit camera").?).?;
-                orbit.damping = .{ .exp_per_second = 1.0e6 };
+                const orbit = world.get(e.camera3d.CameraSwingArm3D, common.byName(world, "orbit camera").?).?;
+                orbit.position_lag = .{ .exp_per_second = 1.0e6 };
                 orbit.yaw = 0;
                 orbit.pitch = 0;
-                orbit.distance = 3.6;
+                orbit.length = 3.6;
                 if (common.byName(world, "focus")) |ent| world.get(tr.Transform3D, ent).?.pos = Vec3.v(300.07, 0.43, 298.11);
             }
         }

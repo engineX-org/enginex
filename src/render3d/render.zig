@@ -4985,7 +4985,7 @@ test "render3d: a frame built before the first tick draws everything that exists
     try testWorld(&w, &link);
     defer w.deinit();
     const hero = w.spawn(.{tr.Transform3D{ .pos = Vec3.v(0, 0, -20) }});
-    _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{}, cam3d.ThirdPersonOrbit{ .target = hero, .distance = 6, .pitch = 0, .yaw = 0, .pivot_offset = Vec3.v(0, 1, 0) } });
+    _ = w.spawn(.{ tr.Transform3D{}, comps.Camera3D{}, cam3d.CameraSwingArm3D{ .target = hero, .length = 6, .pitch = 0, .yaw = 0, .target_offset = Vec3.v(0, 1, 0) } });
     // Spawned after install and never ticked: no GlobalTransform3D, no model resolved yet.
     for (0..20) |i| _ = w.spawn(.{ tr.Transform3D{ .pos = Vec3.v(@as(f32, @floatFromInt(i)) - 10, 0, -20) }, Mesh3D{ .mesh = "builtin:cube" } });
     // The render callback runs before any tick, as the first frames of a window do.

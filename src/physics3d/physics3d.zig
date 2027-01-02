@@ -178,14 +178,14 @@ fn cameraCast(ctx: ?*anyopaque, probe: camera3d.Probe) ?f32 {
     return if (free < dist) free / dist else null;
 }
 
-/// Makes the third person cameras of the world keep out of walls and props: the orbit rig casts a
-/// sphere of `collision_radius` from its pivot towards where it wants to be, against the colliders of
+/// Makes the swing arm cameras of the world keep out of walls and props: the arm casts a sphere of
+/// `collision_radius` from its root towards where the camera wants to be, against the colliders of
 /// its `collision_layers` but not those of its target and the entities below the target, pulls in at
 /// once when something is in the way and eases back out at `recover_speed` when the way clears. It
 /// installs `camera3d` if the world has not; `w` must not move in memory.
 ///
 ///     physics3d.installCameraCollision(&world);
-///     world.get(camera3d.ThirdPersonOrbit, cam).?.collision_layers = L.mask(&.{ .world, .water }).bits;
+///     world.get(camera3d.CameraSwingArm3D, cam).?.collision_layers = L.mask(&.{ .world, .water }).bits;
 pub fn installCameraCollision(w: *ecs.World) void {
     camera3d.install(w);
     camera3d.brain(w).collision = .{ .ctx = w, .cast = cameraCast };

@@ -697,7 +697,7 @@ pub const Sim = struct {
     /// The camera's yaw: the frame the player's movement follows.
     pub fn camYaw(s: *Sim) f32 {
         if (s.firstPerson()) return s.world.get(c3.FirstPerson, s.fp_cam).?.yaw;
-        return s.world.get(c3.ThirdPersonOrbit, s.orbit_cam).?.yaw;
+        return s.world.get(c3.CameraSwingArm3D, s.orbit_cam).?.yaw;
     }
 
     pub fn tick(s: *Sim, dt: f32) void {
