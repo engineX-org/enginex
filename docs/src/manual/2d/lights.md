@@ -33,6 +33,13 @@ of the editor's toolbar and the Render Graph panel edit `modulate`. Unlit in
 the toolbar shows the Scene view with a `modulate` of 1 and no lights, see
 [Ambient and Unlit](../editor.md#ambient-and-unlit).
 
+A `CanvasModulate` component gives one scene its own ambient light. While the
+world has one, each frame draws the composite pass with the component's
+`color` as the `modulate`. The `modulate` of the graph stays as it is. A scene
+without a `CanvasModulate` draws with the `modulate` of the graph, and so does
+the frame after the component is removed. A game that does not use the ECS
+calls `ctx.gfx.setFrameModulate` each frame for the same result.
+
 ## Lights and occluders
 
 Each light and occluder is a component on an entity with a `Transform2D`. The

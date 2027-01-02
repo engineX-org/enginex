@@ -1222,6 +1222,74 @@ test "editor: the toolbar's Ambient swatch edits the modulate of the composite p
     }
 }
 
+test "editor: a CanvasModulate tints only the frames of the tab that holds it, an undone add stops tinting, and the graph keeps its modulate" {
+    const r = try Rig.open();
+    defer r.close();
+    const gx = r.game.gx;
+    try expect(gx.setupHeadless(.{ .name = "render.zon", .path = graph_path }));
+    const doc = &r.ed.doc;
+    const quarter = m.Color.rgb(0.25, 0.25, 0.25);
+    try doc.setField(7, "CanvasModulate", "color", quarter);
+
+    gx.beginFrame();
+    r.game.link.run(1);
+    try expectEqual(@as(usize, 1), gx.frame_modulates.items.len);
+    try expectEqual(quarter, gx.frame_modulates.items[0].color);
+    try std.testing.expectEqualSlices(f32, &.{ 1, 1, 1, 1 }, &compositeModulate(gx).?);
+    var live: [4]f32 = undefined;
+    try std.testing.expectEqualSlices(f32, &.{ 1, 1, 1, 1 }, try gx.getUniform(try gx.uniform("composite.modulate"), &live));
+
+    const other = try doc.openTab("scenes/other.scene");
+    gx.beginFrame();
+    r.game.link.run(1);
+    try expectEqual(@as(usize, 0), gx.frame_modulates.items.len);
+
+    try doc.addComponent(.{ .ids = &.{1}, .comp = "CanvasModulate" });
+    gx.beginFrame();
+    r.game.link.run(1);
+    try expectEqual(@as(usize, 1), gx.frame_modulates.items.len);
+    try expectEqual(m.Color.white, gx.frame_modulates.items[0].color);
+    try doc.undo();
+    gx.beginFrame();
+    r.game.link.run(1);
+    try expectEqual(@as(usize, 0), gx.frame_modulates.items.len);
+
+    try doc.switchTab(1 - other);
+    gx.beginFrame();
+    r.game.link.run(1);
+    try expectEqual(@as(usize, 1), gx.frame_modulates.items.len);
+    try expectEqual(quarter, gx.frame_modulates.items[0].color);
+}
+
+test "editor: a CanvasModulate whose pass the graph lacks is warned of once over several frames, and again when it names another missing pass" {
+    const r = try Rig.open();
+    defer r.close();
+    const gx = r.game.gx;
+    try expect(gx.setupHeadless(.{ .name = "render.zon", .path = graph_path }));
+    const doc = &r.ed.doc;
+    try doc.setField(7, "CanvasModulate", "pass", "look");
+    for (0..5) |_| {
+        gx.beginFrame();
+        r.game.link.run(1);
+        try expectEqual(@as(usize, 0), gx.frame_modulates.items.len);
+    }
+    try expectEqual(@as(usize, 1), gx.modulate_warned.items.len);
+    try expectEqualStrings("look", gx.modulate_warned.items[0]);
+
+    try doc.setField(7, "CanvasModulate", "pass", "glow");
+    for (0..3) |_| {
+        gx.beginFrame();
+        r.game.link.run(1);
+    }
+    try expectEqual(@as(usize, 2), gx.modulate_warned.items.len);
+
+    try doc.setField(7, "CanvasModulate", "pass", "composite");
+    gx.beginFrame();
+    r.game.link.run(1);
+    try expectEqual(@as(usize, 1), gx.frame_modulates.items.len);
+    try expectEqual(@as(usize, 2), gx.modulate_warned.items.len);
+}
+
 test "editor: an Ambient edit is one undo step and leaves the graph file unsaved, the quit prompt counts it, and the save shortcut writes it" {
     const r = try Rig.open();
     defer r.close();

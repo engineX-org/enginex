@@ -272,9 +272,9 @@ file, because it is a field of a pass, so every scene of the game gets it. An
 edit is an undo step. It marks the active tab and the path in the toolbar
 with `*`, Ctrl+S writes the graph file with the scene, and the editor asks
 before a quit or a restart drops it. An edit made while the game plays is not
-an undo step. A scene with a `CanvasModulate` sets the ambient light itself
-every frame. There the swatch shows that colour, and an edit changes the
-graph file and not the picture.
+an undo step. A scene with a `CanvasModulate` draws with that component's
+colour as the ambient light. There the swatch still shows the value of the
+graph file, and an edit changes the graph file and not the picture.
 
 Unlit draws the Scene view without lighting, so a scene with a dark ambient
 light can be edited. The light passes do not run for the Scene view and the

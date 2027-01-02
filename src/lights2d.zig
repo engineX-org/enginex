@@ -266,8 +266,9 @@ pub const LightOccluder2D = struct {
     pub const scene_hints = .{ .shadow_layers = .{ .bits = shadow_bits } };
 };
 
-/// Tints the whole canvas: what the lit world shows where no light reaches.
-/// `gather` writes it into the `modulate` field of the graph's composite pass.
+/// Tints the whole canvas: what the lit world shows where no light reaches. While the world has one, each frame
+/// draws the graph's composite pass with its colour as the `modulate`. Without one the pass draws with the
+/// `modulate` of the graph again.
 pub const CanvasModulate = struct {
     pub const scene_group = "Lighting";
     pub const scene_dims = .@"2d";
@@ -308,15 +309,20 @@ fn gather(w: *ecs.World, alpha: f32) void {
     gatherWorld(.{ .gfx = gx, .w = w, .alpha = alpha });
     var it = w.query(.{CanvasModulate}).chunks();
     while (it.next()) |ch| {
-        for (ch.slice(CanvasModulate)) |c| {
-            var nm: [96]u8 = undefined;
-            const name = std.mem.print(&nm, "{s}.modulate", .{c.pass}) catch continue;
-            const u = gx.uniform(name) catch |err| {
-                log.warn("lights2d: cannot set {s}: {s}", .{ name, @errorName(err) });
-                continue;
-            };
-            gx.setUniform(u, c.color) catch |err| log.warn("lights2d: cannot set {s}: {s}", .{ name, @errorName(err) });
-        }
+        for (ch.slice(CanvasModulate)) |c| gx.setFrameModulate(.{ .pass = c.pass, .color = c.color }) catch |err| {
+            const graph = if (gx.graphHost()) |h| h.generation else 0;
+            if (gx.modulate_warned_graph != graph) {
+                for (gx.modulate_warned.items) |name| alloc.free(name);
+                gx.modulate_warned.clearRetainingCapacity();
+                gx.modulate_warned_graph = graph;
+            }
+            const warned = for (gx.modulate_warned.items) |name| {
+                if (std.mem.eql(u8, name, c.pass)) break true;
+            } else false;
+            if (warned) continue;
+            gx.modulate_warned.append(alloc, alloc.dupe(u8, c.pass) catch @panic("oom")) catch @panic("oom");
+            log.warn("lights2d: a CanvasModulate cannot set {s}.modulate: {s}\n", .{ c.pass, @errorName(err) });
+        };
     }
 }
 

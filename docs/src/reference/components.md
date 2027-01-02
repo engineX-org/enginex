@@ -793,7 +793,7 @@ The editor offers it only in 2D games.
 
 ## CanvasModulate
 
-Tints the whole canvas: what the lit world shows where no light reaches. `gather` writes it into the `modulate` field of the graph's composite pass.
+Tints the whole canvas: what the lit world shows where no light reaches. While the world has one, each frame draws the graph's composite pass with its colour as the `modulate`. Without one the pass draws with the `modulate` of the graph again.
 
 The editor offers it only in 2D games.
 

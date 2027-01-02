@@ -894,6 +894,13 @@ pub const Gfx = struct {
     occluders: std.ArrayList(Rect) = .empty,
     /// Occluder polygon edges of this frame, for the soft lights only (`addOccluder`).
     occluder_segments: std.ArrayList(OccluderSegment) = .empty,
+    /// The passes whose `modulate` this frame replaces, each with its colour (`setFrameModulate`).
+    frame_modulates: std.ArrayList(FrameModulate) = .empty,
+    /// The pass names a `CanvasModulate` asked for and the graph `modulate_warned_graph` lacks. Each was
+    /// warned of once.
+    modulate_warned: std.ArrayList([]u8) = .empty,
+    /// The generation of the graph `modulate_warned` is about, 0 for no graph.
+    modulate_warned_graph: u32 = 0,
     /// Shadow casters of the editor's context preview (see `Canvas.context`).
     occluders_context: std.ArrayList(Rect) = .empty,
     /// Value of the `time` fields of effects (the grain of `post`, fog drift). The game sets it per frame.
@@ -1016,6 +1023,9 @@ pub const Gfx = struct {
         self.material_samplers.deinit(alloc);
         alloc.free(self.uniform_scratch);
         self.lights.deinit(alloc);
+        self.frame_modulates.deinit(alloc);
+        for (self.modulate_warned.items) |name| alloc.free(name);
+        self.modulate_warned.deinit(alloc);
         self.lights2d.deinit();
         self.r3d.deinit();
         self.particles2d.deinit();
@@ -1469,6 +1479,28 @@ pub const Gfx = struct {
         if (o.points.len < 2) return;
         for (o.points[0 .. o.points.len - 1], o.points[1..]) |a, b| self.occluder_segments.append(alloc, .{ .a = a, .b = b, .mask = o.shadow_layers, .context = o.context }) catch return;
         if (o.closed and o.points.len > 2) self.occluder_segments.append(alloc, .{ .a = o.points[o.points.len - 1], .b = o.points[0], .mask = o.shadow_layers, .context = o.context }) catch return;
+    }
+
+    /// The colour the `modulate` of a pass takes in this frame.
+    pub const FrameModulate = struct {
+        color: Color,
+        /// The index of "<pass>.modulate" in the uniforms of the graph's plan, and the plan it counts in.
+        uniform: u32,
+        generation: u32,
+    };
+
+    /// Draws pass `pass` with `color` as its `modulate` in this frame only. The uniform "<pass>.modulate" keeps its
+    /// value, and the next frame draws with it again unless this is called again. The last call of a frame for a
+    /// pass wins. `error.UnknownUniform` when the graph has no pass of that name with a `modulate` of four numbers.
+    pub fn setFrameModulate(self: *Gfx, o: struct { pass: []const u8, color: Color }) error{ UnknownUniform, OutOfMemory }!void {
+        const h = &(self.host orelse return error.UnknownUniform);
+        var nm: [128]u8 = undefined;
+        const name = std.mem.print(&nm, "{s}.modulate", .{o.pass}) catch return error.UnknownUniform;
+        const at = h.plan.uniformIndex(name) orelse return error.UnknownUniform;
+        var held: [16]f32 = undefined;
+        const n = (h.plan.getUniform(self.registry.slice(), at, &held) catch return error.UnknownUniform).len;
+        if (n != 4) return error.UnknownUniform;
+        try self.frame_modulates.append(alloc, .{ .color = o.color, .uniform = at, .generation = h.generation });
     }
 
     pub const UniformError = error{ UnknownUniform, WrongSize };
@@ -1961,6 +1993,7 @@ pub const Gfx = struct {
         self.occluders.clearRetainingCapacity();
         self.occluders_context.clearRetainingCapacity();
         self.occluder_segments.clearRetainingCapacity();
+        self.frame_modulates.clearRetainingCapacity();
     }
 
     fn growIbuf(self: *Gfx, need: usize) void {
@@ -2129,6 +2162,13 @@ pub const Gfx = struct {
                     for (fl.default[0..@min(fl.default.len, fl.floats())], 0..) |v, k| putFloats(out, fl.at(k), &.{v * fl.scale});
                 }
             }
+            if (pass) |p| if (self.host) |*h| for (self.frame_modulates.items) |fm| {
+                if (fm.generation != h.generation) continue;
+                const u = h.plan.uniforms[fm.uniform];
+                if (&h.plan.passes[u.pass] != p or u.block != bi) continue;
+                const fl = b.fields[u.field];
+                for ([4]f32{ fm.color.r, fm.color.g, fm.color.b, fm.color.a }, 0..) |v, k| putFloats(out, fl.at(k), &.{v * fl.scale});
+            };
             for (b.fields) |fl| switch (fl.kind) {
                 .user => if (f.full_ambient and std.mem.eql(u8, fl.name, "modulate")) putFloats(out, fl.offset, &.{ 1, 1, 1, 1 }),
                 .flip => putFloats(out, fl.offset, &.{if (self.origin_top_left) 0 else 1}),
