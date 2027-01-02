@@ -37,6 +37,7 @@ const Body2D = comps.Body2D;
 const CharacterState2D = comps.CharacterState2D;
 const Physics2D = world_mod.Physics2D;
 const ShapeInfo = world_mod.ShapeInfo;
+const TouchKey = world_mod.TouchKey;
 const Class = layers.Class;
 const gpa = std.heap.c_allocator;
 
@@ -104,15 +105,6 @@ fn moverCapsule(c: anytype) struct { c1: Vec2, c2: Vec2, radius: f32 } {
         else
             .{ .c1 = c.offset.add(.{ .x = -(h.x - h.y), .y = 0 }), .c2 = c.offset.add(.{ .x = h.x - h.y, .y = 0 }), .radius = h.y },
     };
-}
-
-fn destroyBody(p: *Physics2D, b: *Body2D) void {
-    if (!b.rt.alive) return;
-    p.clearShape(b.rt.shape);
-    p.clearBody(b.rt.body);
-    b2.b2DestroyBody(b.rt.body);
-    b.rt.alive = false;
-    b.rt.phys = null;
 }
 
 fn createBody(p: *Physics2D, e: Entity, t: Transform2D, b: *Body2D, c: anytype) void {
@@ -213,7 +205,7 @@ pub fn Pipeline(Layer: type) type {
             const q_orphan = w.query(.{ *Body2D, ecs.Without(Collider) });
             var it_orphan = q_orphan.chunks();
             while (it_orphan.next()) |ch| {
-                for (ch.slice(Body2D)) |*b| destroyBody(p, b);
+                for (ch.slice(Body2D)) |*b| b.dropBody(.{ .gone = true });
             }
 
             // A dynamic or character body is simulated in world space and may hang under a parent
@@ -227,7 +219,14 @@ pub fn Pipeline(Layer: type) type {
                 const es = ch.entities();
                 const gs = ch.slice(Global);
                 for (es, ch.slice(Body2D), ch.slice(Collider), ch.slice(Transform2D), 0..) |e, *b, c, t, i| {
-                    if (b.rebuild) destroyBody(p, b);
+                    if (b.rebuild) {
+                        if (b.kind != .character) if (w.get(CharacterState2D, e)) |cs| {
+                            const out = &p.thread_events[ecs.jobs.thread_index];
+                            for (cs.touching[0..cs.touching_count]) |y| out.append(gpa, .{ .kind = .collision_exit, .a = pairFirst(e, y), .b = pairSecond(e, y) }) catch @panic("physics2d: out of memory");
+                            cs.touching_count = 0;
+                        };
+                        b.dropBody(.{ .gone = false });
+                    }
                     if (b.rt.alive) continue;
                     const at: Transform2D = if (w.has(tr.ChildOf, e)) (tr.computeWorld2D(w, e) orelse Global.of(t)).local() else if (gs.len > 0) gs[i].local() else t;
                     if (b.kind == .dynamic or b.kind == .character) {
@@ -265,7 +264,6 @@ pub fn Pipeline(Layer: type) type {
                 if (!w.isAlive(e) or !w.has(tilemap2d.TileMap2D, e)) gone.append(gpa, e) catch @panic("physics2d: out of memory");
             }
             for (gone.items) |e| p.dropTileBody(.{ .map = e, .gone = true });
-            p.forgetTouches(.{ .world = w });
             var rects: std.ArrayList(m.Rect) = .empty;
             defer rects.deinit(gpa);
             var maps: std.ArrayList(Entity) = .empty;
@@ -312,7 +310,7 @@ pub fn Pipeline(Layer: type) type {
                     const flags: u8 = switch (what) {
                         .bodies => 0,
                         .one_way => ShapeInfo.one_way,
-                        .triggers => ShapeInfo.trigger | ShapeInfo.tile_sensor,
+                        .triggers => ShapeInfo.trigger,
                         .agents => unreachable,
                     };
                     for (rects.items) |r| {
@@ -591,11 +589,6 @@ pub fn writeBack(w: *ecs.World) void {
 
 // ---------------------------------------------------------------------------------- events
 
-fn push(list: *std.ArrayList(events.Event), kind: events.EventKind, a: Entity, b: Entity) void {
-    if (a.eql(b)) return;
-    list.append(gpa, .{ .kind = kind, .a = a, .b = b }) catch @panic("physics2d: out of memory");
-}
-
 pub fn collectEvents(w: *ecs.World) void {
     const z = prof.zone("physics2d.events");
     defer z.end();
@@ -603,8 +596,31 @@ pub fn collectEvents(w: *ecs.World) void {
     const queue = w.resource(ecs.Events(events.Event)) orelse @panic("physics2d: the queue of collision events is not installed");
     const list = &p.tick_events;
     list.clearRetainingCapacity();
+
+    // The pairs of a destroyed body start again from no shape pair. Box2D ends the pairs of its shapes,
+    // but those end events name shapes that are no longer valid and are skipped below.
+    var carried: std.ArrayList(TouchKey) = .empty;
+    defer carried.deinit(gpa);
+    if (p.dropped.count() > 0) {
+        var it = p.touches.iterator();
+        while (it.next()) |kv| {
+            const k = kv.key_ptr.*;
+            const da = p.dropped.get(k.a);
+            const db = p.dropped.get(k.b);
+            if (da == null and db == null) continue;
+            const rebuilt_only = da != .gone and db != .gone;
+            if (k.kind == .mover and rebuilt_only) continue;
+            kv.value_ptr.* = .{ .carried = true };
+            carried.append(gpa, k) catch @panic("physics2d: out of memory");
+        }
+        p.dropped.clearRetainingCapacity();
+    }
+
     for (p.thread_events) |*l| {
-        list.appendSlice(gpa, l.items) catch @panic("physics2d: out of memory");
+        for (l.items) |ev| {
+            const key: TouchKey = .{ .a = ev.a.toBits(), .b = ev.b.toBits(), .kind = .mover };
+            if (ev.kind == .collision_enter) p.began(key) else p.ended(key);
+        }
         l.clearRetainingCapacity();
     }
 
@@ -614,16 +630,15 @@ pub fn collectEvents(w: *ecs.World) void {
         const ev = ce.beginEvents[i];
         const a = p.entityOf(ev.shapeIdA) orelse continue;
         const b = p.entityOf(ev.shapeIdB) orelse continue;
-        push(list, .collision_enter, pairFirst(a, b), pairSecond(a, b));
+        p.began(.{ .a = pairFirst(a, b).toBits(), .b = pairSecond(a, b).toBits(), .kind = .contact });
     }
-    // End events can name shapes that were destroyed since; an entity that is gone gets no event.
     i = 0;
     while (i < @as(usize, @intCast(ce.endCount))) : (i += 1) {
         const ev = ce.endEvents[i];
         if (!b2.b2Shape_IsValid(ev.shapeIdA) or !b2.b2Shape_IsValid(ev.shapeIdB)) continue;
         const a = p.entityOf(ev.shapeIdA) orelse continue;
         const b = p.entityOf(ev.shapeIdB) orelse continue;
-        push(list, .collision_exit, pairFirst(a, b), pairSecond(a, b));
+        p.ended(.{ .a = pairFirst(a, b).toBits(), .b = pairSecond(a, b).toBits(), .kind = .contact });
     }
 
     const se = b2.b2World_GetSensorEvents(p.id);
@@ -632,12 +647,7 @@ pub fn collectEvents(w: *ecs.World) void {
         const ev = se.beginEvents[i];
         const a = p.entityOf(ev.sensorShapeId) orelse continue;
         const b = p.entityOf(ev.visitorShapeId) orelse continue;
-        if (p.shapeInfo(ev.sensorShapeId).?.flags & ShapeInfo.tile_sensor != 0) {
-            const touch = (p.tile_touches.getOrPutValue(gpa, .{ a.toBits(), b.toBits() }, .{}) catch @panic("physics2d: out of memory")).value_ptr;
-            touch.count += 1;
-            if (touch.count > 1 or touch.carried) continue;
-        }
-        push(list, .trigger_enter, a, b);
+        p.began(.{ .a = a.toBits(), .b = b.toBits(), .kind = .trigger });
     }
     i = 0;
     while (i < @as(usize, @intCast(se.endCount))) : (i += 1) {
@@ -645,26 +655,15 @@ pub fn collectEvents(w: *ecs.World) void {
         if (!b2.b2Shape_IsValid(ev.sensorShapeId) or !b2.b2Shape_IsValid(ev.visitorShapeId)) continue;
         const a = p.entityOf(ev.sensorShapeId) orelse continue;
         const b = p.entityOf(ev.visitorShapeId) orelse continue;
-        if (p.shapeInfo(ev.sensorShapeId).?.flags & ShapeInfo.tile_sensor != 0) {
-            const touch = p.tile_touches.getPtr(.{ a.toBits(), b.toBits() }) orelse continue;
-            if (touch.count == 0) continue;
-            touch.count -= 1;
-            if (touch.count > 0 or touch.carried) continue;
-            _ = p.tile_touches.remove(.{ a.toBits(), b.toBits() });
-        }
-        push(list, .trigger_exit, a, b);
+        p.ended(.{ .a = a.toBits(), .b = b.toBits(), .kind = .trigger });
     }
-    var left: std.ArrayList([2]u64) = .empty;
-    defer left.deinit(gpa);
-    var touches = p.tile_touches.iterator();
-    while (touches.next()) |kv| {
-        if (!kv.value_ptr.carried) continue;
-        kv.value_ptr.carried = false;
-        if (kv.value_ptr.count == 0) left.append(gpa, kv.key_ptr.*) catch @panic("physics2d: out of memory");
-    }
-    for (left.items) |k| {
-        _ = p.tile_touches.remove(k);
-        push(list, .trigger_exit, Entity.fromBits(@intCast(k[0])), Entity.fromBits(@intCast(k[1])));
+
+    for (carried.items) |k| {
+        const t = p.touches.getPtr(k) orelse continue;
+        t.carried = false;
+        if (t.count > 0) continue;
+        _ = p.touches.remove(k);
+        p.pushPair(k, if (k.kind == .trigger) .trigger_exit else .collision_exit);
     }
 
     // Box2D reports in the order its internal arrays hold things; sorting makes the order depend on
@@ -673,8 +672,7 @@ pub fn collectEvents(w: *ecs.World) void {
 
     for (list.items) |ev| queue.send(ev);
     for (list.items) |ev| {
-        if (!w.isAlive(ev.a) or !w.isAlive(ev.b)) continue;
-        script.runEventHooks(w, ev.kind, ev.a, ev.b);
-        script.runEventHooks(w, ev.kind, ev.b, ev.a);
+        if (w.isAlive(ev.a)) script.runEventHooks(w, ev.kind, ev.a, ev.b);
+        if (w.isAlive(ev.b)) script.runEventHooks(w, ev.kind, ev.b, ev.a);
     }
 }

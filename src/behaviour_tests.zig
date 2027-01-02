@@ -181,6 +181,37 @@ pub fn Rules(comptime dim: Dim) type {
             try std.testing.expectEqual(@as(usize, 1), report.of(h.ctx.world).total);
             try std.testing.expectEqualStrings("OnTouch: the game has no component 'Plyer', so the rules whose .other_has names it never run", h.ctx.lastReport().?);
         }
+
+        pub fn destroyedOther() !void {
+            const rules = std.fmt.comptimePrint(".{{ .on = .exit, .actions = .{{ .{{ .spawn = .{{ .target = .other, .prefab = \"puff.scene\" }} }}, .{{ .spawn = .{{ .prefab = \"puff.scene\", .offset = .{{ 0, {d}, 0 }} }} }} }} }}", .{0.5 * unit});
+            var h = try start(comptime seed(1, 0, rules) ++ entity(2, 0, ".layer = .mover }, .Body" ++ d ++ " = .{ .kind = .kinematic }"));
+            defer h.deinit();
+            const w = h.ctx.world;
+            h.tick(5);
+            try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
+            w.destroy(h.ctx.scenes.first().?.find(2).?);
+            h.tick(5);
+            try std.testing.expectEqual(@as(usize, 1), w.query(.{ecs.With(Puff)}).count());
+            var it = w.query(.{ecs.With(Puff)}).chunks();
+            while (it.next()) |ch| for (ch.entities()) |e| try std.testing.expectEqual([2]f32{ 0, 0.5 }, at(w, e));
+            try std.testing.expectEqual(@as(usize, 0), report.of(w).total);
+        }
+
+        pub fn destroyedOtherHas() !void {
+            const rules = ".{ .on = .exit, .other_has = \"Player\", .actions = .{ .{ .spawn = .{ .prefab = \"puff.scene\" } } } }";
+            const still = ".layer = .mover }, .Body" ++ d ++ " = .{ .kind = .kinematic }";
+            var h = try start(comptime seed(1, 0, rules) ++ entity(2, 0, still ++ ", .Player = .{}") ++ entity(3, 0, still));
+            defer h.deinit();
+            const w = h.ctx.world;
+            h.tick(5);
+            w.destroy(h.ctx.scenes.first().?.find(3).?);
+            h.tick(5);
+            try std.testing.expectEqual(@as(usize, 0), w.query(.{ecs.With(Puff)}).count());
+            w.destroy(h.ctx.scenes.first().?.find(2).?);
+            h.tick(5);
+            try std.testing.expectEqual(@as(usize, 1), w.query(.{ecs.With(Puff)}).count());
+            try std.testing.expectEqual(@as(usize, 0), report.of(w).total);
+        }
     };
 }
 
@@ -202,6 +233,14 @@ test "behaviour: 2D: a touch spawns a prefab at the rule's entity plus the offse
 
 test "behaviour: 2D: an exit rule runs once when the player stops touching the seed, after the enter rule, with the player as its other entity; an entity without the component runs neither" {
     try Rules(.@"2d").leaving();
+}
+
+test "behaviour: 2D: an exit rule runs when the other entity is destroyed; its action on the other entity is skipped with no report, and its action on its own entity runs" {
+    try Rules(.@"2d").destroyedOther();
+}
+
+test "behaviour: 2D: an exit rule with other_has runs when the other entity that had the component is destroyed, and not when one that never had it is" {
+    try Rules(.@"2d").destroyedOtherHas();
 }
 
 test "behaviour: twenty rules that each name another missing component are reported once each, however long they touch" {

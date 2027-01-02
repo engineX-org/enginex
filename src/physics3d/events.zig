@@ -15,6 +15,12 @@ pub const EventKind = events2d.EventKind;
 ///   - triggers: a trigger enter and exit for every body that is not static (dynamic, kinematic,
 ///     character) that overlaps a trigger, as far as the layer matrix lets the two layers meet. In
 ///     a trigger event `a` is the trigger.
-/// Not produced: collisions between two kinematic or character bodies, between a static body and a
-/// kinematic one, and any event for a pair of which one entity was destroyed.
+/// Not produced: collisions between two kinematic or character bodies, and between a static body and a
+/// kinematic one.
+///
+/// A body built again (`Body3D.rebuild`, a terrain whose heights changed) keeps its pairs: one that still
+/// touches after the step gets no second enter, one that no longer touches gets its exit as any pair that
+/// stops touching does. A body that goes with its entity, or with its `Body3D` or `Collider3D`, sends the
+/// exits of its pairs after the next step. The queue has them; the hooks run only on the entity that is
+/// still alive, with the gone one as the other entity.
 pub const Event = events2d.PairEvent(.@"3d");

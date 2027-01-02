@@ -106,6 +106,13 @@ or kinematic body, and from every body that is not static entering or leaving
 a trigger. In a trigger event `a` is the trigger. Two kinematic or character
 bodies raise no event, and neither does a static body with a kinematic one.
 
+A body built again, by `Body3D.rebuild` or a change of a terrain's heights,
+keeps its pairs. A pair that still touches gets no second enter, and one that
+no longer touches gets its exit. When an entity is destroyed, or loses its
+`Body3D` or `Collider3D`, each of its pairs gets its exit. The hooks of that
+exit run only on the entity that is left, and its other entity is the one that
+is gone.
+
 ## Queries
 
 ```zig

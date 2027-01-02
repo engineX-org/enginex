@@ -69,6 +69,14 @@ Box2D reports dynamic contacts and trigger
 overlaps. The physics layer raises the contacts of characters with static and
 kinematic bodies itself, because Box2D makes none between kinematic bodies.
 
+A pair gets one enter when it starts touching and one exit when it stops,
+however many shapes of it touch. A body built again, by `Body2D.rebuild` or a
+change of a tile map's cells, keeps its pairs. A pair that still touches gets
+no second enter, and one that no longer touches gets its exit in that tick.
+When an entity is destroyed, or loses its `Body2D` or `Collider2D`, each of its
+pairs gets its exit. The hooks of that exit run only on the entity that is
+left, and its other entity is the one that is gone.
+
 ## Queries
 
 ```zig

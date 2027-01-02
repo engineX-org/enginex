@@ -661,6 +661,8 @@ pub const Run = struct {
     self: Entity,
     /// The other entity of the trigger, the null entity in a rule that has none.
     other: Entity = Entity.null_entity,
+    /// The other entity was destroyed, as at the exit it sends: an action on it is skipped with no report.
+    other_gone: bool = false,
 
     fn actions(r: *Run, list: []const Action) void {
         for (list) |*action| switch (action.*) {
@@ -669,7 +671,8 @@ pub const Run = struct {
     }
 
     /// The entity `target` names; `entity` is the one `.entity` uses. Null, reported as `fail` reports, when `target`
-    /// is `.other` and the rule has none, or the entity is null or gone. `action` is the name the report gives the action.
+    /// is `.other` and the rule has none, or the entity is null or gone; null with no report when `target` is `.other`
+    /// and `other_gone`. `action` is the name the report gives the action.
     pub fn entityOf(r: *Run, o: struct { target: Target, entity: Entity, action: []const u8 }) ?Entity {
         if (o.target == .other and r.other.isNull()) {
             r.fail(o.action, "the rule has no other entity");
@@ -681,6 +684,7 @@ pub const Run = struct {
             .entity => o.entity,
         };
         if (!e.isNull() and r.w.isAlive(e)) return e;
+        if (o.target == .other and r.other_gone) return null;
         r.fail(o.action, "the entity it names is gone");
         return null;
     }
@@ -748,12 +752,38 @@ pub const OnTouch = struct {
     fn touched(t: *const OnTouch, o: struct { go: ecs.GameObject, other: ecs.GameObject, on: On }) void {
         const w = o.go.world();
         const b = w.resource(Behaviour) orelse return;
-        for (t.rules.slice()) |*rule| {
-            if (rule.on != o.on) continue;
-            if (!b.otherFits(.{ .w = w, .trigger = "OnTouch", .other_has = rule.other_has, .other = o.other.entity() })) continue;
-            var run: Run = .{ .w = w, .trigger = "OnTouch", .self = o.go.entity(), .other = o.other.entity() };
+        const self = o.go.entity();
+        const other = o.other.entity();
+        const gone = !w.isAlive(other);
+        var at_enter: u8 = 0;
+        if (o.on == .exit) {
+            for (b.exit_rule_fits.items, 0..) |f, i| {
+                if (!f.self.eql(self) or !f.other.eql(other)) continue;
+                at_enter = f.fitted_rules;
+                _ = b.exit_rule_fits.swapRemove(i);
+                break;
+            }
+        }
+        var fits: u8 = 0;
+        var keep = false;
+        for (t.rules.slice(), 0..) |*rule, i| {
+            const bit = @as(u8, 1) << @intCast(i);
+            const fit = if (gone and rule.other_has.len > 0) at_enter & bit != 0 else b.otherFits(.{ .w = w, .trigger = "OnTouch", .other_has = rule.other_has, .other = other });
+            if (fit) fits |= bit;
+            keep = keep or (rule.on == .exit and rule.other_has.len > 0);
+            if (rule.on != o.on or !fit) continue;
+            var run: Run = .{ .w = w, .trigger = "OnTouch", .self = self, .other = other, .other_gone = gone };
             run.actions(rule.actions.slice());
         }
+        if (o.on == .exit or !keep) return;
+        var kept: usize = 0;
+        for (b.exit_rule_fits.items) |f| {
+            if (!w.isAlive(f.self)) continue;
+            b.exit_rule_fits.items[kept] = f;
+            kept += 1;
+        }
+        b.exit_rule_fits.shrinkRetainingCapacity(kept);
+        b.exit_rule_fits.append(std.heap.c_allocator, .{ .self = self, .other = other, .fitted_rules = fits }) catch @panic("behaviour: out of memory");
     }
 
     pub fn sceneNotes(t: *const OnTouch, w: *ecs.World, e: Entity, out: *registry.Notes) void {
@@ -1051,6 +1081,7 @@ const Behaviour = struct {
     next_scene: std.ArrayList(u8) = .empty,
     next_rule: std.ArrayList(u8) = .empty,
     touching: std.ArrayList(Pair) = .empty,
+    exit_rule_fits: std.ArrayList(ExitRuleFit) = .empty,
     seen_updates: std.ArrayList(u64) = .empty,
     sent: std.ArrayList(Sent) = .empty,
     rule_timers: std.ArrayList(RuleTimer) = .empty,
@@ -1058,6 +1089,8 @@ const Behaviour = struct {
     signal_names: std.ArrayList(std.ArrayList(u8)) = .empty,
 
     const Pair = struct { self: Entity, other: Entity };
+
+    const ExitRuleFit = struct { self: Entity, other: Entity, fitted_rules: u8 };
 
     const Sent = struct { entity: Entity, name: []const u8 };
 
@@ -1086,6 +1119,7 @@ const Behaviour = struct {
 
     pub fn deinit(b: *Behaviour) void {
         b.touching.deinit(std.heap.c_allocator);
+        b.exit_rule_fits.deinit(std.heap.c_allocator);
         b.seen_updates.deinit(std.heap.c_allocator);
         b.sent.deinit(std.heap.c_allocator);
         b.rule_timers.deinit(std.heap.c_allocator);
