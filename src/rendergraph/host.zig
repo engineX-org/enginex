@@ -156,6 +156,53 @@ pub const Host = struct {
         if (mt.path) |p| gpa.free(p);
     }
 
+    /// Changes a parameter of a material for good: in the material (a Save writes it) and in every mesh and pass that
+    /// draws with it, live. Returns false for a name or size the material does not have.
+    pub fn setMaterialParam(h: *Host, o: struct { material: []const u8, field: []const u8, vals: []const f32 }) bool {
+        const mat = h.findMaterial(o.material) orelse return false;
+        if (!mat.set(o.field, o.vals)) return false;
+        h.setMaterialPasses(o.material, o.field, o.vals);
+        h.mat_dirty = true;
+        return true;
+    }
+
+    /// Changes what every mesh and pass that draws with a material shows, and not the material's file: a Save still
+    /// writes the file's value. The value holds until the material loads again. Returns false as `setMaterialParam`
+    /// does.
+    pub fn setMaterialLive(h: *Host, o: struct { material: []const u8, field: []const u8, vals: []const f32 }) bool {
+        const mat = h.findMaterial(o.material) orelse return false;
+        if (!mat.setLive(o.field, o.vals)) return false;
+        h.setMaterialPasses(o.material, o.field, o.vals);
+        return true;
+    }
+
+    /// Puts every material back to the values of its file, undoing each `setMaterialLive`.
+    pub fn resetMaterialLive(h: *Host) void {
+        for (h.mats.items) |mt| for (mt.mat.values) |v| {
+            if (std.mem.eql(f32, v.live, v.value)) continue;
+            @memcpy(v.live, v.value);
+            h.setMaterialPasses(mt.mat.name, v.name, v.value);
+        };
+    }
+
+    fn setMaterialPasses(h: *Host, material_name: []const u8, field: []const u8, vals: []const f32) void {
+        var nm: [160]u8 = undefined;
+        for (h.parsed.graph.passes) |p| {
+            const ref = switch (p.kind) {
+                .fullscreen => |fp| fp.material,
+                .present => |pp| pp.material,
+                else => continue,
+            };
+            if (!std.mem.eql(u8, ref, material_name)) continue;
+            const full = std.mem.print(&nm, "{s}.{s}", .{ p.name, field }) catch continue;
+            const ui = h.plan.uniformIndex(full) orelse {
+                log.warn("rendergraph: cannot set {s}: the plan has no such uniform", .{full});
+                continue;
+            };
+            h.plan.setUniform(h.reg.slice(), ui, vals) catch |err| log.warn("rendergraph: cannot set {s}: {s}", .{ full, @errorName(err) });
+        }
+    }
+
     /// The material called `name` (the path a pass names it by).
     pub fn findMaterial(h: *const Host, name: []const u8) ?*Material {
         for (h.mats.items) |mt| if (std.mem.eql(u8, mt.mat.name, name)) return mt.mat;
@@ -743,28 +790,4 @@ pub fn formatFile(path: []const u8, check: bool) u8 {
         return 1;
     }
     return 0;
-}
-
-/// Changes a parameter of a material for good: in the material (a Save writes it) and in every
-/// pass that draws with it, live. Returns false for a name or size the material does not have.
-pub fn setMaterialParam(h: *Host, material_name: []const u8, field: []const u8, vals: []const f32) bool {
-    const mat = h.findMaterial(material_name) orelse return false;
-    if (!mat.set(field, vals)) return false;
-    var nm: [160]u8 = undefined;
-    for (h.parsed.graph.passes) |p| {
-        const ref = switch (p.kind) {
-            .fullscreen => |fp| fp.material,
-            .present => |pp| pp.material,
-            else => continue,
-        };
-        if (!std.mem.eql(u8, ref, material_name)) continue;
-        const full = std.mem.print(&nm, "{s}.{s}", .{ p.name, field }) catch continue;
-        const ui = h.plan.uniformIndex(full) orelse {
-            log.warn("rendergraph: cannot set {s}: the plan has no such uniform", .{full});
-            continue;
-        };
-        h.plan.setUniform(h.reg.slice(), ui, vals) catch |err| log.warn("rendergraph: cannot set {s}: {s}", .{ full, @errorName(err) });
-    }
-    h.mat_dirty = true;
-    return true;
 }

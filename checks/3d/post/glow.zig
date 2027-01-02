@@ -424,7 +424,7 @@ fn setSsao(o: struct { gfx: *gfx.Gfx, on: bool }) void {
 
 fn setParam(gx: *gfx.Gfx, material: []const u8, field: []const u8, v: f32) void {
     const h = gx.graphHost() orelse return;
-    _ = e.rendergraph.host.setMaterialParam(h, material, field, &.{v});
+    _ = h.setMaterialParam(.{ .material = material, .field = field, .vals = &.{v} });
 }
 
 /// The dot and the slab that emits 4.0, `dx` metres to the right of where they start: a constant speed on the screen.

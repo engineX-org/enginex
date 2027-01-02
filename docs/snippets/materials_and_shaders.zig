@@ -71,6 +71,51 @@ test "materials and shaders: a pass draws with a material and its parameters are
     try h.ctx.gfx.setUniform(try h.ctx.gfx.uniform("post.danger"), 0.4);
 }
 
+// ANCHOR: live
+const Rain = struct {
+    roughness: e.gfx.Gfx.Uniform,
+
+    fn init(gx: *e.gfx.Gfx) !Rain {
+        return .{ .roughness = try gx.uniform("materials/brass.material.roughness") };
+    }
+
+    fn wet(r: Rain, gx: *e.gfx.Gfx, amount: f32) !void {
+        try gx.setUniform(r.roughness, 0.35 + (0.1 - 0.35) * amount);
+    }
+};
+// ANCHOR_END: live
+
+test "materials and shaders: setUniform sets a material's parameter by its path for what draws with it, and a Save keeps the file's value" {
+    var h = try e.app.Harness(Bare).init(gpa, .{ .name = "material-doc", .assets = false, .audio = false });
+    defer h.deinit();
+    const gx = h.ctx.gfx;
+    try std.testing.expect(gx.setupHeadless(.{
+        .name = "render.zon",
+        .embedded = @embedFile("materials_and_shaders.zon"),
+        .materials = &.{
+            .{ .name = "materials/post.material", .text = @embedFile("materials/post.material") },
+            .{ .name = "materials/brass.material", .text = @embedFile("materials/brass.material") },
+        },
+    }));
+    const rain = try Rain.init(gx);
+    try rain.wet(gx, 1);
+    var v: [4]f32 = undefined;
+    try std.testing.expectApproxEqAbs(@as(f32, 0.1), (try gx.getUniform(rain.roughness, &v))[0], 1e-6);
+    const brass = gx.graphHost().?.findMaterial("materials/brass.material").?;
+    try std.testing.expectEqual(@as(f32, 0.35), brass.get("roughness").?[0]);
+    const effect = gx.effectDesc(gx.ensureMaterial("materials/brass.material").?);
+    var drawn: f32 = 0;
+    for (effect.blocks) |b| for (b.fields) |f| if (std.mem.eql(u8, f.name, "roughness")) {
+        drawn = f.default[0];
+    };
+    try std.testing.expectApproxEqAbs(@as(f32, 0.1), drawn, 1e-6);
+
+    try gx.setUniform(try gx.uniform("materials/post.material.danger"), 0.7);
+    try std.testing.expectEqual(@as(f32, 0.7), (try gx.getUniform(try gx.uniform("post.danger"), &v))[0]);
+    try std.testing.expectError(error.WrongSize, gx.setUniform(rain.roughness, [2]f32{ 0, 1 }));
+    try std.testing.expectError(error.UnknownUniform, gx.uniform("materials/brass.material.shine"));
+}
+
 fn loadError(name: []const u8, source: [:0]const u8, needle: []const u8) !void {
     var reg = try e.rendergraph.effects.Registry.withBuiltins(gpa);
     defer reg.deinit();

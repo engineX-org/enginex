@@ -3750,9 +3750,12 @@ const material_scene =
     \\}
 ;
 
-test "editor: the Inspector edits the parameters of a Mesh3D's material, the renderer draws with the edit, and Save writes a file that loads with it" {
-    var h = try Harness.create(.{ .gpa = alloc, .text = material_scene });
-    defer h.deinit();
+fn drawnDetailScale(h: *Harness, effect: u16) !f32 {
+    for (h.gx.effectDesc(effect).blocks) |b| for (b.fields) |f| if (std.mem.eql(u8, f.name, "detail_scale")) return f.default[0];
+    return error.TestUnexpectedResult;
+}
+
+fn setupTemplateGraph(h: *Harness) !void {
     const template = "tools/enginex/templates/3d/src/";
     for ([_][]const u8{ "render.zon", "materials/pbr.material", "materials/ssao.material", "materials/ssao_blur.material", "materials/tonemap.material" }) |rel| {
         var pb: [256]u8 = undefined;
@@ -3763,6 +3766,12 @@ test "editor: the Inspector edits the parameters of a Mesh3D's material, the ren
     }
     var gb: [512]u8 = undefined;
     try std.testing.expect(h.gx.setupHeadless(.{ .name = "render.zon", .path = try h.scratch.pathOf(&gb, "render.zon") }));
+}
+
+test "editor: the Inspector edits the parameters of a Mesh3D's material, the renderer draws with the edit, and Save writes a file that loads with it" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = material_scene });
+    defer h.deinit();
+    try setupTemplateGraph(h);
     const effect = h.gx.ensureMaterial("materials/pbr.material") orelse return error.TestUnexpectedResult;
     const mat = h.gx.graphHost().?.findMaterial("materials/pbr.material").?;
     const before = mat.get("detail_scale").?[0];
@@ -3785,11 +3794,7 @@ test "editor: the Inspector edits the parameters of a Mesh3D's material, the ren
     log.debug("detail_scale {d} -> {d}", .{ before, after });
     try std.testing.expect(after > 2 * before and after < 128);
 
-    var drawn: ?f32 = null;
-    for (h.gx.effectDesc(effect).blocks) |b| for (b.fields) |f| if (std.mem.eql(u8, f.name, "detail_scale")) {
-        drawn = f.default[0];
-    };
-    try std.testing.expectEqual(after, drawn.?);
+    try std.testing.expectEqual(after, try drawnDetailScale(h, effect));
 
     h.click(try markCentre(h, "save_material"));
     const saved_bytes = try h.scratch.read("materials/pbr.material");
@@ -3800,6 +3805,56 @@ test "editor: the Inspector edits the parameters of a Mesh3D's material, the ren
     var saved = try rg.material.load(alloc, "pbr.material", saved_text, &h.gx.registry, &d);
     defer saved.deinit();
     try std.testing.expectEqual(after, saved.get("detail_scale").?[0]);
+}
+
+test "editor: a game's setUniform on a Mesh3D's material draws with the value until Stop or a rebuild, leaves the material unedited, and Save writes the file's value" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = material_scene });
+    defer h.deinit();
+    try setupTemplateGraph(h);
+    const effect = h.gx.ensureMaterial("materials/pbr.material") orelse return error.TestUnexpectedResult;
+    const host = h.gx.graphHost().?;
+    const mat = host.findMaterial("materials/pbr.material").?;
+    const file_value = mat.get("detail_scale").?[0];
+    const game_value = file_value * 3 + 1;
+
+    try h.ed.doc.play();
+    h.settle();
+    const u = try h.gx.uniform("materials/pbr.material.detail_scale");
+    try h.gx.setUniform(u, game_value);
+    h.settle();
+    try std.testing.expectEqual(game_value, try drawnDetailScale(h, effect));
+    h.ed.doc.stop();
+    h.settle();
+    try std.testing.expectEqual(file_value, try drawnDetailScale(h, effect));
+    try std.testing.expect(!host.mat_dirty);
+    try std.testing.expectEqual(file_value, mat.get("detail_scale").?[0]);
+
+    try h.gx.setUniform(u, game_value);
+    try h.ed.doc.rebuild();
+    h.settle();
+    try std.testing.expectEqual(file_value, try drawnDetailScale(h, effect));
+
+    h.inspector = true;
+    h.ed.doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Mesh3D");
+    h.click(try markCentre(h, "mesh_material"));
+    h.mouseTo(.{ .x = 800, .y = 400 });
+    for (0..20) |_| {
+        const r = h.ed.inspector.marks.rect("save_material") orelse return error.TestUnexpectedResult;
+        if (r[1] + r[3] < 680) break;
+        c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, -1);
+        h.settle();
+    }
+    h.click(try markCentre(h, "save_material"));
+    const saved_bytes = try h.scratch.read("materials/pbr.material");
+    defer fileio.alloc.free(saved_bytes);
+    const saved_text = try alloc.dupeSentinel(u8, saved_bytes, 0);
+    defer alloc.free(saved_text);
+    var d: rg.schema.Diag = .{};
+    var saved = try rg.material.load(alloc, "pbr.material", saved_text, &h.gx.registry, &d);
+    defer saved.deinit();
+    try std.testing.expectEqual(file_value, saved.get("detail_scale").?[0]);
 }
 
 const import_scene =

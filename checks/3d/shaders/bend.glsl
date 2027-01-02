@@ -1,5 +1,6 @@
 // A mesh shader for the `meshlook` check that reads the entity's own values: the top of the mesh leans along x by
-// `inst_params.x` metres per metre of its height, it glows green by `v_params.y`, and `v_tint` is its colour.
+// `inst_params.x` metres per metre of its height, it glows green by `v_params.y`, `v_tint` is its colour, and
+// the material's `rim` is added to every mesh that draws with it.
 @include enginex/mesh.glsl
 
 @block bend_lean
@@ -34,6 +35,9 @@ void main() {
 
 @fs fs
 @include_block enginex_fs
+layout(binding=3) uniform bend_fs {
+    vec3 rim;              // @color
+};
 out vec4 frag_color;
 void main() {
     enginex_fade();
@@ -47,7 +51,7 @@ void main() {
     s.occlusion = 1.0;
     EnginexPixel px = enginex_pixel(v_pos);
     EnginexLit lit = enginex_light(s, px);
-    vec3 color = lit.color + vec3(0.0, 0.05 * v_params.y, 0.0);
+    vec3 color = lit.color + vec3(0.0, 0.05 * v_params.y, 0.0) + rim;
     color = enginex_fog(color, v_pos, px);
     frag_color = vec4(enginex_finish(color, s, px, lit), 1.0);
 }

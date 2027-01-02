@@ -326,9 +326,9 @@ fn graphStep(s: *e.editor.Session, frame: u32, sc: *Script) void {
         80 => sc.shot(s, "graph_light_mask"),
         100 => {
             s.selectGraphPass("post");
-            s.setMaterialParam("materials/post.material", "vignette", &.{0.85});
-            s.setMaterialParam("materials/post.material", "grain", &.{0.12});
-            s.setMaterialParam("materials/post.material", "darkness", &.{0.55});
+            s.setMaterialParam(.{ .material = "materials/post.material", .field = "vignette", .vals = &.{0.85} });
+            s.setMaterialParam(.{ .material = "materials/post.material", .field = "grain", .vals = &.{0.12} });
+            s.setMaterialParam(.{ .material = "materials/post.material", .field = "darkness", .vals = &.{0.55} });
             s.selectGraphTarget("post");
         },
         125 => sc.shot(s, "graph_material"),

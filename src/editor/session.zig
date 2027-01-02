@@ -323,9 +323,9 @@ pub const Session = struct {
     }
 
     /// Sets a parameter of a material of the render graph, as the panel's slider would.
-    pub fn setMaterialParam(s: Session, material: []const u8, param: []const u8, value: []const f32) void {
+    pub fn setMaterialParam(s: Session, o: struct { material: []const u8, field: []const u8, vals: []const f32 }) void {
         const h = s.ed.gx.graphHost() orelse return;
-        _ = rg.host.setMaterialParam(h, material, param, value);
+        _ = h.setMaterialParam(.{ .material = o.material, .field = o.field, .vals = o.vals });
     }
 
     pub fn quit(s: Session, code: u8) void {

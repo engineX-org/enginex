@@ -155,5 +155,5 @@ fn setPass(o: struct { gfx: *gfx.Gfx, name: []const u8, on: bool }) void {
 
 fn setParam(gx: *gfx.Gfx, material: []const u8, field: []const u8, v: f32) void {
     const h = gx.graphHost() orelse return;
-    _ = e.rendergraph.host.setMaterialParam(h, material, field, &.{v});
+    _ = h.setMaterialParam(.{ .material = material, .field = field, .vals = &.{v} });
 }

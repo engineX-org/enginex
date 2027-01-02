@@ -716,7 +716,7 @@ pub fn settings(ui: *Ui, h: *rg.host.Host) void {
         const changed = if (f.choices.len > 0 and v.len == 1) editChoice(f.name, &v[0], f.choices) else editFloats(f.name, v, hint, f.count);
         if (changed) {
             if (mat != null) {
-                _ = rg.host.setMaterialParam(h, mat_name, f.name, v);
+                _ = h.setMaterialParam(.{ .material = mat_name, .field = f.name, .vals = v });
             } else _ = h.setConstant(ui.selected, f.name, v);
         }
     };
@@ -724,7 +724,7 @@ pub fn settings(ui: *Ui, h: *rg.host.Host) void {
 }
 
 /// The parameters of the material `name` of `h`, each with its widget. An edit changes the material for good, as
-/// `rg.host.setMaterialParam` does: every mesh and pass that draws with it shows it, and Save material writes it.
+/// `Host.setMaterialParam` does: every mesh and pass that draws with it shows it, and Save material writes it.
 pub fn materialParams(o: struct { h: *rg.host.Host, name: []const u8, marks: *widgets.State }) void {
     const mat = o.h.findMaterial(o.name) orelse return;
     if (mat.params.len == 0) ig.textColoredf(dim, "This material has no parameters.", .{});
@@ -736,7 +736,7 @@ pub fn materialParams(o: struct { h: *rg.host.Host, name: []const u8, marks: *wi
         defer o.h.gpa.free(buf);
         const changed = editFloats(pi.name, buf, pi.hint, @min(pi.floats, 4));
         o.marks.mark("param:{s}", .{pi.name});
-        if (changed) _ = rg.host.setMaterialParam(o.h, o.name, pi.name, buf);
+        if (changed) _ = o.h.setMaterialParam(.{ .material = o.name, .field = pi.name, .vals = buf });
     }
 }
 

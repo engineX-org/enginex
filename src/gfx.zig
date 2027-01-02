@@ -1507,22 +1507,50 @@ pub const Gfx = struct {
 
     pub const UniformError = error{ UnknownUniform, WrongSize };
 
-    /// A uniform field of a fullscreen or present pass, from `uniform`. It stays valid across reloads of the graph and
-    /// its materials, and names the field of the same name in the new graph.
-    pub const Uniform = struct { index: u32 };
+    /// A uniform field of a fullscreen or present pass, or a parameter of a `.material` file, from `uniform`. It stays
+    /// valid across reloads of the graph and its materials, and names the field of the same name in the new graph.
+    pub const Uniform = struct {
+        index: u32,
 
-    /// The handle of the uniform field "<pass name>.<field>", for `setUniform` and `getUniform`. Look it up once and
-    /// keep it. A name the graph does not have is `error.UnknownUniform`.
+        fn materialSplit(name: []const u8) ?usize {
+            const at = std.mem.findLast(u8, name, ".material.") orelse return null;
+            return at + ".material".len;
+        }
+    };
+
+    /// The handle of the uniform field "<pass name>.<field>", or of the parameter "<material path>.<parameter>" of a
+    /// `.material` file, such as "materials/water.material.float_pos", for `setUniform` and `getUniform`. Look it up
+    /// once and keep it. A material parameter is the value every mesh and pass that draws with the material uses; a
+    /// material the graph does not name loads here. A name the graph or the material does not have is
+    /// `error.UnknownUniform`.
     pub fn uniform(self: *Gfx, name: []const u8) error{ UnknownUniform, OutOfMemory }!Uniform {
         for (self.uniform_names.items, 0..) |n, i| if (std.mem.eql(u8, n, name)) return .{ .index = @intCast(i) };
         const h = &(self.host orelse return error.UnknownUniform);
-        const at = h.plan.uniformIndex(name) orelse return error.UnknownUniform;
+        var at: ?u32 = null;
+        if (Uniform.materialSplit(name)) |split| {
+            _ = self.ensureMaterial(name[0..split]) orelse return error.UnknownUniform;
+            const mat = h.findMaterial(name[0..split]) orelse return error.UnknownUniform;
+            if (mat.getLive(name[split + 1 ..]) == null) return error.UnknownUniform;
+        } else {
+            at = h.plan.uniformIndex(name) orelse return error.UnknownUniform;
+        }
         const own = try alloc.dupe(u8, name);
         errdefer alloc.free(own);
         try self.uniform_names.append(alloc, own);
         errdefer _ = self.uniform_names.pop();
         try self.uniform_slots.append(alloc, if (self.uniform_gen == h.generation) at else null);
         return .{ .index = @intCast(self.uniform_names.items.len - 1) };
+    }
+
+    const MaterialParam = struct { host: *rg.host.Host, material: []const u8, field: []const u8, value: []const f32 };
+
+    fn materialParam(self: *Gfx, u: Uniform) UniformError!?MaterialParam {
+        const name = self.uniform_names.items[u.index];
+        const split = Uniform.materialSplit(name) orelse return null;
+        const h = &(self.host orelse return error.UnknownUniform);
+        const mat = h.findMaterial(name[0..split]) orelse return error.UnknownUniform;
+        const value = mat.getLive(name[split + 1 ..]) orelse return error.UnknownUniform;
+        return .{ .host = h, .material = name[0..split], .field = name[split + 1 ..], .value = value };
     }
 
     fn uniformSlot(self: *Gfx, u: Uniform) UniformError!struct { plan: *rg.plan.Plan, index: u32 } {
@@ -1536,19 +1564,32 @@ pub const Gfx = struct {
 
     /// Sets uniform `u`. `value` is a float, a `Vec2`, `Vec3`, `Vec4`, `Color` or `Mat4`, an array of one of these, or
     /// a slice of floats; it has the field's numbers, element by element (a `mat4` column by column). The value stays
-    /// until it is set again.
+    /// until it is set again; a material parameter stays until the material loads again or the editor stops the game,
+    /// and a Save in the editor writes the file's value, not this one.
     pub fn setUniform(self: *Gfx, u: Uniform, value: anytype) UniformError!void {
-        const at = try self.uniformSlot(u);
         const T = @TypeOf(value);
-        if (comptime (T == []const f32 or T == []f32)) return at.plan.setUniform(self.registry.slice(), at.index, value);
-        var buf: [floatCount(T)]f32 = undefined;
-        flattenValue(value, &buf);
-        return at.plan.setUniform(self.registry.slice(), at.index, &buf);
+        var buf: [if (T == []const f32 or T == []f32) 0 else floatCount(T)]f32 = undefined;
+        const vals: []const f32 = if (comptime (T == []const f32 or T == []f32)) value else blk: {
+            flattenValue(value, &buf);
+            break :blk &buf;
+        };
+        if (try self.materialParam(u)) |mp| {
+            if (mp.value.len != vals.len) return error.WrongSize;
+            _ = mp.host.setMaterialLive(.{ .material = mp.material, .field = mp.field, .vals = vals });
+            return;
+        }
+        const at = try self.uniformSlot(u);
+        return at.plan.setUniform(self.registry.slice(), at.index, vals);
     }
 
     /// The value of uniform `u` in `out`, which holds at least its numbers, for tools and tests. Returns the part of
     /// `out` written.
     pub fn getUniform(self: *Gfx, u: Uniform, out: []f32) UniformError![]f32 {
+        if (try self.materialParam(u)) |mp| {
+            if (out.len < mp.value.len) return error.WrongSize;
+            @memcpy(out[0..mp.value.len], mp.value);
+            return out[0..mp.value.len];
+        }
         const at = try self.uniformSlot(u);
         return at.plan.getUniform(self.registry.slice(), at.index, out);
     }

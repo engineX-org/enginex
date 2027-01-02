@@ -135,12 +135,13 @@ pub const Material = struct {
     desc: fx.EffectDesc,
     /// Settable parameters, in shader order.
     params: []ParamInfo,
-    /// The current values, in shader order. They are the defaults of `desc` and the values of `file.params`.
     values: []Value,
 
     pub const Value = struct {
         name: []const u8,
         value: []f32,
+        /// The value the meshes draw with: the default of its field in `desc`. It is `value` until `setLive` changes it.
+        live: []f32,
     };
 
     pub fn deinit(m: *Material) void {
@@ -153,15 +154,31 @@ pub const Material = struct {
         return null;
     }
 
-    /// Returns false for a name the material does not have or a `vals` of the wrong length.
+    /// Sets the value of the file and the one the meshes draw with. Returns false for a name the material does not
+    /// have or a `vals` of the wrong length.
     pub fn set(m: *Material, name: []const u8, vals: []const f32) bool {
-        for (m.values) |p| {
-            if (!std.mem.eql(u8, p.name, name)) continue;
-            if (vals.len != p.value.len) return false;
-            @memcpy(p.value, vals);
-            return true;
-        }
-        return false;
+        const p = m.valueOf(name, vals.len) orelse return false;
+        @memcpy(p.value, vals);
+        @memcpy(p.live, vals);
+        return true;
+    }
+
+    /// Sets only the value the meshes draw with, so a Save still writes the file's. Returns false as `set` does.
+    pub fn setLive(m: *Material, name: []const u8, vals: []const f32) bool {
+        const p = m.valueOf(name, vals.len) orelse return false;
+        @memcpy(p.live, vals);
+        return true;
+    }
+
+    /// The value the meshes draw with, or null for a name the material does not have.
+    pub fn getLive(m: *const Material, name: []const u8) ?[]const f32 {
+        for (m.values) |p| if (std.mem.eql(u8, p.name, name)) return p.live;
+        return null;
+    }
+
+    fn valueOf(m: *const Material, name: []const u8, len: usize) ?Value {
+        for (m.values) |p| if (std.mem.eql(u8, p.name, name)) return if (p.value.len == len) p else null;
+        return null;
     }
 
     /// The canonical text of the file with the current values.
@@ -464,7 +481,8 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
             } else {
                 ctx.at(parsed.shader, "parameter '{s}' of shader '{s}' is missing", .{ m.name, parsed.shader });
             }
-            try fields.append(a, .{ .name = try a.dupe(u8, m.name), .offset = m.offset, .count = m.ty.floats(), .len = m.array_len, .default = value });
+            const live = try a.dupe(f32, value);
+            try fields.append(a, .{ .name = try a.dupe(u8, m.name), .offset = m.offset, .count = m.ty.floats(), .len = m.array_len, .default = live });
             try infos.append(a, .{
                 .name = try a.dupe(u8, m.name),
                 .floats = @intCast(value.len),
@@ -472,7 +490,7 @@ pub fn load(gpa: std.mem.Allocator, name: []const u8, source: [:0]const u8, reg:
                 .block = @intCast(bi),
                 .field = @intCast(fields.items.len - 1),
             });
-            try values.append(a, .{ .name = try a.dupe(u8, m.name), .value = value });
+            try values.append(a, .{ .name = try a.dupe(u8, m.name), .value = value, .live = live });
         }
         blocks[bi] = .{ .stage = if (b.stage == .vs) .vs else .fs, .slot = b.slot, .size = b.size, .fields = fields.items };
     }
