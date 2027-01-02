@@ -907,6 +907,7 @@ pub const Models = struct {
         mesh.bounds = bounds;
         a.model.bounds = bounds;
         a.model.anim_bounds = bounds;
+        a.model.instances[0].bounds = bounds;
         const mt = &a.model.materials[0];
         const s = o.material;
         mt.base_color = s.base_color;

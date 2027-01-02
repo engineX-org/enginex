@@ -206,6 +206,31 @@ still draw in one instanced draw, with each entity's `tint` and `params`, and
 `ctx.gfx.setUniform` on the material's path changes every surface that draws
 with it ([mesh materials](../materials-and-shaders.md#mesh-materials)).
 
+## Hidden nodes
+
+`hidden_nodes` on `Mesh3D` names nodes of the model that do not show. A
+hidden node takes every node below it along: its meshes do not draw, cast
+shadows, occlude or light SDFGI, they do not count in the bounds that culling,
+`modelBounds` and the editor's box use, and the editor's picking passes
+through them. The names are those of the file, with the rule of surfaces for a
+node without a name (`#<index>`) and for two nodes of one name
+(`Model.nodeName`). A character pack that puts every weapon on the hand nodes
+shows one at a time by hiding the others:
+
+```zig
+{{#include ../../../snippets/models.zig:hidden}}
+```
+
+The list changes from frame to frame without a reload or a new pipeline, and
+knights that show different items still draw their meshes in shared instanced
+draws. In a skinned model the node of a skinned mesh is the node that holds the
+mesh: hiding it hides that mesh. A joint that is hidden hides the meshes
+parented to it, such as a sword on a hand bone, but not the skinned vertices
+it moves. A skinned model keeps the box of all its poses when it plays clips,
+hidden meshes included. The Inspector lists the nodes of the model as a tree
+under `Nodes`, each with a tick box that shows or hides it. A name the model
+does not have hides nothing and is listed in red with a Remove button.
+
 ## Tint and parameters
 
 `tint` on `Mesh3D` is a colour that multiplies the base colour of the
@@ -336,7 +361,9 @@ the entity a static `Body3D` and a `Collider3D`. `source` names another model
 than the entity's `Mesh3D`. Props of the same model and scale share one
 physics mesh. A scene file keeps the small `ModelCollider`, because the id of
 a physics mesh exists only at run time. Every world that loads the scene
-builds the collider again.
+builds the collider again. A collider made from the entity's `Mesh3D` leaves
+out the nodes that `hidden_nodes` hides, and is made again when the mesh or
+the hidden nodes change.
 
 `shapeFor` makes the same shape for code that spawns bodies itself:
 

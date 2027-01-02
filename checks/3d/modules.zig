@@ -16,6 +16,7 @@ pub const fsr2 = @import("aa/fsr2.zig");
 pub const fx = @import("lighting/fx.zig");
 pub const glow = @import("post/glow.zig");
 pub const gltfimport = @import("geometry/gltfimport.zig");
+pub const hiddennodes = @import("lighting/hiddennodes.zig");
 pub const influence8 = @import("skin/influence8.zig");
 pub const line3d = @import("geometry/line3d.zig");
 pub const lod = @import("geometry/lod.zig");

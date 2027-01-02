@@ -498,6 +498,7 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     ctx.drawFieldTable(args.en, live);
     if (comptime profile.has3d) {
         if (ui.meshSurfaces(.{ .ed = args.ed, .e = args.e, .entry = args.entry })) ctx.changed = true;
+        if (ui.meshNodes(.{ .ed = args.ed, .e = args.e, .entry = args.entry })) ctx.changed = true;
     }
     if (ctx.readonly) c.igEndDisabled();
     var notes: scene.Notes = .{};
@@ -582,6 +583,106 @@ fn meshSurfaces(ui: *Inspector, o: struct { ed: *Editor, e: Entity, entry: usize
         }
     }
     return changed;
+}
+
+fn meshNodes(ui: *Inspector, o: struct { ed: *Editor, e: Entity, entry: usize }) bool {
+    const doc = &o.ed.doc;
+    if (!std.mem.eql(u8, doc.reg.entries[o.entry].name, "Mesh3D")) return false;
+    const mesh = doc.world().get(Mesh3D, o.e) orelse return false;
+    const loaded = RunAssets.of(doc.world()) orelse return false;
+    if (mesh.rt.asset == render3d_assets.invalid or !loaded.models.alive(mesh.rt.asset)) return false;
+    const md = &loaded.models.get(mesh.rt.asset).model;
+    var lb: [64]u8 = undefined;
+    const open = c.igTreeNodeEx(ig.labelf(&lb, "Nodes  [{d}]###nodes", .{md.nodes.len}).ptr, 0);
+    ui.marks.mark("nodes", .{});
+    if (!open) return false;
+    defer c.igTreePop();
+    const gpa = o.ed.gpa;
+    const n = md.nodes.len;
+    const first = gpa.alloc(i32, n) catch return false;
+    defer gpa.free(first);
+    const next = gpa.alloc(i32, n) catch return false;
+    defer gpa.free(next);
+    @memset(first, -1);
+    @memset(next, -1);
+    var roots: i32 = -1;
+    var i = n;
+    while (i > 0) {
+        i -= 1;
+        const p = md.nodes[i].parent;
+        const head = if (p >= 0) &first[@intCast(p)] else &roots;
+        next[i] = head.*;
+        head.* = @intCast(i);
+    }
+    var stack: std.ArrayList(struct { node: i32, depth: u32 }) = .empty;
+    defer stack.deinit(gpa);
+    var at = roots;
+    while (at >= 0) : (at = next[@intCast(at)]) stack.append(gpa, .{ .node = at, .depth = 0 }) catch return false;
+    std.mem.reverse(@TypeOf(stack.items[0]), stack.items);
+    var changed = false;
+    while (stack.pop()) |top| {
+        const ni: usize = @intCast(top.node);
+        var kids: std.ArrayList(i32) = .empty;
+        defer kids.deinit(gpa);
+        var k = first[ni];
+        while (k >= 0) : (k = next[@intCast(k)]) kids.append(gpa, k) catch return changed;
+        var ki = kids.items.len;
+        while (ki > 0) {
+            ki -= 1;
+            stack.append(gpa, .{ .node = kids.items[ki], .depth = top.depth + 1 }) catch return changed;
+        }
+        var nb: [24]u8 = undefined;
+        const name = md.nodeName(ni, &nb);
+        const named = for (mesh.hidden_nodes) |h| {
+            if (std.mem.eql(u8, h, name)) break true;
+        } else false;
+        const under_hidden = !named and md.hides(mesh.hidden_nodes, @intCast(ni));
+        c.igPushIDInt(@intCast(ni));
+        defer c.igPopID();
+        const indent = 14 * @as(f32, @floatFromInt(top.depth));
+        if (indent > 0) c.igIndentEx(indent);
+        var cb: [96]u8 = undefined;
+        if (under_hidden) c.igPushStyleColorImVec4(c.ImGuiCol_Text, dim);
+        if (ui.marks.checkbox("node:{s}", .{name}, ig.labelf(&cb, "{s}", .{name}), !named)) |shown| {
+            changed = setHidden(.{ .ed = o.ed, .mesh = mesh, .node = name, .hidden = !shown }) or changed;
+        }
+        if (under_hidden) c.igPopStyleColor();
+        if (indent > 0) c.igUnindentEx(indent);
+        if (changed) return true;
+    }
+    for (mesh.hidden_nodes) |h| {
+        const held = for (0..n) |ni| {
+            var nb: [24]u8 = undefined;
+            if (std.mem.eql(u8, md.nodeName(ni, &nb), h)) break true;
+        } else false;
+        if (held) continue;
+        ig.textColoredf(bad, "{s}: the model has no such node", .{h});
+        c.igSameLine();
+        var kb: [96]u8 = undefined;
+        c.igPushID(ig.labelf(&kb, "gone:{s}", .{h}).ptr);
+        defer c.igPopID();
+        if (ui.marks.smallButton("node_remove:{s}", .{h}, "Remove")) return setHidden(.{ .ed = o.ed, .mesh = mesh, .node = h, .hidden = false });
+    }
+    return changed;
+}
+
+fn setHidden(o: struct { ed: *Editor, mesh: *Mesh3D, node: []const u8, hidden: bool }) bool {
+    const doc = &o.ed.doc;
+    const pool = doc.pool.allocator();
+    var n: usize = 0;
+    for (o.mesh.hidden_nodes) |h| {
+        if (!std.mem.eql(u8, h, o.node)) n += 1;
+    }
+    const list = pool.alloc([]const u8, n + @intFromBool(o.hidden)) catch return false;
+    var at: usize = 0;
+    for (o.mesh.hidden_nodes) |h| {
+        if (std.mem.eql(u8, h, o.node)) continue;
+        list[at] = h;
+        at += 1;
+    }
+    if (o.hidden) list[at] = doc.keptText(o.node) catch return false;
+    o.mesh.hidden_nodes = list;
+    return true;
 }
 
 fn setSurface(o: struct { ed: *Editor, mesh: *Mesh3D, surface: []const u8, material: ?[]const u8 }) bool {

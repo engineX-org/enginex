@@ -77,6 +77,12 @@ pub const Mesh3D = struct {
     /// surface the model does not have, such as after the model was exported again with the surface renamed,
     /// changes nothing; the Inspector marks it.
     materials: []const SurfaceMaterial = &.{},
+    /// Names of nodes of the model that do not draw, cast shadows, occlude, light SDFGI, count in the bounds or take
+    /// part in editor picking, with every node below them (`Model.nodeName`). A node of a skinned mesh is its mesh
+    /// node: naming it hides that mesh, and naming a joint hides the meshes parented to the joint, not the skinned
+    /// vertices it moves. It changes from frame to frame without a reload or a new pipeline. A name the model does
+    /// not have hides nothing; the Inspector marks it.
+    hidden_nodes: []const []const u8 = &.{},
     /// A colour (sRGB) that multiplies the base colour of the standard material, alpha included. A mesh shader reads
     /// it as `inst_tint` in its vertex stage and `v_tint` in its fragment stage (`enginex/mesh.glsl`), in linear
     /// values. Meshes of one model and material with different tints still draw as one instanced draw.
@@ -126,6 +132,7 @@ pub const Mesh3D = struct {
         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
         .material = .{ .asset = .material, .ext = data_files.material },
         .materials = .{ .hidden = true },
+        .hidden_nodes = .{ .hidden = true },
         .layers = .{ .bits = mesh_bits },
         .visibility_parent = .{ .pick = .{ .entity_with = .{ .component = "Mesh3D" } } },
     };

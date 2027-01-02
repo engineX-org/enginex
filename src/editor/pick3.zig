@@ -105,22 +105,25 @@ pub fn triangleCount(a: *const assets.Asset) usize {
 /// world space, turned against the ray.
 pub const ModelHit = struct { t: f32, normal: Vec3 };
 
-/// The nearest hit on the model of asset `a` placed at `world`. The box of the model decides first;
-/// the triangles refine it unless the model is too big (`triangle_budget`). A hit on the box alone
-/// has the reversed direction of the ray as its normal.
-pub fn rayModel(r: Ray, a: *const assets.Asset, world: Mat4) ?ModelHit {
+/// The nearest hit on the model of `asset` placed at `world`, without the nodes `hidden` names (as
+/// `Mesh3D.hidden_nodes`). The box of what shows decides first; the triangles refine it unless the model is
+/// too big (`triangle_budget`). A hit on the box alone has the reversed direction of the ray as its normal.
+pub fn rayModel(r: Ray, o: struct { asset: *const assets.Asset, world: Mat4, hidden: []const []const u8 = &.{} }) ?ModelHit {
+    const a = o.asset;
     const md = &a.model;
-    const loc = r.transformed(world.inverseAffine());
-    if (md.bounds.isEmpty()) return null;
-    const box_t = rayAabb(loc, md.bounds) orelse return null;
+    const loc = r.transformed(o.world.inverseAffine());
+    const shown = md.shownBounds(o.hidden);
+    if (shown.isEmpty()) return null;
+    const box_t = rayAabb(loc, shown) orelse return null;
     const boxed: ModelHit = .{ .t = box_t, .normal = r.d.neg().normalized() };
     if (triangleCount(a) > triangle_budget) return boxed;
     var best: ?ModelHit = null;
     for (md.instances) |inst| {
+        if (md.hides(o.hidden, inst.node)) continue;
         const mesh = &md.meshes[inst.mesh];
         const in_mesh = loc.transformed(inst.offset.inverseAffine());
         if (!mesh.bounds.isEmpty() and rayAabb(in_mesh, mesh.bounds) == null) continue;
-        const to_world = world.mul(inst.offset);
+        const to_world = o.world.mul(inst.offset);
         var i: usize = 0;
         while (i + 2 < mesh.indices.len) : (i += 3) {
             var tri: [3]Vec3 = undefined;
