@@ -19,6 +19,8 @@
 //!   shows albedo * 0.25, and a map with `lit = false` shows albedo * 0.25 under its own light.
 //! - wide: a tile set of 18 x 8 texel tiles on the same atlas. A cell turned by a quarter turn shows its
 //!   tile turned and stretched to the cell: probed texels of the tile are where the orientation puts them.
+//!   Its scene has no `CanvasModulate` and follows the lit one, so its texels also show that the ambient
+//!   of one scene does not reach the next.
 //! - normals: a lit map whose normal map leans every tile towards +x. Around each lamp are four cells of
 //!   one orientation. The cell whose turned and flipped normal points at the lamp is the brightest of the
 //!   four and the one opposite it the darkest.
@@ -34,7 +36,7 @@ const tilemap2d = e.tilemap2d;
 const Vec2 = m.Vec2;
 const v2 = m.v2;
 
-const Case = enum { level, culled, painted, order, wide, lit, normals };
+const Case = enum { level, culled, painted, order, lit, wide, normals };
 const per_case = 10;
 const shot_at = 6;
 const view = v2(1280, 720);
