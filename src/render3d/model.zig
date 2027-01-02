@@ -1143,54 +1143,170 @@ pub const Model = struct {
     }
 };
 
-/// Models the engine makes itself: `builtin:ground`, a 2 x 2 m flagstone plane on y = 0 (scale it
-/// with `Transform3D`; the texture repeats every metre), and `builtin:cube`, a 1 m grey cube with its
-/// base on y = 0. Their factors are the neutral ones of glTF; the grey and the stone are what a mesh
-/// without a material shows (`Material.bare`).
-fn builtin(gpa: std.mem.Allocator, name: []const u8, diag: ?*Diag) LoadError!Model {
-    const is_ground = std.mem.eql(u8, name, "builtin:ground");
-    const is_cube = std.mem.eql(u8, name, "builtin:cube");
-    if (!is_ground and !is_cube) {
-        problem(diag, "model: unknown builtin '{s}'\n", .{name});
-        return error.NotFound;
+/// The meshes the engine makes itself, by their names after `builtin:`. Each has one surface, `builtin`, and one
+/// node, named as the mesh (`builtin:sphere`), for `Mesh3D.materials` and `Mesh3D.hidden_nodes`. All but the ground
+/// are 1 m across, grey, with normals, tangents and texture coordinates:
+///
+/// - `cube`: a cube with its base on y = 0. Each face maps the whole texture.
+/// - `sphere`: a sphere of diameter 1 with its base on y = 0. The texture wraps around y once, its top row at the top
+///   pole and its left and right edges meeting at the back (-z).
+/// - `cylinder`: 1 m tall and 1 m across, standing along y with its base on y = 0. The side maps the texture as the
+///   sphere does; each cap maps it whole, seen from outside.
+/// - `capsule`: 1 m tall and 0.5 m across, standing along y with its base on y = 0. The texture wraps as on the sphere,
+///   spread along the length of its outline.
+/// - `plane`: 1 x 1 m on y = 0, centred on the origin, facing up (+y). The texture's top is towards -z.
+/// - `quad`: 1 x 1 m on z = 0, centred on the origin, facing +z, the way a sign or a billboard faces the camera. The
+///   texture's top is up (+y).
+/// - `ground`: a 2 x 2 m flagstone plane on y = 0 (scale it with `Transform3D`; the texture repeats every metre).
+///
+/// The sphere, the cylinder and the capsule draw one side: from inside they show nothing, as do the plane and the
+/// quad from behind. Their factors are the neutral ones of glTF; the grey and the stone are what a mesh without a
+/// material shows (`Material.bare`).
+pub const Builtin = enum { cube, sphere, cylinder, capsule, plane, quad, ground };
+
+pub const builtin_names = blk: {
+    const tags = @typeInfo(Builtin).@"enum".field_names;
+    var names: [tags.len][]const u8 = undefined;
+    for (&names, tags) |*n, t| n.* = "builtin:" ++ t;
+    break :blk names;
+};
+
+const builtin_list = blk: {
+    var list: []const u8 = "";
+    for (builtin_names, 0..) |n, i| list = list ++ (if (i > 0) " " else "") ++ n;
+    break :blk list;
+};
+
+const Ring = struct { r: f32, y: f32, nr: f32, ny: f32, v: f32 };
+
+const around = 32;
+
+fn lathe(o: struct { a: std.mem.Allocator, verts: *std.ArrayList(Vertex), idx: *std.ArrayList(u32), rings: []const Ring }) !void {
+    const base: u32 = @intCast(o.verts.items.len);
+    for (o.rings) |rg| {
+        for (0..around + 1) |j| {
+            const fj: f32 = @floatFromInt(j);
+            const u = if (rg.r == 0) (fj + 0.5) / around else fj / around;
+            const phi = u * 2 * std.math.pi;
+            const dx = -@sin(phi);
+            const dz = -@cos(phi);
+            try o.verts.append(o.a, .{ .pos = .{ rg.r * dx, rg.y, rg.r * dz }, .normal = .{ rg.nr * dx, rg.ny, rg.nr * dz }, .tangent = .{ 1, 0, 0, 1 }, .uv = .{ u, rg.v } });
+        }
     }
+    const w = around + 1;
+    for (0..o.rings.len - 1) |i| {
+        for (0..around) |j| {
+            const p: u32 = @intCast(i * w + j);
+            const q: u32 = p + w;
+            if (o.rings[i].r > 0) try o.idx.appendSlice(o.a, &.{ base + p, base + q + 1, base + p + 1 });
+            if (o.rings[i + 1].r > 0) try o.idx.appendSlice(o.a, &.{ base + p, base + q, base + q + 1 });
+        }
+    }
+}
+
+fn disc(o: struct { a: std.mem.Allocator, verts: *std.ArrayList(Vertex), idx: *std.ArrayList(u32), y: f32, up: bool }) !void {
+    const base: u32 = @intCast(o.verts.items.len);
+    const ny: f32 = if (o.up) 1 else -1;
+    try o.verts.append(o.a, .{ .pos = .{ 0, o.y, 0 }, .normal = .{ 0, ny, 0 }, .tangent = .{ 1, 0, 0, 1 }, .uv = .{ 0.5, 0.5 } });
+    for (0..around) |j| {
+        const phi = @as(f32, @floatFromInt(j)) / around * 2 * std.math.pi;
+        const x = -0.5 * @sin(phi);
+        const z = -0.5 * @cos(phi);
+        try o.verts.append(o.a, .{ .pos = .{ x, o.y, z }, .normal = .{ 0, ny, 0 }, .tangent = .{ 1, 0, 0, 1 }, .uv = .{ x + 0.5, if (o.up) 0.5 + z else 0.5 - z } });
+    }
+    for (0..around) |j| {
+        const p: u32 = base + 1 + @as(u32, @intCast(j));
+        const q: u32 = base + 1 + @as(u32, @intCast((j + 1) % around));
+        try o.idx.appendSlice(o.a, if (o.up) &.{ base, p, q } else &.{ base, q, p });
+    }
+}
+
+fn builtin(gpa: std.mem.Allocator, name: []const u8, diag: ?*Diag) LoadError!Model {
+    const kind = std.meta.stringToEnum(Builtin, name["builtin:".len..]) orelse {
+        problem(diag, "model: unknown builtin '{s}' (the builtins: {s})\n", .{ name, builtin_list });
+        return error.NotFound;
+    };
     var arena = std.heap.ArenaAllocator.init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
     var verts: std.ArrayList(Vertex) = .empty;
     var idx: std.ArrayList(u32) = .empty;
-    var bounds = Aabb{};
-    if (is_ground) {
-        const uvs: f32 = 12;
-        const corners = [4][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
-        for (corners) |c2| {
-            try verts.append(a, .{ .pos = .{ c2[0], 0, c2[1] }, .normal = .{ 0, 1, 0 }, .tangent = .{ 1, 0, 0, 1 }, .uv = .{ c2[0] * uvs, c2[1] * uvs } });
-            bounds.grow(.{ .x = c2[0], .y = 0, .z = c2[1] });
-        }
-        try idx.appendSlice(a, &.{ 0, 2, 1, 0, 3, 2 });
-    } else {
-        // Six faces: normal, two edge directions.
-        const faces = [6][3]Vec3{
-            .{ Vec3.up, Vec3.right, .{ .z = -1 } },
-            .{ .{ .y = -1 }, Vec3.right, .{ .z = 1 } },
-            .{ Vec3.right, .{ .z = -1 }, Vec3.up },
-            .{ .{ .x = -1 }, .{ .z = 1 }, Vec3.up },
-            .{ .{ .z = 1 }, Vec3.right, Vec3.up },
-            .{ .{ .z = -1 }, .{ .x = -1 }, Vec3.up },
-        };
-        for (faces) |f| {
-            const n = f[0];
-            const u = f[1];
-            const v = f[2];
-            const base: u32 = @intCast(verts.items.len);
-            for ([4][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } }) |c2| {
-                const p = n.scale(0.5).add(u.scale(c2[0] * 0.5)).add(v.scale(c2[1] * 0.5)).add(Vec3.v(0, 0.5, 0));
-                try verts.append(a, .{ .pos = .{ p.x, p.y, p.z }, .normal = .{ n.x, n.y, n.z }, .tangent = .{ u.x, u.y, u.z, 1 }, .uv = .{ c2[0] * 0.5 + 0.5, c2[1] * 0.5 + 0.5 } });
-                bounds.grow(p);
+    switch (kind) {
+        .ground => {
+            const uvs: f32 = 12;
+            const corners = [4][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } };
+            for (corners) |c2| try verts.append(a, .{ .pos = .{ c2[0], 0, c2[1] }, .normal = .{ 0, 1, 0 }, .tangent = .{ 1, 0, 0, -1 }, .uv = .{ c2[0] * uvs, c2[1] * uvs } });
+            try idx.appendSlice(a, &.{ 0, 2, 1, 0, 3, 2 });
+        },
+        .cube => {
+            const faces = [6][3]Vec3{
+                .{ Vec3.up, Vec3.right, .{ .z = -1 } },
+                .{ .{ .y = -1 }, Vec3.right, .{ .z = 1 } },
+                .{ Vec3.right, .{ .z = -1 }, Vec3.up },
+                .{ .{ .x = -1 }, .{ .z = 1 }, Vec3.up },
+                .{ .{ .z = 1 }, Vec3.right, Vec3.up },
+                .{ .{ .z = -1 }, .{ .x = -1 }, Vec3.up },
+            };
+            for (faces) |f| {
+                const n = f[0];
+                const u = f[1];
+                const v = f[2];
+                const base: u32 = @intCast(verts.items.len);
+                for ([4][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ 1, 1 }, .{ -1, 1 } }) |c2| {
+                    const p = n.scale(0.5).add(u.scale(c2[0] * 0.5)).add(v.scale(c2[1] * 0.5)).add(Vec3.v(0, 0.5, 0));
+                    try verts.append(a, .{ .pos = .{ p.x, p.y, p.z }, .normal = .{ n.x, n.y, n.z }, .tangent = .{ u.x, u.y, u.z, 1 }, .uv = .{ c2[0] * 0.5 + 0.5, c2[1] * 0.5 + 0.5 } });
+                }
+                try idx.appendSlice(a, &.{ base, base + 1, base + 2, base, base + 2, base + 3 });
             }
-            try idx.appendSlice(a, &.{ base, base + 1, base + 2, base, base + 2, base + 3 });
-        }
+        },
+        .plane, .quad => {
+            for ([4][2]f32{ .{ -0.5, -0.5 }, .{ 0.5, -0.5 }, .{ 0.5, 0.5 }, .{ -0.5, 0.5 } }) |c2| {
+                const uv = [2]f32{ c2[0] + 0.5, 0.5 - c2[1] };
+                try verts.append(a, if (kind == .plane)
+                    .{ .pos = .{ c2[0], 0, -c2[1] }, .normal = .{ 0, 1, 0 }, .tangent = .{ 1, 0, 0, 1 }, .uv = uv }
+                else
+                    .{ .pos = .{ c2[0], c2[1], 0 }, .normal = .{ 0, 0, 1 }, .tangent = .{ 1, 0, 0, 1 }, .uv = uv });
+            }
+            try idx.appendSlice(a, &.{ 0, 1, 2, 0, 2, 3 });
+        },
+        .sphere => {
+            const rows = 16;
+            var rings: [rows + 1]Ring = undefined;
+            for (&rings, 0..) |*rg, i| {
+                const t = @as(f32, @floatFromInt(i)) / rows;
+                const th = t * std.math.pi;
+                rg.* = .{ .r = if (i == 0 or i == rows) 0 else 0.5 * @sin(th), .y = 0.5 + 0.5 * @cos(th), .nr = @sin(th), .ny = @cos(th), .v = t };
+            }
+            try lathe(.{ .a = a, .verts = &verts, .idx = &idx, .rings = &rings });
+        },
+        .cylinder => {
+            try lathe(.{ .a = a, .verts = &verts, .idx = &idx, .rings = &.{ .{ .r = 0.5, .y = 1, .nr = 1, .ny = 0, .v = 0 }, .{ .r = 0.5, .y = 0, .nr = 1, .ny = 0, .v = 1 } } });
+            try disc(.{ .a = a, .verts = &verts, .idx = &idx, .y = 1, .up = true });
+            try disc(.{ .a = a, .verts = &verts, .idx = &idx, .y = 0, .up = false });
+        },
+        .capsule => {
+            const cap = 8;
+            const r: f32 = 0.25;
+            const length = std.math.pi * r + (1 - 2 * r);
+            var rings: [2 * (cap + 1)]Ring = undefined;
+            for (0..2) |half| for (0..cap + 1) |i| {
+                const t = @as(f32, @floatFromInt(half * cap + i)) / (2 * cap);
+                const th = t * std.math.pi;
+                const mid: f32 = if (half == 0) 1 - r else r;
+                const arc = if (half == 0) th * r else th * r + (1 - 2 * r);
+                const pole = (half == 0 and i == 0) or (half == 1 and i == cap);
+                rings[half * (cap + 1) + i] = .{ .r = if (pole) 0 else r * @sin(th), .y = mid + r * @cos(th), .nr = @sin(th), .ny = @cos(th), .v = arc / length };
+            };
+            try lathe(.{ .a = a, .verts = &verts, .idx = &idx, .rings = &rings });
+        },
     }
+    switch (kind) {
+        .ground, .cube => {},
+        else => computeTangents(verts.items, idx.items, 0),
+    }
+    var bounds = Aabb{};
+    for (verts.items) |v| bounds.grow(.{ .x = v.pos[0], .y = v.pos[1], .z = v.pos[2] });
+    const is_ground = kind == .ground;
     var mat: Material = .{ .name = "builtin", .bare = .{ .base_color = if (is_ground) .{ 1, 1, 1, 1 } else .{ 0.3, 0.29, 0.28, 1 }, .metallic = 0, .roughness = 0.8 } };
     var images: []Image = &.{};
     if (is_ground) {
@@ -2245,18 +2361,55 @@ test "gltf: invalid bytes are refused" {
     try testing.expectEqualStrings("model: x.glb: not a valid glTF file: cgltf_result_invalid_json: the JSON does not parse\n", d.message());
 }
 
-test "gltf: the builtin ground and cube are valid meshes" {
-    for ([_][]const u8{ "builtin:ground", "builtin:cube" }) |name| {
+test "gltf: every builtin mesh faces out, with unit normals and a tangent frame that follows its texture on every triangle (an invariant of each vertex, which a draw cannot check)" {
+    for (builtin_names) |name| {
         var md = try Model.load(.{ .gpa = testing.allocator, .files = &.{}, .path = name });
         defer md.deinit();
         try testing.expectEqual(@as(usize, 1), md.meshes.len);
-        try testing.expectEqual(@as(usize, 1), md.instances.len);
-        for (md.meshes[0].indices) |i| try testing.expect(i < md.meshes[0].vertices.len);
-        try testing.expect(!md.bounds.isEmpty());
+        try testing.expectEqual(@as(usize, 1), md.materials.len);
+        try testing.expectEqualStrings("builtin", md.materials[0].name);
+        try testing.expectEqualStrings(name, md.nodes[0].name);
+        const mesh = md.meshes[0];
+        const vs = mesh.vertices;
+        for (vs) |v| {
+            const n = Vec3.v(v.normal[0], v.normal[1], v.normal[2]);
+            const t = Vec3.v(v.tangent[0], v.tangent[1], v.tangent[2]);
+            try testing.expectApproxEqAbs(@as(f32, 1), n.length(), 1e-4);
+            try testing.expectApproxEqAbs(@as(f32, 1), t.length(), 1e-4);
+            try testing.expectApproxEqAbs(@as(f32, 0), n.dot(t), 1e-4);
+            try testing.expect(@abs(v.tangent[3]) == 1);
+        }
+        try testing.expect(mesh.indices.len % 3 == 0 and mesh.indices.len > 0);
+        var i: usize = 0;
+        while (i < mesh.indices.len) : (i += 3) {
+            const tri = [3]Vertex{ vs[mesh.indices[i]], vs[mesh.indices[i + 1]], vs[mesh.indices[i + 2]] };
+            const p0 = Vec3.v(tri[0].pos[0], tri[0].pos[1], tri[0].pos[2]);
+            const e1 = Vec3.v(tri[1].pos[0], tri[1].pos[1], tri[1].pos[2]).sub(p0);
+            const e2 = Vec3.v(tri[2].pos[0], tri[2].pos[1], tri[2].pos[2]).sub(p0);
+            const du1 = tri[1].uv[0] - tri[0].uv[0];
+            const dv1 = tri[1].uv[1] - tri[0].uv[1];
+            const du2 = tri[2].uv[0] - tri[0].uv[0];
+            const dv2 = tri[2].uv[1] - tri[0].uv[1];
+            const det = du1 * dv2 - du2 * dv1;
+            testing.expect(e1.cross(e2).length() > 1e-6 and @abs(det) > 1e-9) catch |err| {
+                log.err("{s}: triangle {d} has no area on the mesh or on the texture\n", .{ name, i / 3 });
+                return err;
+            };
+            const along_u = e1.scale(dv2 / det).sub(e2.scale(dv1 / det));
+            const along_v = e2.scale(du1 / det).sub(e1.scale(du2 / det));
+            for (tri) |v| {
+                const n = Vec3.v(v.normal[0], v.normal[1], v.normal[2]);
+                const t = Vec3.v(v.tangent[0], v.tangent[1], v.tangent[2]);
+                testing.expect(e1.cross(e2).dot(n) > 0 and t.dot(along_u) > 0 and n.cross(t).scale(v.tangent[3]).dot(along_v) > 0) catch |err| {
+                    log.err("{s}: triangle {d} faces in or its tangent frame does not follow its texture\n", .{ name, i / 3 });
+                    return err;
+                };
+            }
+        }
     }
     var d: Diag = .{};
     try testing.expectError(error.NotFound, Model.load(.{ .gpa = testing.allocator, .files = &.{}, .path = "builtin:nothing", .diag = &d }));
-    try testing.expectEqualStrings("model: unknown builtin 'builtin:nothing'\n", d.message());
+    try testing.expectEqualStrings("model: unknown builtin 'builtin:nothing' (the builtins: builtin:cube builtin:sphere builtin:cylinder builtin:capsule builtin:plane builtin:quad builtin:ground)\n", d.message());
 }
 
 /// A glTF text with one grid mesh per entry of `cells` (`n` x `n` quads in the z = 0 plane, normals +z), in

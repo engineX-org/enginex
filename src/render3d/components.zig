@@ -65,7 +65,9 @@ pub const Mesh3D = struct {
         disabled,
     };
 
-    /// The `.glb` or `.gltf` file, relative to the asset root.
+    /// The `.glb` or `.gltf` file, relative to the asset root, or a mesh the engine makes: `builtin:cube`,
+    /// `builtin:sphere`, `builtin:cylinder`, `builtin:capsule`, `builtin:plane`, `builtin:quad` or `builtin:ground`
+    /// (`model.Builtin`).
     mesh: []const u8 = "",
     /// A `.material` file that replaces the material of the render graph pass for this entity
     /// (relative to the graph's folder), on every surface that `materials` does not name. Empty uses the
@@ -129,7 +131,7 @@ pub const Mesh3D = struct {
 
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
-        .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
+        .mesh = .{ .asset = .model, .ext = .{ ".glb", ".gltf" } },
         .material = .{ .asset = .material, .ext = data_files.material },
         .materials = .{ .hidden = true },
         .hidden_nodes = .{ .hidden = true },

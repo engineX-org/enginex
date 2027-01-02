@@ -27,6 +27,13 @@ const dim = ig.v4(0.6, 0.6, 0.65, 1.0);
 const prefab_col = ig.v4(0.5, 0.75, 1.0, 1.0);
 const warn_col = ig.v4(1, 0.82, 0.35, 1);
 const row_h: f32 = 24;
+pub const builtin_meshes: []const []const u8 = if (profile.has3d) &@import("../render3d/model.zig").builtin_names else &.{};
+
+pub fn isBuiltinMesh(name: []const u8) bool {
+    for (builtin_meshes) |b| if (std.mem.eql(u8, b, name)) return true;
+    return false;
+}
+
 const no_model_in_2d = "A 2D scene takes no model. Open a 3D scene to add it.";
 const makes_cycle = "The open file would contain itself.";
 const preview_side: f32 = 160;
@@ -718,24 +725,26 @@ pub fn pick(a: *Assets, ed: *Editor, kind: scene.AssetKind, hint: *const scene.H
         .data => .data,
         .sound => .sounds,
         .font => .fonts,
-        .other => .asset_files,
+        .other, .model => .asset_files,
         .scene => .scenes,
         .material => .materials,
     });
-    return a.listPicker(.{ .ed = ed, .list = list, .hint = hint, .current = current, .pictures = switch (kind) {
+    return a.listPicker(.{ .ed = ed, .list = list, .first = if (kind == .model) builtin_meshes else &.{}, .hint = hint, .current = current, .pictures = switch (kind) {
         .texture => .image,
         .scene => .scene,
-        .sound, .font, .data, .other, .panorama, .material => .none,
+        .sound, .font, .data, .other, .panorama, .material, .model => .none,
     }, .none = true, .marks = &ed.inspector.marks });
 }
 
-/// Returns the entry of `list` clicked this frame, the empty path for the `(none)` row that `none`
-/// adds, or null. With `open_dialog` the folder and filter are the Open scene dialog's own instead of
+/// Returns the entry of `first` or `list` clicked this frame, the empty path for the `(none)` row that `none`
+/// adds, or null. `first` names things that are not files, listed before the files whatever the folder and the
+/// extensions of `hint`. With `open_dialog` the folder and filter are the Open scene dialog's own instead of
 /// the asset pickers'. `marks`, when set, records where each row was drawn, for tests: `filter`,
 /// `none` and `file:<path>`.
 pub fn listPicker(a: *Assets, o: struct {
     ed: *Editor,
     list: []const []const u8,
+    first: []const []const u8 = &.{},
     hint: *const scene.Hint,
     current: []const u8,
     pictures: enum { none, image, scene } = .none,
@@ -782,6 +791,12 @@ pub fn listPicker(a: *Assets, o: struct {
             if (o.marks) |mk| mk.mark("none", .{});
         }
         var shown: usize = 0;
+        for (o.first) |p| {
+            if (filter.len > 0 and ig.indexOfIgnoreCase(p, filter) == null) continue;
+            shown += 1;
+            if (a.row(.{ .ed = o.ed, .id = p, .label = p, .selected = std.mem.eql(u8, p, current), .shown = .none }).hit) chosen = p;
+            if (o.marks) |mk| mk.mark("file:{s}", .{p});
+        }
         for (list) |p| {
             if (!hint.extFits(p)) continue;
             if (want_folder.len > 0 and !std.mem.startsWith(u8, p, want_folder)) continue;

@@ -176,11 +176,20 @@ pointer has stood still in the view, they use the middle of the view. To
 place several props, rest the pointer where the next one goes, then press Add
 to scene.
 
+The Add menu of the menu bar lists the
+[built-in meshes](3d/models.md#built-in-meshes): Cube, Sphere, Cylinder,
+Capsule, Plane, Quad and Ground. Each adds an entity named after the shape,
+such as `sphere`, with a `Transform3D` and a `Mesh3D` of the mesh, at the same
+place as Add to scene. The entries are disabled in a 2D scene. The file picker
+of a `Mesh3D`'s `mesh` and of a `ModelCollider`'s `source` lists the built-in
+meshes above the model files.
+
 ## Snapping to a surface
 
 Surface in the toolbar puts an entity on the model below it. It applies to:
 
-- a scene file or a model dropped into the view or added from Assets;
+- a scene file or a model dropped into the view or added from Assets, and a
+  built-in mesh from the Add menu;
 - a move with the gizmo, for every selected entity;
 - a [keyboard move](#keyboard-transforms), for every selected entity;
 - a paste and a duplicate, also the duplicate of an Alt drag.

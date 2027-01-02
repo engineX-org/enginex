@@ -18,6 +18,7 @@ const widgets = @import("widgets.zig");
 
 const Entity = ecs.Entity;
 const Field = scene.Field;
+const Assets = @import("Assets.zig");
 const Editor = @import("Editor.zig");
 const FieldRows = @This();
 
@@ -339,6 +340,7 @@ fn drawLeafRow(ctx: *FieldRows, f: *const Field, bytes: []u8, label: [:0]const u
 }
 
 const missing_col = ig.v4(1, 0.4, 0.4, 1);
+const ok_col = ig.v4(0.4, 0.85, 0.5, 1);
 
 fn missingFile(ctx: *const FieldRows, f: *const Field, current: []const u8, kind: scene.AssetKind) bool {
     if (current.len == 0) return false;
@@ -350,6 +352,7 @@ fn missingFile(ctx: *const FieldRows, f: *const Field, current: []const u8, kind
         },
         .data => return dataNote(&ed.doc, &ed.run_assets.files, &f.hint, current) == .missing,
         .texture, .sound, .font, .other, .panorama => return !ed.run_assets.files.has(current),
+        .model => return !Assets.isBuiltinMesh(current) and !ed.run_assets.files.has(current),
         .material => return if (ed.gx.graphHost()) |h| !h.hasMaterial(current) else false,
     }
 }
@@ -414,10 +417,13 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
             .unowned => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{}),
         },
         .scene, .material => if (ctx.missingFile(f, current, kind)) ig.textColoredf(missing_col, "missing", .{}),
+        .model => if (Assets.isBuiltinMesh(current)) ig.textColoredf(ok_col, "builtin", .{}) else if (!f.hint.extFits(current)) {
+            wrongExt(&f.hint);
+        } else if (files.has(current)) ig.textColoredf(ok_col, "model", .{}) else ig.textColoredf(missing_col, "missing", .{}),
         .sound, .font, .other, .panorama => {
             if (!f.hint.extFits(current)) {
                 wrongExt(&f.hint);
-            } else if (files.has(current)) ig.textColoredf(ig.v4(0.4, 0.85, 0.5, 1), "{s}", .{@tagName(kind)}) else ig.textColoredf(missing_col, "missing", .{});
+            } else if (files.has(current)) ig.textColoredf(ok_col, "{s}", .{@tagName(kind)}) else ig.textColoredf(missing_col, "missing", .{});
         },
     }
     return changed;

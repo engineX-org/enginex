@@ -68,6 +68,7 @@ test {
     _ = @import("particles_seed_test.zig");
     _ = @import("attach_test.zig");
     _ = @import("hidden_nodes_test.zig");
+    _ = @import("builtin_meshes_test.zig");
     _ = @import("ik_test.zig");
     _ = @import("clip_library_test.zig");
     _ = @import("retarget_test.zig");

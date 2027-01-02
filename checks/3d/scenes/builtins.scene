@@ -1,0 +1,28 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 4, 8 }, .rot_deg = .{ -25, 0, 0 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 100, .priority = 1 },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .rot_deg = .{ -50, -30, 0 } },
+                .DirectionalLight3D = .{ .shadow_distance = 30 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .energy = 0.3, .sun_size_deg = 0 },
+            },
+        },
+    },
+}

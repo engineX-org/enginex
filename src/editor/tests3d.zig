@@ -28,6 +28,7 @@ const stm = @import("sokol").time;
 const test_scratch = @import("../test_scratch.zig");
 const tr = @import("../transform.zig");
 const c = ig.c;
+const Assets = @import("Assets.zig");
 const cam3 = @import("cam3.zig");
 const context_mod = @import("context.zig");
 const Editor = @import("Editor.zig");
@@ -278,6 +279,7 @@ pub const Harness = struct {
     /// Draw the Inspector too.
     inspector: bool = false,
     assets: bool = false,
+    menu: bool = false,
     view: ImVec2,
     shortcuts: bool = false,
     graph_path: [512]u8 = undefined,
@@ -377,7 +379,8 @@ pub const Harness = struct {
         ed.doc.list(&ed.items) catch |err| @panic(@errorName(err));
         ed.is3d = scene3.is3d(&ed.doc, ed.items.items);
         if (h.shortcuts) ed.shortcuts();
-        c.igSetNextWindowPos(ig.v2(0, 0), 0);
+        if (h.menu) ed.mainMenu();
+        c.igSetNextWindowPos(ig.v2(0, if (h.menu) 32 else 0), 0);
         c.igSetNextWindowSize(h.view, 0);
         ed.viewport.sceneView(ed);
         if (h.hierarchy) {
@@ -3461,7 +3464,7 @@ test "editor: the joints of an IkRig and of each constraint in its list are pick
     try std.testing.expectEqualStrings(render3d_comps.mesh_bits, fields_mod.locate(mesh_fields, "layers").?.field.hint.bits.?);
     const collider_reg = scene.Registry.init(.{render3d_collider.ModelCollider(Layer)});
     const source_hint = &fields_mod.locate(&collider_reg.entries[0].fields, "source").?.field.hint;
-    try std.testing.expectEqual(scene.AssetKind.other, source_hint.asset.?);
+    try std.testing.expectEqual(scene.AssetKind.model, source_hint.asset.?);
     var eb: [64]u8 = undefined;
     try std.testing.expectEqualStrings("not a .glb or .gltf file", FieldRows.extNote(source_hint, &eb));
 }
@@ -4540,4 +4543,55 @@ test "editor: the Inspector ticks the nodes of a Mesh3D's model to hide them wit
     h.settle();
     try expectHidden(h, &.{"Old"});
     try std.testing.expect(scene3.rayHit(h.ed.doc.world(), knight, at_shield) != null);
+}
+
+fn menuCentre(h: *Harness, key: []const u8) !ImVec2 {
+    h.frame();
+    const q = h.ed.menu_marks.rect(key) orelse {
+        log.err("the main menu drew no entry called '{s}'\n", .{key});
+        return error.TestUnexpectedResult;
+    };
+    return .{ .x = q[0] + @min(q[2] * 0.5, 12), .y = q[1] + q[3] * 0.5 };
+}
+
+test "editor: the Add menu adds each builtin mesh where the Scene view looks, named after its shape, and the model picker of a Mesh3D lists the builtins first" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = scene_text });
+    defer h.deinit();
+    h.wideCamera();
+    h.menu = true;
+    h.settle();
+    const panel = h.ed.viewport.scene;
+    const shapes = [_][]const u8{ "Cube", "Sphere", "Cylinder", "Capsule", "Plane", "Quad", "Ground" };
+    try std.testing.expectEqual(shapes.len, Assets.builtin_meshes.len);
+    for (shapes, Assets.builtin_meshes) |label, mesh| {
+        const before = h.ed.items.items.len;
+        h.click(try menuCentre(h, "Add"));
+        h.click(try menuCentre(h, label));
+        h.settle();
+        try std.testing.expectEqual(before + 1, h.ed.items.items.len);
+        const sid = h.ed.doc.primary().?;
+        try std.testing.expectEqualStrings(mesh, try h.ed.doc.getString(sid, "Mesh3D", "mesh"));
+        try std.testing.expectEqualStrings(mesh["builtin:".len..], h.ed.doc.world().get(scene.Name, h.ed.doc.entity(sid).?).?.str);
+        const shown = h.screen(h.local(sid).pos);
+        try expectNear(panel.pos.x + panel.size.x / 2, shown.x, 1);
+        try expectNear(panel.pos.y + panel.size.y / 2, shown.y, 1);
+    }
+
+    h.menu = false;
+    h.inspector = true;
+    h.ed.doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Mesh3D");
+    h.click(try markCentre(h, "asset:Mesh3D.mesh"));
+    h.frame();
+    const marks = &h.ed.inspector.marks;
+    for (Assets.builtin_meshes) |mesh| {
+        var kb: [48]u8 = undefined;
+        try std.testing.expect(marks.rect(try std.mem.print(&kb, "file:{s}", .{mesh})) != null);
+    }
+    h.click(try markCentre(h, "file:builtin:capsule"));
+    const mesh = h.ed.doc.world().get(render3d_comps.Mesh3D, h.ed.doc.entity(1).?).?;
+    try std.testing.expectEqualStrings("builtin:capsule", mesh.mesh);
+    const hint = &fields_mod.locate(&h.ed.doc.reg.entries[h.ed.doc.reg.indexOf(render3d_comps.Mesh3D).?].fields, "mesh").?.field.hint;
+    try std.testing.expectEqual(scene.AssetKind.model, hint.asset.?);
 }
