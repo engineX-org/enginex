@@ -29,6 +29,9 @@ layout(binding=0) uniform sys_vs_frame {
     mat4 prev_vp;          // last frame's, without the jitter (velocity)
     vec4 time;             // seconds this frame (`Gfx.time`), seconds last frame, 0, 0
 };
+// A pass that tests against the depth prepass draws a mesh with another program than the prepass did. `precise` keeps
+// the projection from being reordered under fast math (Metal's default), so that both round it alike.
+precise gl_Position;
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 tangent;

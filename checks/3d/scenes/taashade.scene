@@ -1,0 +1,37 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "ground",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 996, 0, 3864 }, .scale = .{ 24, 1, 24 } },
+                .Mesh3D = .{ .mesh = "builtin:ground" },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1001.5, 4.2, 3871.5 }, .rot_deg = .{ -20, 36, 0 } },
+                .Camera3D = .{ .fov_deg = 55, .near = 0.4, .far = 16000, .priority = 1 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "block",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 996, 0, 3864 }, .scale = .{ 3, 3, 3 } },
+                .Mesh3D = .{ .mesh = "builtin:cube" },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 996, 8, 3864 }, .rot_deg = .{ -38.911, -47.725, 0 } },
+                .DirectionalLight3D = .{ .intensity = 3.6, .shadow_distance = 45 },
+            },
+        },
+    },
+}
