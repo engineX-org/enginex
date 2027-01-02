@@ -166,7 +166,7 @@ pub const editor = struct {
             },
             30 => {
                 s.showSceneOverlays(.{ .on = false });
-                s.setCamera3(.{ .eye = Vec3.v(470, 60, 470), .pitch = -1.5, .far = 400 });
+                s.setCamera3(.{ .eye = Vec3.v(470, 60, 470), .pitch = -1.5 });
             },
             240 => {
                 const up = uploaded(s.ed.gx);

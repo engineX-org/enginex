@@ -35,6 +35,9 @@ const View3d = @This();
 cam: cam3.Cam = .{},
 cam_move: cam3.Move = .{},
 cam_placed: bool = false,
+/// The box around the scene at `scene_box_revision` of the document, for the camera's `reach`.
+scene_box: ?m3.Aabb = null,
+scene_box_revision: ?u32 = null,
 /// A focus asked for while models were still loading; it runs once they are.
 focus_wait: ?struct { sid: u32, fit: bool } = null,
 /// Gizmo axes follow the world (true) or the entity (false).
@@ -849,6 +852,11 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         v.focus_wait = null;
         v.focus(ed, f.sid, f.fit);
     };
+    if (!settled or v.scene_box_revision != ed.doc.revision) {
+        v.scene_box = scene3.sceneBounds(&ed.doc, ed.items.items);
+        v.scene_box_revision = ed.doc.revision;
+    }
+    v.cam.reach = if (v.scene_box) |b| b.center().sub(v.cam.eye).length() + b.extents().length() else 0;
     const k = ed.dpi();
     ed.gx.requestView(1, .{
         .w = @intFromFloat(@round(avail.x * k)),

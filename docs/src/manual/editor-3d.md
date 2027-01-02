@@ -25,6 +25,16 @@ Inspector, tabs, undo and Play, works the same in 3D.
 The camera is editor state and is never saved. The first view frames the whole
 scene, and framing eases the camera to its new place.
 
+The view draws 600 m deep, or as far as the far side of the scene when that is
+more, so a terrain a kilometre across is drawn to its far edge from wherever
+the camera is. The near plane moves out in the same proportion, from 0.1 m at
+600 m.
+
+Framing fits the box of each selected entity: its model or terrain, its
+collider, its reflection probe, its fog volume or its decal. For a particle
+emitter the box is the space its particles reach in one lifetime from their
+start shape, their initial speed and gravity.
+
 ## Picking
 
 A left click casts a ray into the scene. It hits:

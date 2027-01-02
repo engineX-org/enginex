@@ -3218,6 +3218,111 @@ const terrain_scene =
     \\
 ;
 
+const far_terrain_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "island", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 300, 20, -200 } },
+    \\            .Terrain3D = .{ .resolution = 17, .size = .{ 1024, 512 } },
+    \\        } },
+    \\        .{ .id = 2, .name = "marker", .components = .{ .Transform3D = .{ .pos = .{ -40, 0, 10 } } } },
+    \\    },
+    \\}
+    \\
+;
+
+fn expectInView(h: *Harness, points: []const Vec3) !void {
+    const scene_view = h.ed.viewport.scene;
+    const cam = h.ed.view3d.cam;
+    const clip = cam.view3d();
+    for (points) |p| {
+        const depth = p.sub(cam.eye).dot(cam.forward());
+        if (depth < clip.near or depth > clip.far) {
+            log.err("{any} is {d} m in front of the Scene view camera, which draws from {d} m to {d} m\n", .{ p, depth, clip.near, clip.far });
+            return error.TestUnexpectedResult;
+        }
+        const at = h.ed.view3d.screenPos(h.ed, p) orelse {
+            log.err("{any} is behind the Scene view camera\n", .{p});
+            return error.TestUnexpectedResult;
+        };
+        if (at.x < scene_view.pos.x or at.y < scene_view.pos.y or at.x > scene_view.pos.x + scene_view.size.x or at.y > scene_view.pos.y + scene_view.size.y) {
+            log.err("{any} is at ({d}, {d}), outside the Scene view at ({d}, {d}) of {d} x {d}\n", .{ p, at.x, at.y, scene_view.pos.x, scene_view.pos.y, scene_view.size.x, scene_view.size.y });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+test "editor: Frame selection shows the whole of a Terrain3D, alone and in a selection of several entities" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = far_terrain_scene });
+    defer h.deinit();
+    h.placeCamera();
+    const corners = [_]Vec3{ Vec3.v(-212, 20, -456), Vec3.v(812, 20, -456), Vec3.v(-212, 20, 56), Vec3.v(812, 20, 56), Vec3.v(300, 20, -200) };
+    h.ed.doc.select(1);
+    h.ed.viewport.frameSelected(h.ed);
+    for (0..30) |_| h.frame();
+    try std.testing.expect(!h.ed.view3d.cam_move.active());
+    try expectInView(h, &corners);
+
+    h.placeCamera();
+    try h.ed.doc.selectMany(.{ .ids = &.{ 2, 1 } });
+    h.ed.viewport.frameSelected(h.ed);
+    for (0..30) |_| h.frame();
+    try expectInView(h, &corners);
+    try expectInView(h, &.{Vec3.v(-40, 0, 10)});
+}
+
+test "editor: flying into a large Terrain3D keeps its far edge inside the Scene view camera's far plane" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = far_terrain_scene });
+    defer h.deinit();
+    const far_corner = Vec3.v(812, 20, -456);
+    const eye = Vec3.v(-200, 40, 50);
+    const to = far_corner.sub(eye);
+    h.ed.view3d.cam = .{ .eye = eye, .yaw = std.math.atan2(-to.x, -to.z), .pitch = -0.03, .dist = 5 };
+    h.settle();
+    const over = ImVec2{ .x = h.ed.viewport.scene.pos.x + 400, .y = h.ed.viewport.scene.pos.y + 200 };
+    h.mouseTo(over);
+    h.button(.{ .b = 1, .down = true });
+    h.key(.{ .k = c.ImGuiKey_W, .down = true });
+    for (0..30) |_| h.frame();
+    h.key(.{ .k = c.ImGuiKey_W, .down = false });
+    h.button(.{ .b = 1, .down = false });
+    try std.testing.expect(h.ed.view3d.cam.eye.sub(eye).dot(to) > 0);
+    try expectInView(h, &.{far_corner});
+}
+
+const boxes_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "mist", .components = .{ .Transform3D = .{ .pos = .{ 500, 0, 0 } }, .FogVolume = .{ .size = .{ 200, 40, 100 } } } },
+    \\        .{ .id = 2, .name = "stain", .components = .{ .Transform3D = .{ .pos = .{ -500, 0, 0 } }, .Decal = .{ .size = .{ 60, 10, 60 } } } },
+    \\        .{ .id = 3, .name = "rain", .components = .{
+    \\            .Transform3D = .{ .pos = .{ 0, 0, 600 } },
+    \\            .GpuParticles3D = .{ .lifetime = 2, .process = .{ .emission_shape = .box, .emission_extents = .{ 80, 5, 80 } } },
+    \\        } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: Frame selection shows the whole box of a fog volume, a decal and the reach of a particle emitter" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = boxes_scene });
+    defer h.deinit();
+    const Case = struct { sid: u32, corners: [4]Vec3 };
+    for ([_]Case{
+        .{ .sid = 1, .corners = .{ Vec3.v(400, -20, -50), Vec3.v(600, 20, 50), Vec3.v(400, 20, 50), Vec3.v(600, -20, -50) } },
+        .{ .sid = 2, .corners = .{ Vec3.v(-530, -5, -30), Vec3.v(-470, 5, 30), Vec3.v(-530, 5, 30), Vec3.v(-470, -5, -30) } },
+        .{ .sid = 3, .corners = .{ Vec3.v(-80, -24, 520), Vec3.v(80, 5, 680), Vec3.v(-80, 5, 680), Vec3.v(80, -24, 520) } },
+    }) |case| {
+        h.placeCamera();
+        h.ed.doc.select(case.sid);
+        h.ed.viewport.frameSelected(h.ed);
+        for (0..30) |_| h.frame();
+        try expectInView(h, &case.corners);
+    }
+}
+
 test "editor: the layers of a Terrain3D are a list in the Inspector that grows, and Save writes the new layer" {
     if (!debug.compiled) return error.SkipZigTest;
     var h = try Harness.create(.{ .gpa = alloc, .text = terrain_scene });

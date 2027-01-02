@@ -36,8 +36,13 @@ pub const Cam = struct {
     /// Distance from the eye to the point the camera orbits, along the view direction.
     dist: f32 = 12,
     fov: f32 = 1.0471976,
+    /// The near plane while the camera draws `far` deep.
     near: f32 = 0.1,
+    /// How far the camera draws at least (see `view3d`).
     far: f32 = 600,
+    /// The distance from the eye to the far side of the scene, which the view sets each frame. The camera
+    /// draws at least this far.
+    reach: f32 = 0,
     /// Fly speed in metres per second.
     speed: f32 = 6,
 
@@ -61,9 +66,11 @@ pub const Cam = struct {
         return c.eye.add(c.forward().scale(c.dist));
     }
 
-    /// What the renderer draws from.
+    /// What the renderer draws from. The far plane is `far` or `reach`, whichever is further, and the near
+    /// plane moves out in the same proportion.
     pub fn view3d(c: Cam) cam3d.View3D {
-        return .{ .pos = c.eye, .rot = c.rot(), .fov = c.fov, .near = c.near, .far = c.far };
+        const deep = @max(c.far, c.reach);
+        return .{ .pos = c.eye, .rot = c.rot(), .fov = c.fov, .near = c.near * deep / c.far, .far = deep };
     }
 
     pub fn viewMatrix(c: Cam) Mat4 {
