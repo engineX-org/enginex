@@ -36,6 +36,7 @@ const gizmo = @import("gizmo.zig");
 const ik_overlay = @import("ik_overlay.zig");
 const nav3d = @import("../nav3d/nav3d.zig");
 const Navigation = @import("Navigation.zig");
+const pick3 = @import("pick3.zig");
 const render3d_collider = @import("../render3d/collider.zig");
 const scene3 = @import("scene3.zig");
 const steering = @import("../steering/steering.zig");
@@ -4405,4 +4406,79 @@ test "editor: the picker of Mesh3D.material lists the materials of the render gr
     const mesh = h.ed.doc.world().get(render3d_comps.Mesh3D, h.ed.doc.entity(1).?).?;
     try std.testing.expectEqualStrings("materials/red.material", mesh.material);
     try std.testing.expect(h.gx.ensureMaterial(mesh.material) != null);
+}
+
+const knight_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "knight", .components = .{
+    \\            .Transform3D = .{},
+    \\            .Mesh3D = .{ .mesh = "knight.glb", .hidden_nodes = .{"Old"} },
+    \\        } },
+    \\    },
+    \\}
+;
+
+fn expectHidden(h: *Harness, want: []const []const u8) !void {
+    const got = h.ed.doc.world().get(render3d_comps.Mesh3D, h.ed.doc.entity(1).?).?.hidden_nodes;
+    try std.testing.expectEqual(want.len, got.len);
+    for (want, got) |w, g| try std.testing.expectEqualStrings(w, g);
+}
+
+test "editor: the Inspector ticks the nodes of a Mesh3D's model to hide them with undo, picking passes through a hidden node, and an entry for a node the model lacks is removed" {
+    const glb = fileio.readFile("assets/3d/checks/knight.glb") orelse return error.TestUnexpectedResult;
+    defer fileio.alloc.free(glb);
+    const glb_z = try alloc.dupeSentinel(u8, glb, 0);
+    defer alloc.free(glb_z);
+    var h = try Harness.create(.{ .gpa = alloc, .text = knight_scene, .files = &.{.{ .path = "knight.glb", .bytes = glb_z }}, .scratch_assets = true });
+    defer h.deinit();
+    const knight = h.ed.doc.entity(1).?;
+    _ = render3d_render.modelBounds(.{ .w = h.ed.doc.world(), .e = knight }) orelse return error.TestUnexpectedResult;
+    const marks = &h.ed.inspector.marks;
+    const at_shield: pick3.Ray = .{ .o = Vec3.v(-0.55, 0.9, 5), .d = Vec3.v(0, 0, -1) };
+    try std.testing.expect(scene3.rayHit(h.ed.doc.world(), knight, at_shield) != null);
+
+    h.inspector = true;
+    h.ed.doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Mesh3D");
+    h.mouseTo(.{ .x = 800, .y = 400 });
+    h.click(try markCentre(h, "nodes"));
+    for (0..20) |_| {
+        const r = marks.rect("node:#7") orelse return error.TestUnexpectedResult;
+        if (r[1] + r[3] < 600) break;
+        c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, -1);
+        h.settle();
+    }
+    try std.testing.expect(marks.rect("node:Knight") != null and marks.rect("node:Lantern") != null);
+
+    h.click(try markCentre(h, "node_remove:Old"));
+    try expectHidden(h, &.{});
+    h.click(try markCentre(h, "node:Shield"));
+    try expectHidden(h, &.{"Shield"});
+    h.click(try markCentre(h, "node:HandL"));
+    try expectHidden(h, &.{ "Shield", "HandL" });
+    try std.testing.expect(scene3.rayHit(h.ed.doc.world(), knight, at_shield) == null);
+    h.click(try markCentre(h, "node:Shield"));
+    try expectHidden(h, &.{"HandL"});
+    for (0..20) |_| {
+        const r = marks.rect("node:#7") orelse return error.TestUnexpectedResult;
+        if (r[1] + r[3] < 680) break;
+        c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, -1);
+        h.settle();
+    }
+    h.click(try markCentre(h, "node:#7"));
+    try expectHidden(h, &.{ "HandL", "#7" });
+
+    try h.ed.doc.undo();
+    h.settle();
+    try expectHidden(h, &.{"HandL"});
+    try h.ed.doc.undo();
+    try h.ed.doc.undo();
+    try h.ed.doc.undo();
+    try h.ed.doc.undo();
+    h.settle();
+    try expectHidden(h, &.{"Old"});
+    try std.testing.expect(scene3.rayHit(h.ed.doc.world(), knight, at_shield) != null);
 }

@@ -106,9 +106,10 @@ pub fn boxOf(w: *ecs.World, e: Entity) ?Boxed {
         return .{ .local = .{ .min = .{ .x = -half.x, .y = lo, .z = -half.z }, .max = .{ .x = half.x, .y = hi, .z = half.z } }, .world = t.at.matrix() };
     }
     const a = modelOf(w, e) orelse return null;
-    if (a.model.bounds.isEmpty()) return null;
+    const shown = a.model.shownBounds(w.get(components.Mesh3D, e).?.hidden_nodes);
+    if (shown.isEmpty()) return null;
     const wm = worldMatrix(w, e) orelse return null;
-    return .{ .local = a.model.bounds, .world = wm };
+    return .{ .local = shown, .world = wm };
 }
 
 pub fn rayHit(w: *ecs.World, e: Entity, ray: pick3.Ray) ?pick3.ModelHit {
@@ -118,7 +119,7 @@ pub fn rayHit(w: *ecs.World, e: Entity, ray: pick3.Ray) ?pick3.ModelHit {
     }
     const model = modelOf(w, e) orelse return null;
     const wm = worldMatrix(w, e) orelse return null;
-    return pick3.rayModel(ray, model, wm);
+    return pick3.rayModel(ray, .{ .asset = model, .world = wm, .hidden = w.get(components.Mesh3D, e).?.hidden_nodes });
 }
 
 pub const Kind = enum { mesh, directional, point, spot, camera, collider, trigger, empty };

@@ -23,7 +23,7 @@ const Game = struct {
 
 // ANCHOR: shape
 fn crateShape(world: *e.ecs.World) ?e.physics3d.Shape {
-    const made = e.render3d.collider.shapeFor(world, "builtin:cube", .box, .{ .x = 2, .y = 1, .z = 2 }) orelse return null;
+    const made = e.render3d.collider.shapeFor(world, .{ .source = "builtin:cube", .mode = .box, .scale = .{ .x = 2, .y = 1, .z = 2 } }) orelse return null;
     return made.shape;
 }
 // ANCHOR_END: shape
@@ -231,4 +231,42 @@ test "models: the knight of the page's scene gives Cloth its own material, Skin 
     try std.testing.expectEqualStrings("materials/red_wool.material", e.render3d.SurfaceMaterial.find(knight.materials, "Cloth").?);
     try std.testing.expectEqualStrings("", e.render3d.SurfaceMaterial.find(knight.materials, "Skin").?);
     try std.testing.expectEqual(@as(?[]const u8, null), e.render3d.SurfaceMaterial.find(knight.materials, "Armour"));
+}
+
+// ANCHOR: hidden
+const items = [_][]const u8{ "Sword", "Axe" };
+
+fn hold(mesh: *e.render3d.Mesh3D, held: usize) void {
+    mesh.hidden_nodes = if (held == 0) items[1..] else items[0..1];
+}
+// ANCHOR_END: hidden
+
+test "models: a knight shows the item it holds and hides the other, and its box follows without a reload" {
+    var h = try e.app.Harness(Game).init(gpa, options);
+    defer h.deinit();
+    h.ctx.assets.files.setRoot("assets/3d");
+    const knight = h.ctx.world.spawn(.{ e.transform.Transform3D{}, e.render3d.Mesh3D{ .mesh = "checks/knight.glb" } });
+    const mesh = h.ctx.world.get(e.render3d.Mesh3D, knight).?;
+    hold(mesh, 0);
+    const with_sword = e.render3d.modelBounds(.{ .w = h.ctx.world, .e = knight }).?.local;
+    hold(mesh, 1);
+    const with_axe = e.render3d.modelBounds(.{ .w = h.ctx.world, .e = knight }).?.local;
+    try std.testing.expectApproxEqAbs(@as(f32, 0.6), with_sword.max.x, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), with_axe.max.x, 1e-4);
+}
+
+test "models: a ModelCollider on the entity's own mesh is made again when its hidden nodes change" {
+    var h = try e.app.Harness(Game).init(gpa, options);
+    defer h.deinit();
+    h.ctx.assets.files.setRoot("assets/3d");
+    const knight = h.ctx.world.spawn(.{ e.transform.Transform3D{}, e.render3d.Mesh3D{ .mesh = "checks/knight.glb" }, ModelCollider{ .mode = .box, .layer = .world } });
+    h.tick(1);
+    const armed = h.ctx.world.get(L.Collider3D, knight).?.shape.box.x;
+    try std.testing.expect(armed > 0.9);
+    h.ctx.world.get(e.render3d.Mesh3D, knight).?.hidden_nodes = &.{ "HandL", "HandR" };
+    h.tick(1);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.3), h.ctx.world.get(L.Collider3D, knight).?.shape.box.x, 1e-4);
+    h.ctx.world.get(e.render3d.Mesh3D, knight).?.hidden_nodes = &.{};
+    h.tick(1);
+    try std.testing.expectEqual(armed, h.ctx.world.get(L.Collider3D, knight).?.shape.box.x);
 }

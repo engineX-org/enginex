@@ -116,6 +116,8 @@ pub const Static = struct {
     effect: u16,
     /// The mesh's `Mesh3D.materials`: the surfaces they name draw with theirs instead of `effect`.
     surfaces: []const SurfaceMaterial = &.{},
+    /// The mesh's `Mesh3D.hidden_nodes`: the instances below them are not in the field.
+    hidden: []const []const u8 = &.{},
     /// The linear colour of the mesh's `Mesh3D.tint`, which multiplies its albedo.
     tint: [3]f32 = .{ 1, 1, 1 },
 };
@@ -607,6 +609,7 @@ const Entry = struct {
     asset: assets.Handle = assets.invalid,
     effect: u16 = 0,
     surfaces: u64 = 0,
+    hidden: u64 = 0,
     tint: [3]f32 = .{ 1, 1, 1 },
     version: u64 = 0,
     rows: [12]f32,
@@ -682,7 +685,7 @@ const Set = struct {
 
     fn track(s: *Set, key: u64, now: Entry) void {
         if (s.table.getPtr(key)) |e| {
-            if (e.asset == now.asset and e.effect == now.effect and e.surfaces == now.surfaces and std.mem.eql(f32, &e.tint, &now.tint) and e.version == now.version and std.mem.eql(f32, &e.rows, &now.rows)) {
+            if (e.asset == now.asset and e.effect == now.effect and e.surfaces == now.surfaces and e.hidden == now.hidden and std.mem.eql(f32, &e.tint, &now.tint) and e.version == now.version and std.mem.eql(f32, &e.rows, &now.rows)) {
                 e.seen = true;
                 return;
             }
@@ -873,7 +876,13 @@ fn trackStatics(s: *Set, r: *const Run) void {
             for (0..a.model.materials.len) |i| h.update(std.mem.asBytes(&SurfaceMaterial.effectOf(st.surfaces, .{ .gx = r.gfx, .model = &a.model, .surface = i, .default = st.effect })));
             surfaces = h.final();
         }
-        s.track(st.id, .{ .asset = st.asset, .effect = st.effect, .surfaces = surfaces, .tint = st.tint, .rows = st.world.rows3x4(), .bounds = a.model.bounds.transformed(st.world) });
+        var hidden: u64 = 0;
+        if (st.hidden.len > 0) {
+            var h = std.hash.Wyhash.init(0);
+            for (a.model.instances) |inst| h.update(&.{@intFromBool(a.model.hides(st.hidden, inst.node))});
+            hidden = h.final();
+        }
+        s.track(st.id, .{ .asset = st.asset, .effect = st.effect, .surfaces = surfaces, .hidden = hidden, .tint = st.tint, .rows = st.world.rows3x4(), .bounds = a.model.bounds.transformed(st.world) });
     }
     for (r.patches) |pa| s.track(@as(u64, 1) << 63 | pa.id, .{ .version = pa.version, .rows = pa.world.rows3x4(), .bounds = pa.bounds });
     var gone: std.ArrayList(u64) = .empty;
@@ -934,6 +943,7 @@ fn gatherTriangles(s: *Set, r: *const Run, region: Aabb) u32 {
         if (wb.max.y < region.min.y or wb.min.y > region.max.y) continue;
         if (wb.max.z < region.min.z or wb.min.z > region.max.z) continue;
         for (a.model.instances) |inst| {
+            if (a.model.hides(st.hidden, inst.node)) continue;
             const mesh = &a.model.meshes[inst.mesh];
             const gpu_mesh = &a.meshes[inst.mesh];
             const mat = st.world.mul(inst.offset);

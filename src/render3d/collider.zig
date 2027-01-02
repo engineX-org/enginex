@@ -32,7 +32,8 @@ pub const Mode = enum {
 };
 
 /// Asks for a collider made from a model. The entity needs `Transform3D`; the model is `source`, or the
-/// entity's `Mesh3D` when `source` is empty. The entity's scale is baked in.
+/// entity's `Mesh3D` when `source` is empty, without its `hidden_nodes`: a change of the mesh or of the hidden nodes
+/// makes the collider again. The entity's scale is baked in.
 pub fn ModelCollider(Layer: type) type {
     return struct {
         pub const scene_name = "ModelCollider";
@@ -45,9 +46,20 @@ pub fn ModelCollider(Layer: type) type {
     };
 }
 
-const Built = struct { done: bool = true };
+/// A hash of the model and the hidden nodes the collider was made from.
+const Built = struct { key: u64 };
 
-const Key = struct { source: []const u8, mode: Mode, sx: i32, sy: i32, sz: i32 };
+fn builtKey(source: []const u8, hidden: []const []const u8) u64 {
+    var h = std.hash.Wyhash.init(0);
+    h.update(source);
+    for (hidden) |name| {
+        h.update(name);
+        h.update(&.{0});
+    }
+    return h.final();
+}
+
+const Key = struct { source: []const u8, mode: Mode, sx: i32, sy: i32, sz: i32, hidden: u64 };
 
 /// Meshes made so far, so ten boulders of one size share one physics mesh.
 pub const Cache = struct {
@@ -65,23 +77,28 @@ fn q(v: f32) i32 {
     return @intFromFloat(@round(v * 1000));
 }
 
-/// The collider shape and offset for `source` at `scale`. Registers a physics mesh the first time.
-/// Null when the model cannot be loaded.
-pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?struct { shape: p3.Shape, offset: Vec3 } {
+/// The collider shape and offset for the model `source` at `scale`, without the nodes `hidden` names (as
+/// `Mesh3D.hidden_nodes`). Registers a physics mesh the first time. Null when the model cannot be loaded.
+pub fn shapeFor(w: *ecs.World, o: struct { source: []const u8, mode: Mode, scale: Vec3, hidden: []const []const u8 = &.{} }) ?struct { shape: p3.Shape, offset: Vec3 } {
+    const source = o.source;
+    const mode = o.mode;
+    const scale = o.scale;
     const models = &(Assets.of(w) orelse return null).models;
     const h = models.load(w.pool, source) catch return null;
     const md = &models.get(h).model;
     if (mode == .box) {
-        const b = md.bounds;
+        const b = md.shownBounds(o.hidden);
         const c = b.center().mul(scale);
         const e = b.extents().mul(scale);
         return .{ .shape = .{ .box = .{ .x = @abs(e.x), .y = @abs(e.y), .z = @abs(e.z) } }, .offset = c };
     }
     if (w.resource(Cache) == null) w.insertResource(Cache{});
     const cache = w.resource(Cache).?;
-    const key: Key = .{ .source = source, .mode = mode, .sx = q(scale.x), .sy = q(scale.y), .sz = q(scale.z) };
+    var hash = std.hash.Wyhash.init(0);
+    for (md.instances) |inst| hash.update(&.{@intFromBool(md.hides(o.hidden, inst.node))});
+    const key: Key = .{ .source = source, .mode = mode, .sx = q(scale.x), .sy = q(scale.y), .sz = q(scale.z), .hidden = hash.final() };
     for (cache.keys.items, cache.ids.items) |k, id| {
-        if (k.mode == key.mode and k.sx == key.sx and k.sy == key.sy and k.sz == key.sz and std.mem.eql(u8, k.source, source)) {
+        if (k.mode == key.mode and k.sx == key.sx and k.sy == key.sy and k.sz == key.sz and k.hidden == key.hidden and std.mem.eql(u8, k.source, source)) {
             return .{ .shape = if (mode == .hull) .{ .convex_hull = id } else .{ .mesh = id }, .offset = .{} };
         }
     }
@@ -90,6 +107,7 @@ pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?str
     var idx: std.ArrayList(u32) = .empty;
     defer idx.deinit(alloc);
     for (md.instances) |inst| {
+        if (md.hides(o.hidden, inst.node)) continue;
         const mesh = md.meshes[inst.mesh];
         const base: u32 = @intCast(verts.items.len);
         for (mesh.vertices) |v| {
@@ -108,7 +126,7 @@ pub fn shapeFor(w: *ecs.World, source: []const u8, mode: Mode, scale: Vec3) ?str
         }
     }
     const id = p3.addMesh(w, verts.items, idx.items);
-    cache.keys.append(alloc, .{ .source = alloc.dupe(u8, source) catch return null, .mode = mode, .sx = key.sx, .sy = key.sy, .sz = key.sz }) catch return null;
+    cache.keys.append(alloc, .{ .source = alloc.dupe(u8, source) catch return null, .mode = mode, .sx = key.sx, .sy = key.sy, .sz = key.sz, .hidden = key.hidden }) catch return null;
     cache.ids.append(alloc, id) catch return null;
     return .{ .shape = if (mode == .hull) .{ .convex_hull = id } else .{ .mesh = id }, .offset = .{} };
 }
@@ -125,26 +143,33 @@ pub fn install(w: *ecs.World, Layer: type) void {
         fn resolve(world: *ecs.World) void {
             var todo: std.ArrayList(ecs.Entity) = .empty;
             defer todo.deinit(alloc);
-            var it = world.query(.{ MC, ecs.Without(Built) }).chunks();
+            var it = world.query(.{MC}).chunks();
             while (it.next()) |ch| {
                 for (ch.entities()) |e| todo.append(alloc, e) catch return;
             }
             var cmd = world.commands();
             for (todo.items) |e| {
                 const mc = world.get(MC, e).?.*;
-                const src = if (mc.source.len > 0) mc.source else if (world.get(comps.Mesh3D, e)) |mr| mr.mesh else "";
+                const mesh = world.get(comps.Mesh3D, e);
+                const src = if (mc.source.len > 0) mc.source else if (mesh) |mr| mr.mesh else "";
                 if (src.len == 0) continue;
+                const hidden: []const []const u8 = if (mc.source.len == 0) mesh.?.hidden_nodes else &.{};
+                const key = builtKey(src, hidden);
+                const built = world.get(Built, e);
+                if (built) |b| if (b.key == key) continue;
                 // The global of a freshly loaded entity is still the default: use the local chain.
                 const scale = (tr.computeWorld3D(world, e) orelse continue).scale;
-                const made = shapeFor(world, src, mc.mode, scale) orelse {
+                const made = shapeFor(world, .{ .source = src, .mode = mc.mode, .scale = scale, .hidden = hidden }) orelse {
                     log.err("render3d: no collider for '{s}'\n", .{src});
                     cmd.remove(e, MC);
                     continue;
                 };
                 const col: Collider = .{ .shape = made.shape, .offset = made.offset, .layer = mc.layer, .is_trigger = mc.is_trigger, .friction = mc.friction };
                 if (world.get(Collider, e)) |old| old.* = col else cmd.add(e, col);
-                cmd.add(e, Built{});
-                if (!world.has(p3.Body3D, e)) cmd.add(e, p3.Body3D{ .kind = .static });
+                if (built) |b| b.key = key else cmd.add(e, Built{ .key = key });
+                if (world.get(p3.Body3D, e)) |body| {
+                    if (built != null) body.rebuild = true;
+                } else cmd.add(e, p3.Body3D{ .kind = .static });
             }
         }
     };

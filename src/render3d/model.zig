@@ -292,6 +292,8 @@ pub const Instance = struct {
     mesh: u32,
     node: u32,
     offset: Mat4,
+    /// The box of the instance in the model's space: a skinned one's in the rest pose.
+    bounds: Aabb = .{},
 };
 
 pub const LoadError = error{ NotFound, Invalid, Unsupported, OutOfMemory };
@@ -366,6 +368,38 @@ pub const Model = struct {
         return buf[0 .. 1 + std.fmt.printInt(buf[1..], i, 10, .lower, .{})];
     }
 
+    /// The name of node `i` that `Mesh3D.hidden_nodes` refers to it by: its name in the file, or `#<i>` for one without
+    /// a name. Two nodes of one name hide together.
+    pub fn nodeName(md: *const Model, i: usize, buf: *[24]u8) []const u8 {
+        if (md.nodes[i].name.len > 0) return md.nodes[i].name;
+        buf[0] = '#';
+        return buf[0 .. 1 + std.fmt.printInt(buf[1..], i, 10, .lower, .{})];
+    }
+
+    /// True when node `node` or a node above it is named in `hidden`.
+    pub fn hides(md: *const Model, hidden: []const []const u8, node: u32) bool {
+        if (hidden.len == 0) return false;
+        var at: i32 = @intCast(node);
+        while (at >= 0) : (at = md.nodes[@intCast(at)].parent) {
+            var nb: [24]u8 = undefined;
+            const name = md.nodeName(@intCast(at), &nb);
+            for (hidden) |h| if (std.mem.eql(u8, h, name)) return true;
+        }
+        return false;
+    }
+
+    /// The box of the instances that `hidden` leaves shown, in the model's space: `bounds` when it hides nothing.
+    pub fn shownBounds(md: *const Model, hidden: []const []const u8) Aabb {
+        if (hidden.len == 0) return md.bounds;
+        var b: Aabb = .{};
+        for (md.instances) |inst| {
+            if (md.hides(hidden, inst.node) or inst.bounds.isEmpty()) continue;
+            b.grow(inst.bounds.min);
+            b.grow(inst.bounds.max);
+        }
+        return b;
+    }
+
     fn sumLods(md: *Model) void {
         md.lod_levels = 1;
         md.lod_error = @splat(0);
@@ -403,7 +437,7 @@ pub const Model = struct {
         const mats = try a.alloc(Material, 1);
         mats[0] = o.material;
         const insts = try a.alloc(Instance, 1);
-        insts[0] = .{ .mesh = 0, .node = 0, .offset = Mat4.identity };
+        insts[0] = .{ .mesh = 0, .node = 0, .offset = Mat4.identity, .bounds = o.bounds };
         const nodes = try a.alloc(Node, 1);
         nodes[0] = .{ .name = name, .parent = -1, .t = .{}, .r = .{}, .s = Vec3.one, .mesh = 0, .skin = -1 };
         const order = try a.alloc(u32, 1);
@@ -833,10 +867,11 @@ pub const Model = struct {
             }
             const off = if (skinned) Mat4.identity else world[ni];
             try insts.append(args.a, .{ .mesh = @intCast(nd.mesh), .node = @intCast(ni), .offset = off });
+            const inst = &insts.items[insts.items.len - 1];
             if (!skinned) {
-                const bb = mesh.bounds.transformed(off);
-                md.bounds.grow(bb.min);
-                md.bounds.grow(bb.max);
+                inst.bounds = mesh.bounds.transformed(off);
+                md.bounds.grow(inst.bounds.min);
+                md.bounds.grow(inst.bounds.max);
                 continue;
             }
             const pal = md.rest_palette;
@@ -851,8 +886,10 @@ pub const Model = struct {
                         for (0..3) |row| acc[row] += k * (r[row * 4] * v.pos[0] + r[row * 4 + 1] * v.pos[1] + r[row * 4 + 2] * v.pos[2] + r[row * 4 + 3]);
                     }
                 }
-                md.bounds.grow(.{ .x = acc[0], .y = acc[1], .z = acc[2] });
+                inst.bounds.grow(.{ .x = acc[0], .y = acc[1], .z = acc[2] });
             }
+            md.bounds.grow(inst.bounds.min);
+            md.bounds.grow(inst.bounds.max);
         }
         md.instances = insts.items;
 

@@ -1,0 +1,60 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.1, 5 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 100, .priority = 1 },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .rot_deg = .{ -40, 20, 0 } },
+                .DirectionalLight3D = .{ .intensity = 1.5, .shadow_distance = 30 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .energy = 0.3, .sun_size_deg = 0 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "wall",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -0.2, -0.8 }, .scale = .{ 9, 3.4, 0.4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "floor",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, -0.2, 1 }, .scale = .{ 9, 0.2, 4 } },
+                .Mesh3D = .{ .mesh = "builtin:cube", .material = "materials/sdfgi_white.material" },
+            },
+        },
+        .{
+            .id = 6,
+            .name = "full",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -1.5, 0, 0 } },
+                .Mesh3D = .{ .mesh = "checks/knight.glb", .materials = .{ .{ .surface = "Lantern", .material = "materials/sdfgi_glow.material" } }, .cast_shadows = false },
+            },
+        },
+        .{
+            .id = 7,
+            .name = "armed",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.5, 0, 0 } },
+                .Mesh3D = .{ .mesh = "checks/knight.glb", .materials = .{ .{ .surface = "Lantern", .material = "materials/sdfgi_glow.material" } }, .hidden_nodes = .{ "Axe", "HandL" }, .cast_shadows = false },
+            },
+        },
+    },
+}

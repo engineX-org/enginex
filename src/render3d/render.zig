@@ -263,6 +263,9 @@ const EntityDraw = struct {
     surfaces: []const SurfaceMaterial = &.{},
     surface_first: u32 = 0,
     surface_count: u32 = 0,
+    hidden: []const []const u8 = &.{},
+    hidden_first: u32 = 0,
+    hidden_count: u32 = 0,
     id: u32,
     gen: u32 = 0,
     world: Mat4,
@@ -469,7 +472,7 @@ pub fn modelBounds(o: struct { w: *ecs.World, e: ecs.Entity }) ?ModelBounds {
     const loaded = Assets.of(o.w) orelse return null;
     resolveOne(.{ .assets = loaded, .pool = o.w.pool, .gfx = null, .mr = mr });
     if (mr.rt.asset == assets.invalid) return null;
-    const local = loaded.models.get(mr.rt.asset).model.bounds;
+    const local = loaded.models.get(mr.rt.asset).model.shownBounds(mr.hidden_nodes);
     const g = tr.computeWorld3D(o.w, o.e) orelse return null;
     return .{ .local = local, .world = local.transformed(g.matrix()) };
 }
@@ -581,7 +584,7 @@ fn parentWeight(ctx: CullCtx, parent: ecs.Entity) f32 {
     if (!ctx.models.alive(pm.rt.asset)) return 1;
     const g = ctx.world.get(tr.GlobalTransform3D, parent) orelse return 1;
     const t = if (ctx.world.get(tr.PrevTransform3D, parent)) |p| tr.GlobalTransform3D.interpolate(p.*, g.*, ctx.alpha) else g.local();
-    const b = ctx.models.get(pm.rt.asset).model.bounds.transformed(Mat4.compose(t.pos, t.rot, t.scale));
+    const b = ctx.models.get(pm.rt.asset).model.shownBounds(pm.hidden_nodes).transformed(Mat4.compose(t.pos, t.rot, t.scale));
     return distance.dependentWeight(rangeOf(pm), b.center().sub(ctx.eye).length());
 }
 
@@ -591,7 +594,9 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, pr
     const asset = ctx.models.get(mr.rt.asset);
     const t = if (prev) |p| tr.GlobalTransform3D.interpolate(p, g, ctx.alpha) else g.local();
     const wm = Mat4.compose(t.pos, t.rot, t.scale);
-    var b = asset.model.bounds.transformed(wm);
+    const shown = asset.model.shownBounds(mr.hidden_nodes);
+    if (shown.isEmpty()) return;
+    var b = shown.transformed(wm);
     if (asset.skinned()) {
         // Animation moves the mesh around its bind pose: pad the box.
         const ex = b.extents().scale(0.3);
@@ -642,6 +647,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, pr
         .material = mr.rt.material,
         .blend = mr.rt.blend,
         .surfaces = mr.materials,
+        .hidden = mr.hidden_nodes,
         .id = e.index,
         .gen = e.generation,
         .world = wm,
@@ -1224,6 +1230,7 @@ pub const Render3d = struct {
     time_prev: f32 = 0,
     ents: []EntityDraw = &.{},
     surface_fx: std.ArrayList(SurfaceFx) = .empty,
+    instance_hidden: std.ArrayList(bool) = .empty,
     extract_order: std.ArrayList(u64) = .empty,
     extract_counts: ExtractCounts = .{},
     camera_opaque: DrawList = .{},
@@ -1445,7 +1452,14 @@ pub const Render3d = struct {
         return idx;
     }
 
-    fn resolveSurfaces(self: *Render3d, gx: *gfx.Gfx, ents: []EntityDraw) void {
+    fn resolveParts(self: *Render3d, gx: *gfx.Gfx, ents: []EntityDraw) void {
+        for (ents) |*e| {
+            if (e.hidden.len == 0 or e.terrain != no_terrain) continue;
+            const md = &self.frame.models.get(e.asset).model;
+            e.hidden_first = @intCast(self.instance_hidden.items.len);
+            e.hidden_count = @intCast(md.instances.len);
+            for (md.instances) |inst| self.instance_hidden.append(alloc, md.hides(e.hidden, inst.node)) catch @panic("oom");
+        }
         if (gx.headless) return;
         for (ents) |*e| {
             if ((e.surfaces.len == 0 and e.material == no_effect) or e.terrain != no_terrain) continue;
@@ -1476,7 +1490,8 @@ pub const Render3d = struct {
             .shadow => self.stats.shadow_triangles += tris,
             .probe => {},
         };
-        for (asset.model.instances) |inst| {
+        for (asset.model.instances, 0..) |inst, ii| {
+            if (e.hidden_count > 0 and self.instance_hidden.items[e.hidden_first + ii]) continue;
             const mesh = &asset.meshes[inst.mesh];
             if (asset.has_gpu and (mesh.parts[0].ib.id == 0 or (asset.runtime != null and asset.runtime.?.waiting))) continue;
             const mat = e.world.mul(inst.offset);
@@ -1631,7 +1646,7 @@ pub const Render3d = struct {
                 if (mr.gi_mode != .static or !mr.visible or mr.rt.failed or !models.alive(mr.rt.asset) or models.madeByGame(mr.rt.asset)) continue;
                 const effect = if (mr.rt.material != no_effect) mr.rt.material else self.opaque_material;
                 const tint = mr.tint.toLinear();
-                self.gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect, .surfaces = mr.materials, .tint = .{ tint.r, tint.g, tint.b } }) catch @panic("oom");
+                self.gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect, .surfaces = mr.materials, .hidden = mr.hidden_nodes, .tint = .{ tint.r, tint.g, tint.b } }) catch @panic("oom");
             }
         }
         var tit = self.terrains.of(w);
@@ -1780,7 +1795,9 @@ pub const Render3d = struct {
                 if (!self.frame.models.alive(mr.rt.asset)) continue;
                 const asset = self.frame.models.get(mr.rt.asset);
                 const wm = Mat4.compose(g.pos, g.rot, g.scale);
-                var b = asset.model.bounds.transformed(wm);
+                const shown = asset.model.shownBounds(mr.hidden_nodes);
+                if (shown.isEmpty()) continue;
+                var b = shown.transformed(wm);
                 if (asset.skinned()) {
                     const ex = b.extents().scale(0.3);
                     b.min = b.min.sub(ex);
@@ -1798,6 +1815,7 @@ pub const Render3d = struct {
                     .material = mr.rt.material,
                     .blend = mr.rt.blend,
                     .surfaces = mr.materials,
+                    .hidden = mr.hidden_nodes,
                     .id = ent.index,
                     .gen = ent.generation,
                     .world = wm,
@@ -1852,7 +1870,7 @@ pub const Render3d = struct {
                 self.probe_masks.append(alloc, mask) catch @panic("oom");
             }
         }
-        self.resolveSurfaces(gx, self.probe_ents.items);
+        self.resolveParts(gx, self.probe_ents.items);
         for (self.probe_ents.items, self.probe_masks.items) |*e, mask| {
             for (0..captures.len) |k| {
                 if (mask & (@as(u8, 1) << @intCast(k)) != 0) self.addEntity(&self.probe_lists[k], e, .probe, null);
@@ -2189,14 +2207,15 @@ pub const Render3d = struct {
         self.frame.models = loaded.models.table();
         self.gatherGi(w, view);
         self.surface_fx.clearRetainingCapacity();
+        self.instance_hidden.clearRetainingCapacity();
         const total = self.extract(.{ .gfx = gx, .w = w, .buf = &self.ents, .view = view, .alpha = alpha });
         const n_ents = total.drawn;
-        self.resolveSurfaces(gx, self.ents[0..n_ents]);
+        self.resolveParts(gx, self.ents[0..n_ents]);
         self.stats.entities = @intCast(total.all);
         if (self.frame.taa_on) self.trackPoses(self.ents[0..n_ents]);
         if (self.settings.occlusion_culling) self.cullOccluded(self.ents[0..n_ents]);
         const ctx_drawn: u32 = if (ctx) |cw| self.extract(.{ .gfx = gx, .w = cw, .buf = &self.context_ents, .view = view, .alpha = alpha }).drawn else 0;
-        self.resolveSurfaces(gx, self.context_ents[0..ctx_drawn]);
+        self.resolveParts(gx, self.context_ents[0..ctx_drawn]);
 
         self.inst_rows.clearRetainingCapacity();
         self.inst_looks.clearRetainingCapacity();
@@ -2288,10 +2307,13 @@ pub const Render3d = struct {
         if (asset.skinned()) return 0;
         for (asset.model.meshes) |mesh| if (mesh.morph != null) return 0;
         var n: u32 = 0;
-        for (asset.model.instances) |inst| for (asset.meshes[inst.mesh].prims, asset.model.meshes[inst.mesh].primitives) |prim, range| {
-            if (!self.primOccludes(e, prim, range)) continue;
-            n += prim.index_count / 3;
-        };
+        for (asset.model.instances, 0..) |inst, ii| {
+            if (e.hidden_count > 0 and self.instance_hidden.items[e.hidden_first + ii]) continue;
+            for (asset.meshes[inst.mesh].prims, asset.model.meshes[inst.mesh].primitives) |prim, range| {
+                if (!self.primOccludes(e, prim, range)) continue;
+                n += prim.index_count / 3;
+            }
+        }
         return n;
     }
 
@@ -2303,7 +2325,8 @@ pub const Render3d = struct {
     fn rasteriseOccluder(self: *Render3d, e: *const EntityDraw, vp: Mat4) void {
         const asset = self.frame.models.get(e.asset);
         const occ = &self.occlusion;
-        for (asset.model.instances) |inst| {
+        for (asset.model.instances, 0..) |inst, ii| {
+            if (e.hidden_count > 0 and self.instance_hidden.items[e.hidden_first + ii]) continue;
             const mesh = &asset.model.meshes[inst.mesh];
             const mvp = vp.mul(e.world.mul(inst.offset));
             self.occ_clip.resize(alloc, mesh.vertices.len) catch @panic("oom");
@@ -4595,6 +4618,7 @@ pub const Render3d = struct {
         self.extract_order.deinit(alloc);
         if (self.ents.len > 0) alloc.free(self.ents);
         self.surface_fx.deinit(alloc);
+        self.instance_hidden.deinit(alloc);
         if (self.context_ents.len > 0) alloc.free(self.context_ents);
     }
 };

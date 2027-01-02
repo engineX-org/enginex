@@ -100,6 +100,12 @@ pub const checks = [_]Check{
         .about = "Rendered check of a material per surface of a model: two surfaces with their own materials, a surface that keeps the entity's material, no new draw or pipeline for another model with the same materials, and setUniform on a surface's material (window and GPU)",
     },
     .{
+        .name = "hiddennodes",
+        .scene = "scenes/hiddennodes.scene",
+        .features = &.{"sdfgi"},
+        .about = "Rendered check of hidden nodes: a model with two of its nodes hidden draws without them and without their children, SDFGI leaves out the light of a hidden glowing node, and the nodes come back at run time with no new draw or pipeline (window and GPU)",
+    },
+    .{
         .name = "water",
         .scene = "scenes/water.scene",
         .graph = "water.zon",
