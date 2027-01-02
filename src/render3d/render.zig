@@ -1405,7 +1405,7 @@ pub const Render3d = struct {
         };
         for (asset.model.instances) |inst| {
             const mesh = &asset.meshes[inst.mesh];
-            if (asset.has_gpu and mesh.ib.id == 0) continue;
+            if (asset.has_gpu and (mesh.ib.id == 0 or (asset.runtime != null and asset.runtime.?.waiting))) continue;
             const mat = e.world.mul(inst.offset);
             const skinned = asset.model.meshes[inst.mesh].skinned();
             const job: u32 = if (asset.model.meshes[inst.mesh].morph != null) self.morphJob(e, @intCast(inst.mesh)) else no_morph;
@@ -1757,7 +1757,7 @@ pub const Render3d = struct {
                 if (mask == 0 and !cast) continue;
                 const level = en.levelOf(eye, b);
                 self.probe_ents.append(alloc, .{
-                    .asset = en.model,
+                    .asset = en.pages.items[ch.page].model,
                     .material = no_effect,
                     .id = en.entity.index,
                     .gen = en.entity.generation,
@@ -1772,7 +1772,7 @@ pub const Render3d = struct {
                     .lod = level,
                     .shadow_lod = level,
                     .terrain = t.index,
-                    .first_vertex = ch.first_vertex,
+                    .first_vertex = ch.page_vertex,
                 }) catch @panic("oom");
                 self.probe_masks.append(alloc, mask) catch @panic("oom");
             }
@@ -2023,7 +2023,7 @@ pub const Render3d = struct {
                 if (n >= o.buf.len) return n;
                 const level = en.levelOf(o.eye, b);
                 o.buf[n] = .{
-                    .asset = en.model,
+                    .asset = en.pages.items[ch.page].model,
                     .material = no_effect,
                     .id = en.entity.index,
                     .gen = en.entity.generation,
@@ -2038,7 +2038,7 @@ pub const Render3d = struct {
                     .lod = level,
                     .shadow_lod = level,
                     .terrain = t.index,
-                    .first_vertex = ch.first_vertex,
+                    .first_vertex = ch.page_vertex,
                 };
                 n += 1;
             }
