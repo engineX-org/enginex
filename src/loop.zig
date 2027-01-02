@@ -232,7 +232,7 @@ const Loop = struct {
         const times = &game.run.startup;
         startup.Mark.begin(times, "window to init_cb").endAt(lp.run_start);
         const m_gfx = startup.Mark.begin(times, "gfx.init");
-        gx.setup(.{ .graph = cfg.render_graph, .buffer_pool_size = cfg.buffer_pool_size, .image_pool_size = cfg.image_pool_size, .view_pool_size = cfg.view_pool_size });
+        gx.setup(.{ .graph = cfg.render_graph, .buffer_pool_size = cfg.buffer_pool_size, .image_pool_size = cfg.image_pool_size, .view_pool_size = cfg.view_pool_size, .uniform_buffer_size = cfg.uniform_buffer_size });
         game.run.assets.device = true;
         if (comptime build_options.editor) {
             game.run.assets.hot.app = game.run.app_name;

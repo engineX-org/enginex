@@ -1,0 +1,36 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "check camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1100, 0 }, .rot_deg = .{ -90, 0, 0 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 3000, .priority = 10 },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .zenith = "6e8bb3", .horizon = "8ea3bd", .ground = "3a3d44", .sun_size_deg = 0 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 30, 0 }, .rot_deg = .{ -60, -90, 0 } },
+                .DirectionalLight3D = .{ .color = "fff1dc", .intensity = 2, .shadow_distance = 3000 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "terrain",
+            .components = .{
+                .Transform3D = .{},
+                .Terrain3D = .{ .resolution = 4097, .size = .{ 1024, 1024 }, .layers = .{ .{ .albedo = "", .normal = "", .color = "e05040", .tile = 4, .roughness = 0.9 } } },
+            },
+        },
+    },
+}

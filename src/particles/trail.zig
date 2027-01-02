@@ -48,6 +48,9 @@ pub const History = struct {
     tex: sg.View,
     store: sg.View,
     pipes: *const simm.Pipes,
+    uniforms: *gfx.Uniforms,
+    /// The clear did not fit the frame's uniforms; the next record clears first.
+    uncleared: bool = false,
 
     pub fn init(gx: *gfx.Gfx, amount: u32, points: u32) History {
         const texels = @as(u64, amount) * points;
@@ -66,6 +69,7 @@ pub const History = struct {
             .tex = sg.makeView(.{ .texture = .{ .image = img } }),
             .store = sg.makeView(.{ .storage_image = .{ .image = img } }),
             .pipes = pipes,
+            .uniforms = &gx.uniforms,
         };
         h.clear();
         return h;
@@ -88,13 +92,16 @@ pub const History = struct {
         sg.applyBindings(bind);
         var p = std.mem.zeroes(shd.PtClearParams);
         p.size = .{ @floatFromInt(width), @floatFromInt(h.height), 0, 0 };
-        sg.applyUniforms(shd.UB_pt_clear_params, sg.asRange(&p));
-        sg.dispatch(@intCast((width + 7) / 8), @intCast((h.height + 7) / 8), 1);
+        h.uniforms.apply(.{ .slot = shd.UB_pt_clear_params, .data = sg.asRange(&p) });
+        h.uncleared = !h.uniforms.drawable();
+        if (!h.uncleared) sg.dispatch(@intCast((width + 7) / 8), @intCast((h.height + 7) / 8), 1);
         sg.endPass();
     }
 
     /// Takes the positions of the particles of `s` as they are after the step that ended at clock `t`.
     pub fn record(h: *History, s: *const simm.Sim, t: f32) void {
+        if (h.uncleared) h.clear();
+        if (h.uncleared) return;
         const slot = h.count % h.points;
         h.count += 1;
         sg.beginPass(.{ .compute = true });
@@ -107,8 +114,8 @@ pub const History = struct {
         var p = std.mem.zeroes(shd.PtParams);
         p.p0 = .{ @floatFromInt(h.amount), @floatFromInt(slot), t, @floatFromInt(h.points) };
         p.ip = .{ @intCast(simm.state_width), @intCast(width), 0, 0 };
-        sg.applyUniforms(shd.UB_pt_params, sg.asRange(&p));
-        sg.dispatch(@intCast((h.amount + 63) / 64), 1, 1);
+        h.uniforms.apply(.{ .slot = shd.UB_pt_params, .data = sg.asRange(&p) });
+        if (h.uniforms.drawable()) sg.dispatch(@intCast((h.amount + 63) / 64), 1, 1);
         sg.endPass();
     }
 

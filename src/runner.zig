@@ -208,6 +208,10 @@ pub const Options = struct {
     /// The most GPU views the run holds at once. A model that does not fit, past `render3d.assets.PoolNeed.reserve`,
     /// is reported once, with the pool and its size, and draws nothing.
     view_pool_size: u32 = gfx.default_view_pool_size,
+    /// Bytes of uniforms the draws of a frame hold, the editor's Scene and Game views together. The draws whose
+    /// number grows with the content and do not fit are skipped, and the first frame that overflows logs one error
+    /// with the bytes they needed (see "Uniform buffer" in the render graph manual).
+    uniform_buffer_size: u32 = gfx.default_uniform_buffer_size,
     audio: bool = true,
     high_dpi: bool = true,
     loading_frame: bool = false,
@@ -1078,6 +1082,7 @@ fn Runner(G: type) type {
                 .buffer_pool_size = o.buffer_pool_size,
                 .image_pool_size = o.image_pool_size,
                 .view_pool_size = o.view_pool_size,
+                .uniform_buffer_size = o.uniform_buffer_size,
                 .render_graph = .{ .name = graph, .embedded = embedded, .materials = r.materials, .path = path },
             };
             if (@hasDecl(G, "configure")) {

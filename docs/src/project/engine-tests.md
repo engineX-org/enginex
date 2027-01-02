@@ -96,6 +96,7 @@ request.
 | `test-checks3d-editoraa` | Editor check that the Render Graph panel preview follows the FXAA switch (window and GPU) |
 | `test-checks3d-editortaa` | Editor check of temporal antialiasing in the Scene view (window and GPU) |
 | `test-checks3d-editorterrainlarge` | Editor check of a terrain of 4097 x 4097 samples in the Scene and the Game view at once (window and GPU) |
+| `test-checks3d-editorterrainuniforms` | Editor check of a terrain of 4097 x 4097 samples seen whole in the Scene and the Game view at once: no frame overflows the uniform buffer (window and GPU) |
 | `test-checks3d-editorunlit` | Editor check that the Unlit switch shows the base colours of a dark scene in the Scene view only (window and GPU) |
 | `test-checks3d-env` | Rendered check of the sky, ambient light and reflections (window and GPU) |
 | `test-checks3d-exposure` | Rendered check of exposure, auto exposure and the tonemap curves (window and GPU) |
@@ -139,6 +140,7 @@ request.
 | `test-checks3d-terrainlarge` | Rendered check of a terrain of 4097 x 4097 samples: its models load over a few frames within what a frame uploads and the corner shows, and in a buffer pool too small for it one error names its size and the game goes on (window and GPU) |
 | `test-checks3d-terrainmotion` | Rendered check of Terrain3D in the velocity of TAA: a camera that backs away sees the vertices that slide between levels of detail move (window and GPU) |
 | `test-checks3d-terrainssr` | Rendered check of Terrain3D in the ssr stage: a mirror shows the crest of a terrain where its vertices have slid between levels of detail (window and GPU) |
+| `test-checks3d-terrainuniforms` | Rendered check of a terrain of 4097 x 4097 samples seen whole: every stage fits the uniform buffer with under a byte per chunk, and a frame that does not fit, through terrains or through particles, logs one error and goes on (window and GPU) |
 | `test-checks3d-textures` | Rendered check of the textures of a material: a sampler per texture, sRGB, HDR, mips and the environment's sky (window and GPU) |
 | `test-checks3d-tintgi` | Rendered check of a Mesh3D's tint in SDFGI: a wall tinted red bounces red light onto the floor before it (window and GPU) |
 | `test-checks3d-tintmask` | Rendered check of a Mesh3D's tint alpha on a masked material: below the cutoff the mesh is gone from the colour and from the velocity of TAA alike (window and GPU) |

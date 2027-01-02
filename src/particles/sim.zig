@@ -53,6 +53,9 @@ pub const Sim = struct {
     height: u32,
     gpu: Gpu,
     pipes: *const Pipes,
+    uniforms: *gfx.Uniforms,
+    /// The sets whose clear did not fit the frame's uniforms; the next step clears them first.
+    uncleared: [2]bool = .{ false, false },
 
     pub fn init(gx: *gfx.Gfx, amount_: u32) Sim {
         const amount = @min(@max(amount_, 1), max_amount);
@@ -65,7 +68,7 @@ pub const Sim = struct {
             g.tex[set][k] = sg.makeView(.{ .texture = .{ .image = img } });
             g.store[set][k] = sg.makeView(.{ .storage_image = .{ .image = img } });
         };
-        var s: Sim = .{ .amount = amount, .height = h, .gpu = g, .pipes = &gx.particle_pipes };
+        var s: Sim = .{ .amount = amount, .height = h, .gpu = g, .pipes = &gx.particle_pipes, .uniforms = &gx.uniforms };
         // Vulkan: every image is written before it is sampled.
         s.clearSet(0);
         s.clearSet(1);
@@ -92,8 +95,9 @@ pub const Sim = struct {
         sg.applyBindings(bind);
         var p = std.mem.zeroes(shd.PsClearParams);
         p.size = .{ @floatFromInt(state_width), @floatFromInt(s.height), 0, 0 };
-        sg.applyUniforms(shd.UB_ps_clear_params, sg.asRange(&p));
-        sg.dispatch(@intCast((state_width + 7) / 8), @intCast((s.height + 7) / 8), 1);
+        s.uniforms.apply(.{ .slot = shd.UB_ps_clear_params, .data = sg.asRange(&p) });
+        s.uncleared[set] = !s.uniforms.drawable();
+        if (!s.uncleared[set]) sg.dispatch(@intCast((state_width + 7) / 8), @intCast((s.height + 7) / 8), 1);
         sg.endPass();
     }
 
@@ -104,6 +108,8 @@ pub const Sim = struct {
 
     /// Runs one step. The `StepParams` carries `amount` of the emitter, which `create` may have cut.
     pub fn step(s: *Sim, p: *proc.StepParams) void {
+        for (0..2) |set| if (s.uncleared[set]) s.clearSet(@intCast(set));
+        if (s.uncleared[0] or s.uncleared[1]) return;
         p.p0[0] = @floatFromInt(s.amount);
         const g = &s.gpu;
         const src = g.cur;
@@ -119,11 +125,12 @@ pub const Sim = struct {
         bind.views[shd.VIEW_out_c] = g.store[dst][2];
         bind.samplers[shd.SMP_fetch_smp] = s.pipes.fetch;
         sg.applyBindings(bind);
-        sg.applyUniforms(shd.UB_ps_params, sg.asRange(p.mainBytes()));
-        sg.applyUniforms(shd.UB_ps_colliders, sg.asRange(p.colliderBytes()));
-        sg.dispatch(@intCast((s.amount + 63) / 64), 1, 1);
+        s.uniforms.apply(.{ .slot = shd.UB_ps_params, .data = sg.asRange(p.mainBytes()) });
+        s.uniforms.apply(.{ .slot = shd.UB_ps_colliders, .data = sg.asRange(p.colliderBytes()) });
+        const fits = s.uniforms.drawable();
+        if (fits) sg.dispatch(@intCast((s.amount + 63) / 64), 1, 1);
         sg.endPass();
-        g.cur = dst;
+        if (fits) g.cur = dst;
     }
 
     /// The three textures (position and age, velocity and cycle, life and random numbers) the draw reads.

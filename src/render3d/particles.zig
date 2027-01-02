@@ -268,15 +268,17 @@ const Emitter = struct {
             bind.samplers[shd.SMP_depth_smp] = s.pipes.fetch;
         }
         sg.applyBindings(bind);
-        sg.applyUniforms(shd.UB_pd_vs, sg.asRange(&vs));
+        const u = &o.view.gfx.uniforms;
+        u.apply(.{ .slot = shd.UB_pd_vs, .data = sg.asRange(&vs) });
         if (o.velocity) {
             var vv = std.mem.zeroes(shd.PdVel);
             vv.cur_vp = o.view.cur_vp.m;
             vv.prev_vp = o.view.prev_vp.m;
             vv.move = .{ @max(o.view.gfx.frame_dt, 0) * @max(p.speed_scale, 0), 0, 0, 0 };
-            sg.applyUniforms(shd.UB_pd_vel, sg.asRange(&vv));
+            u.apply(.{ .slot = shd.UB_pd_vel, .data = sg.asRange(&vv) });
         }
-        sg.applyUniforms(shd.UB_pd_fs, sg.asRange(&fs));
+        u.apply(.{ .slot = shd.UB_pd_fs, .data = sg.asRange(&fs) });
+        if (!u.drawable()) return;
         sg.draw(0, 6, @intCast(s.amount));
     }
 

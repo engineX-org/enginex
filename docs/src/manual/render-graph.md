@@ -142,3 +142,36 @@ allocated per frame. Targets with the same size and format share an image when
 their lifetimes do not overlap. Steps that draw into the same targets without
 clearing share one GPU pass. Each pass has a profiler zone named
 `gfx.<pass name>`.
+
+## Uniform buffer
+
+The draws of a frame write their uniforms into one buffer of
+`app.Options.uniform_buffer_size` bytes, 4 MB by default. In the editor the
+Scene and the Game view share it. On Metal and Vulkan each block takes at least
+256 bytes. OpenGL and Direct3D 11 have no such buffer and skip nothing.
+
+The draws whose number grows with the content may fill seven eighths of the
+buffer. The fixed passes, such as the post effects, and the editor's interface
+use the rest. The chunks of one terrain share one set of blocks, so a large
+terrain costs no more than a small one.
+
+When the counted draws of a frame need more than their share, every counted
+draw and dispatch after the first block that does not fit is skipped for that
+frame, in the order the passes run. The first frame of an overflow logs one
+error with the bytes the draws needed and the size of the buffer. A frame that
+fits again shows everything.
+
+| Counted draw                        | What a skipped one leaves                                                               |
+| ----------------------------------- | --------------------------------------------------------------------------------------- |
+| 3D mesh and terrain chunk           | Missing from the stage: its shadow, its depth, its colour, its motion or its reflection |
+| Skinning and morph dispatch         | The mesh keeps the pose it had when the dispatch last ran                               |
+| 3D and 2D particle simulation step  | The particles stand still for the frame                                                 |
+| 3D and 2D particle draw             | The emitter's particles are missing from the frame                                      |
+| Particle trail record and draw      | The trail misses a point, or is missing from the frame                                  |
+| `Trail3D` ribbon                    | The ribbon is missing from the frame                                                    |
+| Sprite batch, 2D mesh and 2D effect | Missing from the canvas                                                                 |
+| 2D light                            | The light adds nothing to the frame                                                     |
+
+A custom draw (`gfx.Custom`) applies its uniforms with
+`env.gfx.uniforms.apply` and skips its draw when `env.gfx.uniforms.drawable()`
+is false.

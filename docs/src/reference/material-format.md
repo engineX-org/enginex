@@ -153,7 +153,7 @@ refused with the figure and where it comes from:
 | OpenGL      | The blocks of a stage, the engine's `sys_*` ones included, share its uniform components: the vertex stage has what the device reports, the fragment stage the 4096 bytes OpenGL 4.1 guarantees (3584 on OpenGL ES), as sokol reports no figure of the device for it. |
 | Vulkan      | A block holds the device's `maxUniformBufferRange`, at most 65536 bytes, the most sokol writes at once.                                                                                     |
 | Direct3D 11 | A block holds 65536 bytes, a constant buffer.                                                                                                                                               |
-| Metal       | A block holds sokol's uniform buffer of a frame, 4 MB.                                                                                                                                      |
+| Metal       | A block holds sokol's uniform buffer of a frame, `app.Options.uniform_buffer_size` bytes, 4 MB by default.                                                                                  |
 
 A headless run has no device and checks none.
 
