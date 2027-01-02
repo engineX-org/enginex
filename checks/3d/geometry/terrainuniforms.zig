@@ -48,7 +48,7 @@ fn loaded(gx: *gfx.Gfx) bool {
     const entries = gx.r3d.terrains.entries.items;
     if (entries.len == 0 or entries[0].pages.items.len == 0) return false;
     for (entries[0].pages.items) |pg| {
-        if (!gx.r3d.frame.models.alive(pg.model) or gx.r3d.frame.models.get(pg.model).meshes[0].ib.id == 0) return false;
+        if (!gx.r3d.frame.models.alive(pg.model) or gx.r3d.frame.models.get(pg.model).meshes[0].parts[0].ib.id == 0) return false;
     }
     return true;
 }

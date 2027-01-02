@@ -239,6 +239,16 @@ int gpu_vk_max_uniform_buffer_range(void) {
     return props.limits.maxUniformBufferRange > 0x7fffffff ? 0x7fffffff : (int)props.limits.maxUniformBufferRange;
 }
 
+void gpu_vk_buffer_limits(uint64_t* buffer, uint64_t* storage) {
+    if (!g_phys) return;
+    VkPhysicalDeviceMaintenance4Properties m4 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES };
+    VkPhysicalDeviceMaintenance3Properties m3 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES, .pNext = &m4 };
+    VkPhysicalDeviceProperties2 props = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &m3 };
+    vkGetPhysicalDeviceProperties2(g_phys, &props);
+    *buffer = m3.maxMemoryAllocationSize < m4.maxBufferSize ? m3.maxMemoryAllocationSize : m4.maxBufferSize;
+    *storage = props.properties.limits.maxStorageBufferRange;
+}
+
 int gpu_vk_max_samples(void) {
     if (!g_phys) return 4;
     VkPhysicalDeviceProperties props;

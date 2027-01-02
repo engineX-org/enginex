@@ -14,6 +14,8 @@
   node_unscaled.gltf  the same bar with the mesh node at scale 1, which draws it 0.03 m long.
   many_meshes.gltf  160 cubes of 0.3 m on a grid of 16 x 10, 0.5 m apart in x and y, each its own mesh on its own
       node: 320 GPU buffers, more than the 128 of sokol's default pool.
+  split_mesh.gltf  one mesh, 'boxes', of four primitives: boxes of 0.8 m, red, green, blue and red, centred at x = -3,
+      -1, 1 and 3, from y = 0 to 0.8. Each primitive has 24 vertices of its own.
 
 Python standard library only; the files are the same on every run.
 
@@ -165,6 +167,23 @@ def many_meshes(path):
     g.write(path, doc)
 
 
+def split_mesh(path):
+    g = Gltf()
+    prims = []
+    for k, x in enumerate((-3, -1, 1, 3)):
+        p, n, i, _ = g.box((x - 0.4, 0, -0.4), (x + 0.4, 0.8, 0.4))
+        prims.append({"attributes": {"POSITION": p, "NORMAL": n}, "indices": i, "material": k})
+    doc = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "boxes", "mesh": 0}],
+        "meshes": [{"name": "boxes", "primitives": prims}],
+        "materials": [material((0.9, 0.1, 0.1)), material((0.1, 0.9, 0.1)), material((0.1, 0.1, 0.9)), material((0.9, 0.1, 0.1))],
+    }
+    g.write(path, doc)
+
+
 def main():
     out = sys.argv[1]
     scene_child(os.path.join(out, "scene_child.gltf"), [1, 0, 2])
@@ -173,8 +192,9 @@ def main():
     node_scale(os.path.join(out, "node_scaled.gltf"), 100)
     node_scale(os.path.join(out, "node_unscaled.gltf"), 1)
     many_meshes(os.path.join(out, "many_meshes.gltf"))
+    split_mesh(os.path.join(out, "split_mesh.gltf"))
     if os.environ.get("ENGINEX_VERBOSITY") == "debug":
-        print("make_model_limits: wrote 6 files to " + out)
+        print("make_model_limits: wrote 7 files to " + out)
 
 
 if __name__ == "__main__":

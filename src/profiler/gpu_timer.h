@@ -21,6 +21,9 @@ void gpu_vk_init(const void* instance, const void* phys, const void* device, con
 void gpu_vk_shutdown(void);
 // The device's maxUniformBufferRange in bytes, 0 before `gpu_vk_init`.
 int gpu_vk_max_uniform_buffer_range(void);
+// The largest buffer the device makes, the least of maxMemoryAllocationSize and maxBufferSize, and its
+// maxStorageBufferRange, in bytes. Leaves both alone before `gpu_vk_init`.
+void gpu_vk_buffer_limits(uint64_t* buffer, uint64_t* storage);
 // The largest sample count both colour and depth framebuffers support (1, 2, 4 or 8).
 int gpu_vk_max_samples(void);
 int gpu_vk_read_swapchain_rgba8(const void* image, const void* render_finished, int w, int h, int bgra, uint8_t* out);
@@ -36,3 +39,5 @@ void gpu_frame_driver_start(const void* window);
 // Metal (gpu_timer_macos.m): whether the device renders to textures with `n` samples. `device` is
 // sg_mtl_device().
 int gpu_mtl_supports_samples(const void* device, int n);
+// Metal: the device's maxBufferLength in bytes, 0 for no device.
+uint64_t gpu_mtl_max_buffer_length(const void* device);

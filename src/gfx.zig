@@ -3202,7 +3202,53 @@ pub const default_buffer_pool_size: u32 = 4096;
 pub const default_image_pool_size: u32 = 4096;
 pub const default_view_pool_size: u32 = 8192;
 extern fn gpu_vk_max_uniform_buffer_range() c_int;
+extern fn gpu_vk_buffer_limits(buffer: *u64, storage: *u64) void;
+extern fn gpu_mtl_max_buffer_length(device: ?*const anyopaque) u64;
 extern "c" fn glGetIntegerv(pname: c_uint, data: *c_int) void;
+
+/// The largest GPU buffer the device makes, and the largest it binds as a storage buffer, in bytes. Both are at most
+/// the largest size sokol takes, `maxInt(i32)`.
+pub const BufferLimits = struct { buffer: usize, storage: usize };
+
+/// The buffer limits of the running device. Metal gives `maxBufferLength` for both. Vulkan gives the least of
+/// `maxMemoryAllocationSize` and `maxBufferSize`, and `maxStorageBufferRange`; a build without the Vulkan headers
+/// takes the least values the specification allows, 1 GiB and 128 MiB. Direct3D 11 takes 128 MiB, the resource size
+/// every device holds (`D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM`). OpenGL gives
+/// `GL_MAX_SHADER_STORAGE_BLOCK_SIZE` for storage in a build that links it, else 128 MiB.
+pub fn bufferLimits() BufferLimits {
+    const os = @import("builtin").os.tag;
+    const sokol_max: usize = std.math.maxInt(i32);
+    var buffer: u64 = sokol_max;
+    var storage: u64 = sokol_max;
+    switch (sg.queryBackend()) {
+        .METAL_MACOS, .METAL_IOS, .METAL_SIMULATOR => if (comptime os == .macos) {
+            const n = gpu_mtl_max_buffer_length(sg.mtlDevice());
+            if (n > 0) {
+                buffer = n;
+                storage = n;
+            }
+        },
+        .VULKAN => {
+            buffer = 1 << 30;
+            storage = 128 << 20;
+            if (build_options.vk_native) gpu_vk_buffer_limits(&buffer, &storage);
+        },
+        .D3D11 => {
+            buffer = 128 << 20;
+            storage = buffer;
+        },
+        .GLCORE, .GLES3 => {
+            storage = 128 << 20;
+            if (comptime gl_capture) {
+                var v: c_int = 0;
+                glGetIntegerv(0x90DE, &v); // GL_MAX_SHADER_STORAGE_BLOCK_SIZE
+                if (v > 0) storage = @intCast(v);
+            }
+        },
+        else => {},
+    }
+    return .{ .buffer = @intCast(@min(buffer, sokol_max)), .storage = @intCast(@min(storage, buffer, sokol_max)) };
+}
 
 fn queryMaxSamples() u8 {
     const os = @import("builtin").os.tag;

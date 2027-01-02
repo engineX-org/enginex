@@ -44,7 +44,7 @@ fn uploaded(gx: *gfx.Gfx) [2]usize {
     var n: usize = 0;
     for (entries[0].pages.items) |pg| {
         if (!gx.r3d.frame.models.alive(pg.model)) continue;
-        if (gx.r3d.frame.models.get(pg.model).meshes[0].ib.id != 0) n += 1;
+        if (gx.r3d.frame.models.get(pg.model).meshes[0].parts[0].ib.id != 0) n += 1;
     }
     return .{ n, entries[0].pages.items.len };
 }
