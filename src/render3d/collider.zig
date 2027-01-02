@@ -23,7 +23,10 @@ const Vec3 = m3.Vec3;
 const alloc = fileio.uncounted;
 
 pub const Mode = enum {
-    /// The convex hull of all vertices: cheap, fills hollows. Boulders, pillars, crates.
+    /// The convex hull of all vertices: cheap, fills hollows. Boulders, pillars, crates. On `builtin:sphere`,
+    /// `builtin:capsule` and `builtin:cylinder` it is the exact round shape instead: a sphere, a capsule or a cylinder
+    /// of the mesh's size, scaled with the entity. A scale that would stretch the round part out of a circle, such as a
+    /// sphere scaled more along x than along y, or a capsule scaled shorter than its two caps, gives the hull.
     hull,
     /// The triangles themselves, for static bodies: arches, trees with roots, anything you walk through.
     mesh,
@@ -37,7 +40,7 @@ pub const Mode = enum {
 pub fn ModelCollider(Layer: type) type {
     return struct {
         pub const scene_name = "ModelCollider";
-        pub const scene_hints = .{ .source = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } } };
+        pub const scene_hints = .{ .source = .{ .asset = .model, .ext = .{ ".glb", ".gltf" } } };
         source: []const u8 = "",
         mode: Mode = .hull,
         layer: Layer,
@@ -78,7 +81,8 @@ fn q(v: f32) i32 {
 }
 
 /// The collider shape and offset for the model `source` at `scale`, without the nodes `hidden` names (as
-/// `Mesh3D.hidden_nodes`). Registers a physics mesh the first time. Null when the model cannot be loaded.
+/// `Mesh3D.hidden_nodes`). Registers a physics mesh the first time, but for the round builtin meshes that `Mode.hull`
+/// makes exact. Null when the model cannot be loaded.
 pub fn shapeFor(w: *ecs.World, o: struct { source: []const u8, mode: Mode, scale: Vec3, hidden: []const []const u8 = &.{} }) ?struct { shape: p3.Shape, offset: Vec3 } {
     const source = o.source;
     const mode = o.mode;
@@ -92,6 +96,7 @@ pub fn shapeFor(w: *ecs.World, o: struct { source: []const u8, mode: Mode, scale
         const e = b.extents().mul(scale);
         return .{ .shape = .{ .box = .{ .x = @abs(e.x), .y = @abs(e.y), .z = @abs(e.z) } }, .offset = c };
     }
+    if (mode == .hull and !md.hides(o.hidden, 0)) if (roundShape(source, scale)) |round| return .{ .shape = round, .offset = Vec3.v(0, 0.5 * scale.y, 0) };
     if (w.resource(Cache) == null) w.insertResource(Cache{});
     const cache = w.resource(Cache).?;
     var hash = std.hash.Wyhash.init(0);
@@ -129,6 +134,21 @@ pub fn shapeFor(w: *ecs.World, o: struct { source: []const u8, mode: Mode, scale
     cache.keys.append(alloc, .{ .source = alloc.dupe(u8, source) catch return null, .mode = mode, .sx = key.sx, .sy = key.sy, .sz = key.sz, .hidden = key.hidden }) catch return null;
     cache.ids.append(alloc, id) catch return null;
     return .{ .shape = if (mode == .hull) .{ .convex_hull = id } else .{ .mesh = id }, .offset = .{} };
+}
+
+fn roundShape(source: []const u8, scale: Vec3) ?p3.Shape {
+    if (!std.mem.startsWith(u8, source, "builtin:")) return null;
+    const kind = std.meta.stringToEnum(model_mod.Builtin, source["builtin:".len..]) orelse return null;
+    const across = @abs(scale.x);
+    const tall = @abs(scale.y);
+    const round = @abs(across - @abs(scale.z)) <= 1e-4 * across;
+    if (!round or across == 0) return null;
+    return switch (kind) {
+        .sphere => if (@abs(across - tall) <= 1e-4 * across) .{ .sphere = 0.5 * across } else null,
+        .cylinder => .{ .cylinder = .{ .half_height = 0.5 * tall, .radius = 0.5 * across } },
+        .capsule => if (tall >= 0.5 * across) .{ .capsule = .{ .half_height = 0.5 * tall - 0.25 * across, .radius = 0.25 * across } } else null,
+        .cube, .plane, .quad, .ground => null,
+    };
 }
 
 /// Registers the system that turns `ModelCollider(Layer)` into a static body and collider, in

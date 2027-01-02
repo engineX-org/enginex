@@ -87,6 +87,7 @@ request.
 | `test-checks3d` | Every rendered check of checks/3d (window and GPU) |
 | `test-checks3d-aa` | Rendered check of MSAA and FXAA (window and GPU) |
 | `test-checks3d-anim` | Headless checks of tweens, timelines, animation graphs, animation level of detail and joint attachments on a plain world |
+| `test-checks3d-builtins` | Rendered check of the builtin meshes: each one's silhouette, lit from above with and without a normal map, with no step across the seam of its texture and no dark pole (window and GPU) |
 | `test-checks3d-debugdraw` | Rendered check of debug drawing (window and GPU) |
 | `test-checks3d-decal` | Rendered check of decals (window and GPU) |
 | `test-checks3d-depthresolve` | Rendered check of the depth resolve: a fullscreen pass reads a multisampled depth, resolved to the farthest or the nearest sample of each pixel, beside the resolved colour, and the edge pixels agree with it (window and GPU) |

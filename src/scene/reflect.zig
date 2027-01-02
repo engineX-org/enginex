@@ -37,7 +37,7 @@
 //!         .next_level = .{ .asset = .scene },          // a scene or prefab below the source folder
 //!         .state = .{ .hidden = true },                // saved, never listed by the editor
 //!         .joint = .{ .pick = .{ .joint = .{ .model_of = "target" } } }, // picked from a list (`Pick`)
-//!         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
+//!         .mesh = .{ .asset = .model, .ext = .{ ".glb", ".gltf" } },
 //!         .light_mask = .{ .bits = "light2d" },            // a checkbox per named bit (`pick.Table.nameBits`)
 //!         .camera_mask = .{ .layers_of = "Collider3D" },   // a checkbox per layer of the game's collider type
 //!         .specular_color = .{ .group = "Lighting" },      // fields in a row with one group sit under a closed header
@@ -60,8 +60,9 @@ pub const Entity = ecs.Entity;
 /// What a string field names. `data` is a data file (`data.zig`) that the editor can open in place.
 /// What a file field names. `.scene` is a scene or prefab file below the game's source folder, and `.material` a
 /// `.material` file below the render graph's folder, by its path from that folder; every other kind is a file below
-/// the asset root.
-pub const AssetKind = enum { texture, sound, font, data, other, panorama, scene, material };
+/// the asset root. `.model` is a model file below the asset root or one of the engine's `builtin:` meshes, which the
+/// picker lists first.
+pub const AssetKind = enum { texture, sound, font, data, other, panorama, scene, material, model };
 
 /// How a field is shown and edited.
 pub const Kind = enum { bool, int, float, @"enum", vec2, vec3, quat, color, rect, entity, string, array, slice, list, optional, @"struct", @"union", void, dynamic };

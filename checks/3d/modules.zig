@@ -1,5 +1,6 @@
 pub const aa = @import("aa/aa.zig");
 pub const animlodbench = @import("animation/animlodbench.zig");
+pub const builtins = @import("geometry/builtins.zig");
 pub const debugdraw = @import("geometry/debugdraw.zig");
 pub const decal = @import("geometry/decal.zig");
 pub const depthresolve = @import("aa/depthresolve.zig");

@@ -918,6 +918,17 @@ pub fn mainMenu(e: *Editor) void {
         e.navigation.menuItem(e);
         c.igEndMenu();
     }
+    if (Assets.builtin_meshes.len > 0 and e.beginMenu("Add")) {
+        const in3d = profile.has3d and e.is3d;
+        for (Assets.builtin_meshes) |name| {
+            var lb: [32]u8 = undefined;
+            const label = ig.labelf(&lb, "{s}", .{name["builtin:".len..]});
+            lb[0] = std.ascii.toUpper(lb[0]);
+            if (e.menuItem(.{ .label = label, .enabled = d.editable() and in3d })) e.addModel(name);
+            if (c.igIsItemHovered(c.ImGuiHoveredFlags_AllowWhenDisabled)) c.igSetTooltip(if (in3d) "Adds an entity with a Mesh3D of this builtin mesh where the Scene view looks" else "A 2D scene takes no model. Open a 3D scene to add it.");
+        }
+        c.igEndMenu();
+    }
     if (e.beginMenu("View")) {
         // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
         _ = c.igMenuItemBoolPtr("Grid", null, &e.show_grid, true);

@@ -70,11 +70,12 @@ graph's `opaque_pass` or `transparent_pass`. A material whose `blend` is not
 
 `base_color`, `metallic`, `roughness` and `normal_scale` multiply the factors
 of the mesh's own glTF material. `emissive` is added to the file's. The glTF
-file's textures stay. The engine's meshes `builtin:cube` and `builtin:ground`
-have the neutral factors of glTF, so a material on one of them means what it
-says: `metallic` 1 is metal, and `emissive` glows without a texture. Without a
-material, `builtin:cube` draws as a grey cube and `builtin:ground` as a stone
-floor.
+file's textures stay. The engine's
+[built-in meshes](3d/models.md#built-in-meshes), such as `builtin:cube` and
+`builtin:ground`, have the neutral factors of glTF, so a material on one of
+them means what it says: `metallic` 1 is metal, and `emissive` glows without a
+texture. Without a material, `builtin:ground` draws as a stone floor and the
+others draw grey.
 
 A game changes a parameter of a material while it runs with
 `ctx.gfx.uniform("<material path>.<parameter>")` and `ctx.gfx.setUniform`, as

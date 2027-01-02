@@ -1501,10 +1501,10 @@ pub const Doc = struct {
         return r;
     }
 
-    /// A new entity named after the model file `mesh` (a path below the asset folder), with a
-    /// `Transform3D` at world position `at` and a `Mesh3D` that draws the file, as one undo step. In
-    /// a prefab tab it is a new node, like `createEntity`. `error.LacksComponent` when the game
-    /// registers no `Mesh3D` or no `Transform3D`.
+    /// A new entity named after the model file `mesh` (a path below the asset folder), or after the shape of a
+    /// `builtin:` mesh, with a `Transform3D` at world position `at` and a `Mesh3D` that draws it, as one undo step.
+    /// In a prefab tab it is a new node, like `createEntity`. `error.LacksComponent` when the game registers no
+    /// `Mesh3D` or no `Transform3D`.
     pub fn createModel(d: *Doc, o: struct { mesh: []const u8, at: m3.Vec3 }) Error!u32 {
         const Ctx = struct { mesh: []const u8, at: m3.Vec3, parent: ?u32, entries: [2]usize };
         const entries = [2]usize{ d.reg.indexOf(transform.Transform3D) orelse return error.LacksComponent, d.reg.indexOf(render3d_comps.Mesh3D) orelse return error.LacksComponent };
@@ -1523,7 +1523,9 @@ pub const Doc = struct {
                     if (w.componentBytes(e, dd.reg.ids[i]) == null) dd.reg.entries[i].add(w, e);
                 }
                 const pool = dd.pool.allocator();
-                w.add(e, scene.Name{ .str = try pool.dupe(u8, std.Io.Dir.path.stem(c.mesh)) });
+                const stem = std.Io.Dir.path.stem(c.mesh);
+                const name = if (std.mem.startsWith(u8, stem, "builtin:")) stem["builtin:".len..] else stem;
+                w.add(e, scene.Name{ .str = try pool.dupe(u8, name) });
                 w.get(render3d_comps.Mesh3D, e).?.mesh = try pool.dupe(u8, c.mesh);
                 dd.writePos3(e, c.at);
                 if (c.parent) |ps| try dd.attachTo(e, dd.entity(ps).?, .world);

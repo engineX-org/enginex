@@ -32,7 +32,7 @@ Only in 3D games.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `mesh` | string | `""` | The `.glb` or `.gltf` file, relative to the asset root. |
+| `mesh` | string | `""` | The `.glb` or `.gltf` file, relative to the asset root, or a mesh the engine makes: `builtin:cube`, `builtin:sphere`, `builtin:cylinder`, `builtin:capsule`, `builtin:plane`, `builtin:quad` or `builtin:ground` (`model.Builtin`). |
 | `material` | string | `""` | A `.material` file that replaces the material of the render graph pass for this entity (relative to the graph's folder), on every surface that `materials` does not name. Empty uses the pass's. The glTF file still supplies the textures and factors the material multiplies. A material whose `blend` is not `.none` draws its surfaces in the transparent pass, without a shadow. |
 | `materials` | []SurfaceMaterial | `.{}` | A material for each surface of the model it names: the surfaces are the materials of the glTF file, by their names (`Model.surfaceName`). A surface it does not name draws with `material`. An entry whose surface the model does not have, such as after the model was exported again with the surface renamed, changes nothing; the Inspector marks it. |
 | `hidden_nodes` | []string | `.{}` | Names of nodes of the model that do not draw, cast shadows, occlude, light SDFGI, count in the bounds or take part in editor picking, with every node below them (`Model.nodeName`). A node of a skinned mesh is its mesh node: naming it hides that mesh, and naming a joint hides the meshes parented to the joint, not the skinned vertices it moves. It changes from frame to frame without a reload or a new pipeline. A name the model does not have hides nothing; the Inspector marks it. |

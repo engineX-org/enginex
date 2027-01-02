@@ -106,6 +106,11 @@ pub const checks = [_]Check{
         .about = "Rendered check of hidden nodes: a model with two of its nodes hidden draws without them and without their children, SDFGI leaves out the light of a hidden glowing node, and the nodes come back at run time with no new draw or pipeline (window and GPU)",
     },
     .{
+        .name = "builtins",
+        .scene = "scenes/builtins.scene",
+        .about = "Rendered check of the builtin meshes: each one's silhouette, lit from above with and without a normal map, with no step across the seam of its texture and no dark pole (window and GPU)",
+    },
+    .{
         .name = "water",
         .scene = "scenes/water.scene",
         .graph = "water.zon",

@@ -172,14 +172,49 @@ loads again with them.
 
 ## Built-in meshes
 
-Two meshes need no file:
+Seven meshes need no file. All but the ground are 1 m across and grey:
 
-- `builtin:ground` is a 2 x 2 m stone floor on y = 0. Scale it with the
-  `Transform3D`; its texture repeats every metre.
-- `builtin:cube` is a 1 m grey cube with its base on y = 0.
+| Mesh               | Shape                                                         |
+| ------------------ | ------------------------------------------------------------- |
+| `builtin:cube`     | A cube with its base on y = 0.                                |
+| `builtin:sphere`   | A sphere of diameter 1 with its base on y = 0.                |
+| `builtin:cylinder` | 1 m tall and 1 m across, standing along y, base on y = 0.     |
+| `builtin:capsule`  | 1 m tall and 0.5 m across, standing along y, base on y = 0.   |
+| `builtin:plane`    | 1 x 1 m on y = 0, centred on the origin, facing up (+y).      |
+| `builtin:quad`     | 1 x 1 m on z = 0, centred on the origin, facing +z.           |
+| `builtin:ground`   | A 2 x 2 m stone floor on y = 0, facing up.                    |
 
-Their material factors are the neutral ones of glTF, so a `.material` file on
-them means what it says.
+The plane lies on the ground and the quad stands facing the camera, the way a
+sign or a billboard does. Scale any of them with the `Transform3D`. The
+ground's texture repeats every metre, so a scaled ground keeps its stones the
+same size.
+
+Each mesh has normals, tangents and texture coordinates, so a material with a
+normal map lights it. A face of the cube, the plane, the quad and each cap of
+the cylinder maps the whole texture, upright as seen from outside. On the
+sphere, the cylinder and the capsule the texture wraps once around y, its top
+row at the top. Its left and right edges meet at the back, on -z. The capsule
+spreads the texture along the length of its outline. A normal map that tilts
+every normal one way, as one made for a flat surface can, turns round the
+poles of the sphere and the capsule with the texture. The meshes draw one side:
+the plane and the quad show nothing from behind.
+
+Each mesh is one surface named `builtin` and one node named as the mesh, such
+as `builtin:sphere`. `materials` and `hidden_nodes` on `Mesh3D` use these
+names. Their material factors are the neutral ones of glTF, so a `.material`
+file on them means what it says. The editor's Add menu adds each of them where
+the Scene view looks, and the picker of a model field lists them before the
+model files.
+
+A `ModelCollider` in `.hull` mode on `builtin:sphere`, `builtin:capsule` or
+`builtin:cylinder` is the exact round shape: a sphere, a capsule or a cylinder
+of the mesh's size, scaled with the entity. A ball of `builtin:sphere` rolls
+on one point of contact, not on the facets of its mesh. A scale that stretches
+the round part out of a circle gives the convex hull of the mesh instead: a
+sphere scaled more along one axis than another, a capsule or a cylinder scaled
+differently along x and z, or a capsule scaled shorter than its two caps. On the
+other built-in meshes `.hull` is the convex hull, and `.box` is the mesh's box
+on all of them.
 
 ## Materials per surface
 
@@ -352,7 +387,7 @@ A prop then names how its shape is made:
 
 | Mode    | Shape                                                                  |
 | ------- | ---------------------------------------------------------------------- |
-| `.hull` | The convex hull of all vertices. Cheap, and fills hollows. The default. |
+| `.hull` | The convex hull of all vertices. Cheap, and fills hollows. The default. On a round [built-in mesh](#built-in-meshes), the exact sphere, capsule or cylinder. |
 | `.mesh` | The triangles themselves, for static bodies such as arches.            |
 | `.box`  | The box around the model, in the model's own axes.                     |
 

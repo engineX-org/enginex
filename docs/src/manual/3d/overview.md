@@ -20,7 +20,8 @@ A scene then needs a camera, a light and something to draw:
 {{#include ../../../snippets/overview_3d.scene:entities}}
 ```
 
-`builtin:ground` and `builtin:cube` need no file. [Models](models.md) has the
+`builtin:ground`, `builtin:cube` and the other
+[built-in meshes](models.md#built-in-meshes) need no file. [Models](models.md) has the
 glTF files a game brings. The render graph needs at least an `opaque_pass`
 stage, a `scene3d` pass that draws the lit meshes into a target. The
 [render graph format](../../reference/render-graph-format.md#scene3d) lists

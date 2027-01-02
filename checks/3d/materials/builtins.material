@@ -1,0 +1,20 @@
+.{
+    .shader = "builtin:pbr",
+    .note = "The builtins check's material: a light grey with a normal map that tilts every normal towards the tangent.",
+    .layout = .static_mesh,
+    .textures = .{
+        .{ .slot = "detail_normal_tex", .path = "decals/tilt_n.png" },
+    },
+    .params = .{
+        .{ .name = "base_color", .value = .{ 0.8, 0.8, 0.8, 1 } },
+        .{ .name = "emissive", .value = .{ 0, 0, 0 } },
+        .{ .name = "emissive_strength", .value = .{1} },
+        .{ .name = "metallic", .value = .{0} },
+        .{ .name = "roughness", .value = .{0.7} },
+        .{ .name = "normal_scale", .value = .{1} },
+        .{ .name = "occlusion", .value = .{1} },
+        .{ .name = "detail_scale", .value = .{1} },
+        .{ .name = "detail_uv", .value = .{0} },
+        .{ .name = "detail_fade", .value = .{ 50, 60 } },
+    },
+}
