@@ -3579,6 +3579,52 @@ test "editor: the Inspector shows a Mesh3D's tint and edits its params, one undo
     try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, doc.world().get(render3d_comps.Mesh3D, doc.entity(1).?).?.params);
 }
 
+const sled_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "sled", .components = .{ .Transform3D = .{ .pos = .{ 0, 0.5, 0 } }, .Body3D = .{}, .Collider3D = .{ .shape = .{ .box = .{ 0.5, 0.5, 0.5 } }, .layer = .world } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: the Inspector edits the axis locks of a Body3D as a tick box per axis, each click one undo step, and Save writes them" {
+    if (!debug.compiled) return error.SkipZigTest;
+    var h = try Harness.create(.{ .gpa = alloc, .text = sled_scene });
+    defer h.deinit();
+    h.inspector = true;
+    const doc = &h.ed.doc;
+    doc.select(1);
+    h.settle();
+    scrollInspectorTo(h, "Body3D");
+    h.click(try markCentre(h, "value:Body3D.lock_rotation.x"));
+    h.settle();
+    h.click(try markCentre(h, "value:Body3D.lock_rotation.z"));
+    h.settle();
+    h.click(try markCentre(h, "value:Body3D.lock_translation.y"));
+    h.settle();
+    const b = doc.world().get(p3.Body3D, doc.entity(1).?).?;
+    try std.testing.expectEqual(p3.AxisLocks{ .x = true, .z = true }, b.lock_rotation);
+    try std.testing.expectEqual(p3.AxisLocks{ .y = true }, b.lock_translation);
+    const saved = try doc.sceneBytes();
+    defer alloc.free(saved);
+    for ([_][]const u8{ ".lock_rotation = .{ .x = true, .z = true }", ".lock_translation = .{ .y = true }" }) |want| {
+        std.testing.expect(std.mem.find(u8, saved, want) != null) catch |err| {
+            log.err("no '{s}' in:\n{s}\n", .{ want, saved });
+            return err;
+        };
+    }
+    try doc.undo();
+    try std.testing.expectEqual(p3.AxisLocks{}, doc.world().get(p3.Body3D, doc.entity(1).?).?.lock_translation);
+    try std.testing.expectEqual(p3.AxisLocks{ .x = true, .z = true }, doc.world().get(p3.Body3D, doc.entity(1).?).?.lock_rotation);
+    try doc.undo();
+    try std.testing.expectEqual(p3.AxisLocks{ .x = true }, doc.world().get(p3.Body3D, doc.entity(1).?).?.lock_rotation);
+    try doc.undo();
+    try std.testing.expectEqual(p3.AxisLocks{}, doc.world().get(p3.Body3D, doc.entity(1).?).?.lock_rotation);
+    try std.testing.expect(!doc.canUndo());
+}
+
 const Flag = struct {};
 const Ticks = struct { n: u32 = 0 };
 

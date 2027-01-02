@@ -217,13 +217,13 @@ test "physics3d: a body keeps its rotation and spins with angular velocity" {
     try std.testing.expectApproxEqAbs(@as(f32, 1.5), angle, 0.05);
 }
 
-test "physics3d: lock_rotation keeps a crate upright when it is hit off center" {
+test "physics3d: lock_rotation on every axis keeps a crate upright when it is hit off center" {
     var w = try newWorld(0);
     defer w.deinit();
     _ = spawnFloor(&w);
     const e = w.spawn(.{
         Transform3D{ .pos = .{ .x = 0, .y = 0.5 } },
-        Body3D{ .lock_rotation = true },
+        Body3D{ .lock_rotation = .all },
         Collider{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate },
     });
     const b = w.get(Body3D, e).?;

@@ -2,7 +2,7 @@
 //!
 //!   propagate        world transforms of this tick's starting state (`transform.propagate2D`)
 //!   syncBodies       create Box2D bodies for new entities, destroy those that lost a component, apply
-//!                    teleports and velocity writes of game code
+//!                    teleports, velocity writes, forces and impulses of game code
 //!   moveCharacters   move_and_slide for every `.character` body, on all workers
 //!   driveKinematics  integrate `.kinematic` bodies, hand the new place of kinematic and character
 //!                    bodies to Box2D as a target
@@ -124,7 +124,7 @@ fn createBody(p: *Physics2D, e: Entity, t: Transform2D, b: *Body2D, c: anytype) 
         bd.linearDamping = b.linear_damping;
         bd.angularDamping = b.angular_damping;
         bd.gravityScale = b.gravity_scale;
-        bd.motionLocks.angularZ = b.lock_rotation;
+        bd.motionLocks = .{ .linearX = b.lock_translation.x, .linearY = b.lock_translation.y, .angularZ = b.lock_rotation.z };
         bd.isBullet = b.bullet;
     }
     const body = b2.b2CreateBody(p.id, &bd);
@@ -243,11 +243,12 @@ pub fn Pipeline(Layer: type) type {
                 cmd.remove(e, tr.ChildOf);
             }
 
+            const stepping = w.time().dt > 0;
             const q_sync = w.query(.{ Transform2D, ?Global, *Body2D });
             var it_sync = q_sync.chunks();
             while (it_sync.next()) |ch| {
                 const gs = ch.slice(Global);
-                for (ch.slice(Transform2D), ch.slice(Body2D), 0..) |t, *b, i| syncOne(if (gs.len > 0) gs[i].local() else t, b);
+                for (ch.slice(Transform2D), ch.slice(Body2D), 0..) |t, *b, i| syncOne(.{ .t = if (gs.len > 0) gs[i].local() else t, .b = b, .stepping = stepping });
             }
         }
 
@@ -328,9 +329,14 @@ pub fn Pipeline(Layer: type) type {
     };
 }
 
-fn syncOne(t: Transform2D, b: *Body2D) void {
+fn syncOne(o: struct { t: Transform2D, b: *Body2D, stepping: bool }) void {
+    const t = o.t;
+    const b = o.b;
     const rt = &b.rt;
     if (!rt.alive) return;
+    defer if (o.stepping or b.kind != .dynamic) {
+        rt.pushes = .{};
+    };
     switch (b.kind) {
         .static, .dynamic => {
             if (rt.teleport or t.pos.x != rt.last_pos.x or t.pos.y != rt.last_pos.y or t.rot != rt.last_rot) {
@@ -347,6 +353,25 @@ fn syncOne(t: Transform2D, b: *Body2D) void {
                 if (b.angular_velocity != rt.last_av) {
                     b2.b2Body_SetAngularVelocity(rt.body, b.angular_velocity);
                     rt.last_av = b.angular_velocity;
+                }
+                // Box2D applies a force in the coming step and clears it after.
+                const pushes = rt.pushes;
+                if (o.stepping) {
+                    var torque = pushes.torque;
+                    var angular: f32 = 0;
+                    if (pushes.has_at) {
+                        const com = b2.b2Body_GetWorldCenter(rt.body);
+                        const lever = pushes.at_ref.sub(.{ .x = @floatCast(com.x), .y = @floatCast(com.y) });
+                        torque += pushes.at_moment + lever.x * pushes.at_force.y - lever.y * pushes.at_force.x;
+                        angular = pushes.at_angular + lever.x * pushes.at_impulse.y - lever.y * pushes.at_impulse.x;
+                    }
+                    const force = pushes.force.add(pushes.at_force);
+                    const wake = true;
+                    if (force.x != 0 or force.y != 0) b2.b2Body_ApplyForceToCenter(rt.body, .{ .x = force.x, .y = force.y }, wake);
+                    if (torque != 0) b2.b2Body_ApplyTorque(rt.body, torque, wake);
+                    const impulse = pushes.impulse.add(pushes.at_impulse);
+                    if (impulse.x != 0 or impulse.y != 0) b2.b2Body_ApplyLinearImpulseToCenter(rt.body, .{ .x = impulse.x, .y = impulse.y }, wake);
+                    if (angular != 0) b2.b2Body_ApplyAngularImpulse(rt.body, angular, wake);
                 }
             }
         },

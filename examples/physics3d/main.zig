@@ -121,6 +121,7 @@ const Scene = struct {
     walker_deg: [5]f32 = .{ 10, 25, 40, 55, 70 },
     zone: Entity = undefined,
     stack: [10]Entity = undefined,
+    sled: Entity = undefined,
 
     fn name(s: *const Scene, en: Entity) []const u8 {
         for (s.names.items) |n| if (n.e.eql(en)) return n.name;
@@ -171,6 +172,13 @@ fn build(w: *ecs.World, s: *Scene) void {
         b.* = crate(w, 5, 0.5 + @as(f32, @floatFromInt(i)) * 1.05, 8, 0.5);
         s.label(b.*, stack_names[i]);
     }
+
+    s.sled = w.spawn(.{
+        Transform3D{ .pos = .{ .x = -10, .y = 0.5, .z = 12 } },
+        Body3D{ .lock_rotation = .{ .x = true, .z = true } },
+        Collider{ .shape = .{ .box = .{ .x = 0.5, .y = 0.5, .z = 0.5 } }, .layer = .crate },
+    });
+    s.label(s.sled, "sled");
 }
 
 // ---------------------------------------------------------------------------------- run
@@ -206,6 +214,8 @@ fn traceLine(out: *Out, w: *ecs.World, s: *const Scene, tick_n: u32) void {
     const top = posOf(w, s.stack[s.stack.len - 1]);
     const p = w.resource(p3.Physics3D).?;
     out.say("        stack top y={d:.3}  awake bodies={d}/{d}", .{ top.y, p.awakeBodyCount(), p.bodyCount() });
+    const sled = w.get(Transform3D, s.sled).?;
+    out.say("        sled ({d:.3}, {d:.3}, {d:.3}) up.y={d:.4}", .{ sled.pos.x, sled.pos.y, sled.pos.z, sled.rot.rotate(.up).y });
 }
 
 fn argValue(args: []const [:0]const u8, name: []const u8) ?[:0]const u8 {
@@ -246,6 +256,11 @@ fn runDemo(out: *Out, args: []const [:0]const u8) !void {
         // The hero's script: walk +x. It climbs the stairs, crosses the zone and stops at the steep ramp.
         drive(&w, s.hero, 3, 0);
         for (s.walkers) |wk| drive(&w, wk, 3, 0);
+        if (i < 120) {
+            const sled = w.get(Body3D, s.sled).?;
+            sled.addForceAt(.{ .force = .{ .x = -12000 }, .point = posOf(&w, s.sled).add(.{ .y = 0.5 }) });
+            sled.addTorque(.{ .y = 8000 });
+        }
         const before = posOf(&w, s.hero).x;
         defer for (s.walkers, 0..) |wk, k| {
             peak[k] = @max(peak[k], posOf(&w, wk).y);
@@ -267,6 +282,11 @@ fn runDemo(out: *Out, args: []const [:0]const u8) !void {
     for (s.walkers, 0..) |wk, k| {
         const p = posOf(&w, wk);
         out.say("walker {d:.0} deg: highest y={d:.3} final x={d:.3} {s}", .{ s.walker_deg[k], peak[k], p.x, if (peak[k] > 0.3) "climbed the ramp" else "stopped at the foot" });
+    }
+    const sled = w.get(Transform3D, s.sled).?;
+    if (sled.rot.rotate(.up).y < 0.999) {
+        log.err("physics3d: the sled tipped over: its up axis has y {d:.4}, want at least 0.999\n", .{sled.rot.rotate(.up).y});
+        return error.SledTipped;
     }
     out.say("done ticks={d} hash=0x{x:0>16}", .{ ticks, hash.final() });
 }

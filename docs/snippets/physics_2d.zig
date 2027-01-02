@@ -63,6 +63,22 @@ fn touching(world: *e.ecs.World, at: e.math.Vec2, out: []e.ecs.Entity) usize {
 }
 // ANCHOR_END: queries
 
+// ANCHOR: forces
+const Thruster = struct {
+    push: e.math.Vec2 = .{ .y = -2_000_000 },
+
+    pub fn update(self: *Thruster, go: e.ecs.GameObject) void {
+        const at = go.get(Transform2D).?.pos;
+        go.get(Body2D).?.addForceAt(.{ .force = self.push, .point = at.add(.{ .x = 8 }) });
+    }
+};
+
+fn kick(world: *e.ecs.World, crate: e.ecs.Entity) void {
+    const edge = world.get(Transform2D, crate).?.pos.add(.{ .y = 16 });
+    world.get(Body2D, crate).?.addImpulseAt(.{ .impulse = .{ .x = 8000 }, .point = edge });
+}
+// ANCHOR_END: forces
+
 // ANCHOR: box2d
 fn keepAwake(world: *e.ecs.World) void {
     const phys = world.resource(physics2d.Physics2D).?;
@@ -116,4 +132,23 @@ test "2d physics: the Box2D world of the resource takes calls of the C API and h
     _ = spawnLevel(w);
     h.tick(1);
     try std.testing.expectEqual(@as(i32, 3), boxCount(w));
+}
+
+test "2d physics: a thruster script pushes a crate up and turns it every tick, and a kick sends it sideways" {
+    var h = try e.app.Harness(Game).init(gpa, .{ .name = "physics-2d-doc", .files = &.{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"s.scene\" }" }, .{ .path = "s.scene", .bytes = empty_scene } }, .assets = false, .audio = false });
+    defer h.deinit();
+    const w = h.ctx.world;
+    const crate = w.spawn(.{
+        Transform2D{ .pos = .{ .x = -200 } },
+        Body2D{},
+        L.Collider2D{ .shape = .{ .box = .{ .x = 16, .y = 16 } }, .layer = .enemy },
+        Thruster{},
+    });
+    h.tick(30);
+    const b = w.get(Body2D, crate).?;
+    try std.testing.expect(b.velocity.y < 0);
+    try std.testing.expect(b.angular_velocity != 0);
+    kick(w, crate);
+    h.tick(1);
+    try std.testing.expect(w.get(Body2D, crate).?.velocity.x > 5);
 }

@@ -84,6 +84,8 @@ test {
     _ = @import("behaviour_tests.zig");
     _ = @import("physics_pairs_tests.zig");
     if (profile.has3d) _ = @import("physics_pairs_tests3d.zig");
+    _ = @import("physics_forces_tests.zig");
+    if (profile.has3d) _ = @import("physics_forces_tests3d.zig");
     _ = @import("timer_tests.zig");
     if (profile.has3d) _ = @import("behaviour_tests3d.zig");
     if (profile.has3d) _ = @import("interpolation_tests3d.zig");
