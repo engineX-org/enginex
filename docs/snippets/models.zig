@@ -220,3 +220,15 @@ test "models: a hit flash tints the mesh red and fades back to white in 0.2 s" {
     hitFlash(&mesh, 0.3);
     try std.testing.expect(mesh.tint.g == 1 and mesh.params[0] == 0);
 }
+
+const surfaces_files = [_]e.scene.EmbeddedFile{ .{ .path = "project.zon", .bytes = ".{ .version = 1, .start_scene = \"scenes/knight.scene\" }" }, .{ .path = "scenes/knight.scene", .bytes = @embedFile("models_surfaces.scene") } };
+
+test "models: the knight of the page's scene gives Cloth its own material, Skin the pass's, and the other surfaces the entity's" {
+    var h = try e.app.Harness(struct {}).init(gpa, .{ .name = "surfaces-doc", .files = &surfaces_files, .assets = false, .audio = false });
+    defer h.deinit();
+    var meshes = h.ctx.world.query(.{e.render3d.Mesh3D}).chunks();
+    const knight = meshes.next().?.slice(e.render3d.Mesh3D)[0];
+    try std.testing.expectEqualStrings("materials/red_wool.material", e.render3d.SurfaceMaterial.find(knight.materials, "Cloth").?);
+    try std.testing.expectEqualStrings("", e.render3d.SurfaceMaterial.find(knight.materials, "Skin").?);
+    try std.testing.expectEqual(@as(?[]const u8, null), e.render3d.SurfaceMaterial.find(knight.materials, "Armour"));
+}

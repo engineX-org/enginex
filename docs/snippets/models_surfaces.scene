@@ -1,0 +1,16 @@
+// A knight whose model has the surfaces Armour, Cloth and Skin.
+.{ .version = 1, .entities = .{
+    // ANCHOR: surfaces
+    .{ .id = 1, .name = "knight", .components = .{
+        .Transform3D = .{},
+        .Mesh3D = .{
+            .mesh = "characters/knight.glb",
+            .material = "materials/steel.material",
+            .materials = .{
+                .{ .surface = "Cloth", .material = "materials/red_wool.material" },
+                .{ .surface = "Skin", .material = "" },
+            },
+        },
+    } },
+    // ANCHOR_END: surfaces
+} }

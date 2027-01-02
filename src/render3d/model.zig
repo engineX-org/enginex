@@ -358,6 +358,14 @@ pub const Model = struct {
         gpa.free(md.file);
     }
 
+    /// The name of surface `i`, the material `Primitive.material` names, that `Mesh3D.materials` refers to it by: the
+    /// material's name in the file, or `#<i>` for one without a name. Two materials of one name are one surface.
+    pub fn surfaceName(md: *const Model, i: usize, buf: *[24]u8) []const u8 {
+        if (md.materials[i].name.len > 0) return md.materials[i].name;
+        buf[0] = '#';
+        return buf[0 .. 1 + std.fmt.printInt(buf[1..], i, 10, .lower, .{})];
+    }
+
     fn sumLods(md: *Model) void {
         md.lod_levels = 1;
         md.lod_error = @splat(0);

@@ -54,7 +54,7 @@ pub const Kind = enum {
 /// One file or folder of the panel. `path` is relative to the folder of `root`, with `/`.
 pub const Entry = struct { root: Root, path: []u8, kind: Kind };
 
-pub const Want = enum { scenes, folders, images, sounds, fonts, data, asset_files };
+pub const Want = enum { scenes, folders, images, sounds, fonts, data, asset_files, materials };
 
 const Ref = struct {
     root: Root = .source,
@@ -205,10 +205,11 @@ pub fn find(a: *const Assets, root: Root, path: []const u8) ?usize {
     return null;
 }
 
-/// The paths of the listed files of one sort, each relative to its folder. Valid until the next call
-/// and the next `scan` or `sync`.
+/// The paths of the listed files of one sort, each relative to its folder, and a material's to the render graph's
+/// folder, as the renderer reads it. Valid until the next call and the next `scan` or `sync`.
 pub fn collect(a: *Assets, ed: *Editor, want: Want) []const []const u8 {
     a.view.clearRetainingCapacity();
+    const folder = if (ed.gx.graphHost()) |h| h.materialFolder() else "";
     for (a.entries.items) |en| {
         const fits = switch (want) {
             .scenes => en.kind == .scene and en.root == .source,
@@ -217,12 +218,15 @@ pub fn collect(a: *Assets, ed: *Editor, want: Want) []const []const u8 {
             .sounds => en.kind == .sound and en.root == .assets,
             .fonts => en.kind == .font and en.root == .assets,
             .asset_files => en.kind != .folder and en.root == .assets,
+            .materials => en.kind == .data and std.mem.endsWith(u8, en.path, data_files.material) and below(en.path, folder),
             .data => en.kind != .folder and owned: {
                 const set = ed.doc.dataSetFor(en.path) orelse break :owned false;
                 break :owned a.source_is_assets or ed.doc.dataSets()[set].root == en.root;
             },
         };
-        if (fits) a.view.append(ed.gpa, en.path) catch break;
+        if (!fits) continue;
+        const shown = if (want == .materials and folder.len > 0) en.path[folder.len + 1 ..] else en.path;
+        a.view.append(ed.gpa, shown) catch break;
     }
     return a.view.items;
 }
@@ -716,11 +720,12 @@ pub fn pick(a: *Assets, ed: *Editor, kind: scene.AssetKind, hint: *const scene.H
         .font => .fonts,
         .other => .asset_files,
         .scene => .scenes,
+        .material => .materials,
     });
     return a.listPicker(.{ .ed = ed, .list = list, .hint = hint, .current = current, .pictures = switch (kind) {
         .texture => .image,
         .scene => .scene,
-        .sound, .font, .data, .other, .panorama => .none,
+        .sound, .font, .data, .other, .panorama, .material => .none,
     }, .none = true, .marks = &ed.inspector.marks });
 }
 

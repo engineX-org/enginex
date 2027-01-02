@@ -19,6 +19,7 @@ const Mesh3D = @import("../render3d/components.zig").Mesh3D;
 const model_import = @import("../render3d/model_import.zig");
 const render3d_assets = @import("../render3d/assets.zig");
 const RunAssets = @import("../Assets.zig");
+const SurfaceMaterial = @import("../render3d/components.zig").SurfaceMaterial;
 const Inspector = @This();
 
 const accent = ig.v4(1.0, 0.72, 0.25, 1.0);
@@ -495,6 +496,9 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     if (ctx.readonly) c.igBeginDisabled(true);
     ctx.drawFieldTable(args.en, live);
+    if (comptime profile.has3d) {
+        if (ui.meshSurfaces(.{ .ed = args.ed, .e = args.e, .entry = args.entry })) ctx.changed = true;
+    }
     if (ctx.readonly) c.igEndDisabled();
     var notes: scene.Notes = .{};
     args.ed.navigation.sync(&args.ed.doc);
@@ -518,23 +522,114 @@ fn drawComponent(ui: *Inspector, args: struct { ed: *Editor, sid: u32, e: Entity
     }
 }
 
+fn meshSurfaces(ui: *Inspector, o: struct { ed: *Editor, e: Entity, entry: usize }) bool {
+    const doc = &o.ed.doc;
+    if (!std.mem.eql(u8, doc.reg.entries[o.entry].name, "Mesh3D")) return false;
+    const mesh = doc.world().get(Mesh3D, o.e) orelse return false;
+    const loaded = RunAssets.of(doc.world()) orelse return false;
+    if (mesh.rt.asset == render3d_assets.invalid or !loaded.models.alive(mesh.rt.asset)) return false;
+    const md = &loaded.models.get(mesh.rt.asset).model;
+    const hint = &(scene.locate(&doc.reg.entries[o.entry].fields, "material") orelse return false).field.hint;
+    var lb: [64]u8 = undefined;
+    const open = c.igTreeNodeEx(ig.labelf(&lb, "Surfaces  [{d}]###surfaces", .{md.materials.len}).ptr, c.ImGuiTreeNodeFlags_DefaultOpen);
+    ui.marks.mark("surfaces", .{});
+    if (!open) return false;
+    defer c.igTreePop();
+    var changed = false;
+    for (0..md.materials.len) |i| {
+        var nb: [24]u8 = undefined;
+        const name = md.surfaceName(i, &nb);
+        const seen = for (0..i) |k| {
+            var kb: [24]u8 = undefined;
+            if (std.mem.eql(u8, md.surfaceName(k, &kb), name)) break true;
+        } else false;
+        if (seen) continue;
+        c.igPushIDInt(@intCast(i));
+        defer c.igPopID();
+        const named = SurfaceMaterial.find(mesh.materials, name);
+        const shown = named orelse mesh.material;
+        var vb: [320]u8 = undefined;
+        const value = if (shown.len == 0) "the pass's material" else shown;
+        ig.textf("{s}", .{name});
+        c.igSameLine();
+        if (named != null) ig.textColoredf(accent, "{s}", .{value}) else ig.textColoredf(dim, "{s}", .{ig.labelf(&vb, "{s} (entity's)", .{value})});
+        c.igSameLine();
+        if (c.igSmallButton("...")) _ = c.igOpenPopup("pick_surface", 0);
+        ui.marks.mark("surface:{s}", .{name});
+        if (c.igIsItemHovered(0)) c.igSetTooltip("Choose the material of this surface. (none) gives it the entity's material.");
+        if (c.igBeginPopup("pick_surface", 0)) {
+            if (o.ed.assets.pick(o.ed, .material, hint, named orelse "")) |chosen| {
+                changed = setSurface(.{ .ed = o.ed, .mesh = mesh, .surface = name, .material = if (chosen.len == 0) null else chosen }) or changed;
+                c.igCloseCurrentPopup();
+            }
+            c.igEndPopup();
+        }
+    }
+    for (mesh.materials) |sm| {
+        const held = for (0..md.materials.len) |i| {
+            var nb: [24]u8 = undefined;
+            if (std.mem.eql(u8, md.surfaceName(i, &nb), sm.surface)) break true;
+        } else false;
+        if (held) continue;
+        ig.textColoredf(bad, "{s}: the model has no such surface", .{sm.surface});
+        c.igSameLine();
+        var kb: [96]u8 = undefined;
+        c.igPushID(ig.labelf(&kb, "gone:{s}", .{sm.surface}).ptr);
+        defer c.igPopID();
+        if (ui.marks.smallButton("surface_remove:{s}", .{sm.surface}, "Remove")) {
+            changed = setSurface(.{ .ed = o.ed, .mesh = mesh, .surface = sm.surface, .material = null }) or changed;
+            break;
+        }
+    }
+    return changed;
+}
+
+fn setSurface(o: struct { ed: *Editor, mesh: *Mesh3D, surface: []const u8, material: ?[]const u8 }) bool {
+    const doc = &o.ed.doc;
+    const pool = doc.pool.allocator();
+    var n: usize = 0;
+    for (o.mesh.materials) |sm| {
+        if (!std.mem.eql(u8, sm.surface, o.surface)) n += 1;
+    }
+    const list = pool.alloc(SurfaceMaterial, n + @intFromBool(o.material != null)) catch return false;
+    var at: usize = 0;
+    for (o.mesh.materials) |sm| {
+        if (std.mem.eql(u8, sm.surface, o.surface)) continue;
+        list[at] = sm;
+        at += 1;
+    }
+    if (o.material) |path| list[at] = .{
+        .surface = doc.keptText(o.surface) catch return false,
+        .material = doc.keptText(path) catch return false,
+    };
+    o.mesh.materials = list;
+    return true;
+}
+
 fn meshMaterial(ui: *Inspector, o: struct { ed: *Editor, e: Entity, entry: usize }) void {
     if (!std.mem.eql(u8, o.ed.doc.reg.entries[o.entry].name, "Mesh3D")) return;
     const mesh = o.ed.doc.world().get(Mesh3D, o.e) orelse return;
-    if (mesh.material.len == 0) return;
     const h = o.ed.gx.graphHost() orelse return;
-    if (h.findMaterial(mesh.material) == null) return;
-    var lb: [160]u8 = undefined;
-    const open = c.igTreeNodeEx(ig.labelf(&lb, "Material {s}###material", .{mesh.material}).ptr, 0);
-    ui.marks.mark("mesh_material", .{});
-    if (!open) return;
-    defer c.igTreePop();
-    GraphPanel.materialParams(.{ .h = h, .name = mesh.material, .marks = &ui.marks });
-    if (ui.marks.button("save_material", .{}, "Save material")) {
-        if (h.saveMaterial(mesh.material)) {
-            o.ed.doc.noteWritten();
-            o.ed.doc.opts.console.info("inspector: saved material {s}", .{mesh.material});
-        } else |err| o.ed.doc.opts.console.err("inspector: cannot save {s}: {s}", .{ mesh.material, @errorName(err) });
+    for (0..mesh.materials.len + 1) |i| {
+        const name = if (i == 0) mesh.material else mesh.materials[i - 1].material;
+        if (name.len == 0 or h.findMaterial(name) == null) continue;
+        const earlier = for (0..i) |k| {
+            const other = if (k == 0) mesh.material else mesh.materials[k - 1].material;
+            if (std.mem.eql(u8, name, other)) break true;
+        } else false;
+        if (earlier) continue;
+        var lb: [320]u8 = undefined;
+        const open = c.igTreeNodeEx(ig.labelf(&lb, "Material {s}###material:{s}", .{ name, name }).ptr, 0);
+        ui.marks.mark("mesh_material:{s}", .{name});
+        if (!open) continue;
+        defer c.igTreePop();
+        GraphPanel.materialParams(.{ .h = h, .name = name, .marks = &ui.marks });
+        if (ui.marks.button("save_material:{s}", .{name}, "Save material")) {
+            if (h.saveMaterial(name)) {
+                o.ed.doc.noteWritten();
+                o.ed.doc.opts.console.info("inspector: saved material {s}", .{name});
+            } else |err| o.ed.doc.opts.console.err("inspector: cannot save {s}: {s}", .{ name, @errorName(err) });
+        }
     }
 }
 

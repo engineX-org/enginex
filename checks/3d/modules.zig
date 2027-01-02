@@ -43,6 +43,7 @@ pub const ssil = @import("post/ssil.zig");
 pub const ssr = @import("post/ssr.zig");
 pub const ssrturn = @import("post/ssrturn.zig");
 pub const streaming = @import("geometry/streaming.zig");
+pub const surfaces = @import("lighting/surfaces.zig");
 pub const taa = @import("aa/taa.zig");
 pub const taamotion = @import("aa/taamotion.zig");
 pub const taasharpen = @import("aa/taasharpen.zig");

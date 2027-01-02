@@ -134,6 +134,7 @@ request.
 | `test-checks3d-ssr` | Rendered check of screen space reflections (window and GPU) |
 | `test-checks3d-ssrturn` | Rendered check of reflections that travel across the screen (window and GPU) |
 | `test-checks3d-streaming` | Rendered check of asset streaming (window and GPU) |
+| `test-checks3d-surfaces` | Rendered check of a material per surface of a model: two surfaces with their own materials, a surface that keeps the entity's material, no new draw or pipeline for another model with the same materials, and setUniform on a surface's material (window and GPU) |
 | `test-checks3d-taa` | Rendered check of temporal antialiasing and the render scale (window and GPU) |
 | `test-checks3d-taamotion` | Rendered check of the velocity of moving, skinned and blended meshes under temporal antialiasing (window and GPU) |
 | `test-checks3d-taasharpen` | Rendered check that the sharpening of the temporal pass cannot push a bright rim past its bound (window and GPU) |

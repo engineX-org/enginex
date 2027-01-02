@@ -56,7 +56,9 @@ copies `addGame` compiled into the game.
 
 ### Mesh materials
 
-A 3D mesh takes its material from `Mesh3D.material`, a `.material` file with
+A 3D mesh takes its material from `Mesh3D.material`, or for one surface of its
+model from `Mesh3D.materials` ([materials per
+surface](3d/models.md#materials-per-surface)), a `.material` file with
 the `static_mesh` layout, of the `builtin:pbr` program or of a game's own (see
 [mesh shaders](#mesh-shaders)). Without one, the mesh uses the material of the
 graph's `opaque_pass` or `transparent_pass`. A material whose `blend` is not

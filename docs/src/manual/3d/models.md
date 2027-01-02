@@ -5,7 +5,9 @@ file, `.glb` or `.gltf`, relative to the asset root, one of the meshes the
 engine makes, or a model the game makes. `material` names a `.material` file
 that replaces the material
 of the pass for this entity ([Mesh
-materials](../materials-and-shaders.md#mesh-materials)).
+materials](../materials-and-shaders.md#mesh-materials)), and `materials` gives
+a surface of the model a material of its own ([materials per
+surface](#materials-per-surface)).
 
 ## glTF files
 
@@ -178,6 +180,31 @@ Two meshes need no file:
 
 Their material factors are the neutral ones of glTF, so a `.material` file on
 them means what it says.
+
+## Materials per surface
+
+The surfaces of a model are the materials of its glTF file, by the names the
+file gives them. `Model.surfaceName` gives a material without a name the name
+`#<index>`, and two materials of one name are one surface. `materials` on
+`Mesh3D` names a `.material` file for each surface it lists. A surface it does
+not list draws with `material`, and an entry with an empty `material` draws
+its surface with the pass's material. This knight is steel but for its red
+cloth and its skin, which keeps the look of the file:
+
+```zig
+{{#include ../../../snippets/models_surfaces.scene:surfaces}}
+```
+
+The Inspector lists the surfaces of the model under `Surfaces`, each with the
+material it draws with and a button that picks another from the `.material`
+files below the render graph's folder. Below it, each material the entity
+draws with has a section that edits its parameters. When the model is
+exported again with fewer surfaces or a renamed one, an entry for a surface the
+model no longer has changes nothing. The Inspector lists it in red with a
+Remove button. The surfaces of all entities that share a model and a material
+still draw in one instanced draw, with each entity's `tint` and `params`, and
+`ctx.gfx.setUniform` on the material's path changes every surface that draws
+with it ([mesh materials](../materials-and-shaders.md#mesh-materials)).
 
 ## Tint and parameters
 

@@ -58,6 +58,7 @@ const fileio = @import("../fileio.zig");
 const gfx = @import("../gfx.zig");
 const lights_mod = @import("lights.zig");
 const m3 = @import("../math3d.zig");
+const SurfaceMaterial = @import("components.zig").SurfaceMaterial;
 
 const shd = @import("shd_sdfgi");
 
@@ -113,6 +114,8 @@ pub const Static = struct {
     world: Mat4,
     /// The material the mesh is drawn with: part of what its look depends on.
     effect: u16,
+    /// The mesh's `Mesh3D.materials`: the surfaces they name draw with theirs instead of `effect`.
+    surfaces: []const SurfaceMaterial = &.{},
     /// The linear colour of the mesh's `Mesh3D.tint`, which multiplies its albedo.
     tint: [3]f32 = .{ 1, 1, 1 },
 };
@@ -603,6 +606,7 @@ const Img = struct {
 const Entry = struct {
     asset: assets.Handle = assets.invalid,
     effect: u16 = 0,
+    surfaces: u64 = 0,
     tint: [3]f32 = .{ 1, 1, 1 },
     version: u64 = 0,
     rows: [12]f32,
@@ -678,7 +682,7 @@ const Set = struct {
 
     fn track(s: *Set, key: u64, now: Entry) void {
         if (s.table.getPtr(key)) |e| {
-            if (e.asset == now.asset and e.effect == now.effect and std.mem.eql(f32, &e.tint, &now.tint) and e.version == now.version and std.mem.eql(f32, &e.rows, &now.rows)) {
+            if (e.asset == now.asset and e.effect == now.effect and e.surfaces == now.surfaces and std.mem.eql(f32, &e.tint, &now.tint) and e.version == now.version and std.mem.eql(f32, &e.rows, &now.rows)) {
                 e.seen = true;
                 return;
             }
@@ -863,7 +867,13 @@ fn trackStatics(s: *Set, r: *const Run) void {
     for (r.statics) |st| {
         const a = r.models.get(st.asset);
         if (a.skinned()) continue;
-        s.track(st.id, .{ .asset = st.asset, .effect = st.effect, .tint = st.tint, .rows = st.world.rows3x4(), .bounds = a.model.bounds.transformed(st.world) });
+        var surfaces: u64 = 0;
+        if (st.surfaces.len > 0) {
+            var h = std.hash.Wyhash.init(0);
+            for (0..a.model.materials.len) |i| h.update(std.mem.asBytes(&SurfaceMaterial.effectOf(st.surfaces, .{ .gx = r.gfx, .model = &a.model, .surface = i, .default = st.effect })));
+            surfaces = h.final();
+        }
+        s.track(st.id, .{ .asset = st.asset, .effect = st.effect, .surfaces = surfaces, .tint = st.tint, .rows = st.world.rows3x4(), .bounds = a.model.bounds.transformed(st.world) });
     }
     for (r.patches) |pa| s.track(@as(u64, 1) << 63 | pa.id, .{ .version = pa.version, .rows = pa.world.rows3x4(), .bounds = pa.bounds });
     var gone: std.ArrayList(u64) = .empty;
@@ -932,7 +942,8 @@ fn gatherTriangles(s: *Set, r: *const Run, region: Aabb) u32 {
                 if (pi >= gpu_mesh.prims.len) continue;
                 const gp = &gpu_mesh.prims[pi];
                 if (gp.blend) continue;
-                const lk = r.look(r.gfx, st.effect, gp);
+                const effect = SurfaceMaterial.effectOf(st.surfaces, .{ .gx = r.gfx, .model = &a.model, .surface = prim.material, .default = st.effect });
+                const lk = r.look(r.gfx, effect, gp);
                 var t: u32 = 0;
                 while (t + 2 < prim.index_count) : (t += 3) {
                     const ia = mesh.indices[prim.first_index + t];

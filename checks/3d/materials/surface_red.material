@@ -1,0 +1,17 @@
+.{
+    .shader = "builtin:pbr",
+    .note = "A matte red for the surfaces check, which gives it to one surface of a model.",
+    .layout = .static_mesh,
+    .params = .{
+        .{ .name = "base_color", .value = .{ 0.8, 0.04, 0.04, 1 } },
+        .{ .name = "emissive", .value = .{ 0, 0, 0 } },
+        .{ .name = "emissive_strength", .value = .{1} },
+        .{ .name = "metallic", .value = .{0} },
+        .{ .name = "roughness", .value = .{1} },
+        .{ .name = "normal_scale", .value = .{1} },
+        .{ .name = "occlusion", .value = .{1} },
+        .{ .name = "detail_scale", .value = .{8} },
+        .{ .name = "detail_uv", .value = .{0} },
+        .{ .name = "detail_fade", .value = .{ 10, 30 } },
+    },
+}
