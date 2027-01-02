@@ -4,12 +4,14 @@
 const assets = @import("../render3d/assets.zig");
 const camera3d = @import("../camera3d.zig");
 const components = @import("../render3d/components.zig");
+const decal = @import("../render3d/decal.zig");
 const doc_mod = @import("doc.zig");
 const ecs = @import("../ecs/ecs.zig");
 const fields = @import("fields.zig");
 const ig = @import("ig.zig");
 const lights = @import("../render3d/lights.zig");
 const m3 = @import("../math3d.zig");
+const particles = @import("../render3d/particles.zig");
 const physics3d = @import("../physics3d/physics3d.zig");
 const pick3 = @import("pick3.zig");
 const probe = @import("../render3d/probe.zig");
@@ -18,6 +20,7 @@ const scene = @import("../scene/scene.zig");
 const std = @import("std");
 const terrain = @import("../render3d/terrain.zig");
 const tr = @import("../transform.zig");
+const volfog = @import("../render3d/volfog.zig");
 const widgets = @import("widgets.zig");
 
 const Vec3 = m3.Vec3;
@@ -275,6 +278,9 @@ fn fieldFloat(f: *const scene.Field, bytes: []const u8, name: []const u8) ?f32 {
     return std.mem.bytesToValue(f32, bytes[loc.offset..][0..4]);
 }
 
+/// The box entity `e` fills in the world: its model or terrain, its reflection probe, collider, fog volume or
+/// decal, or the space the particles of its emitter reach in a lifetime from their start shape, speed and
+/// gravity. Anything else is a box of `point_extent` around it.
 pub fn ownBounds(doc: *Doc, e: Entity) ?Aabb {
     const w = doc.world();
     if (boxOf(w, e)) |b| return b.local.transformed(b.world);
@@ -292,6 +298,27 @@ pub fn ownBounds(doc: *Doc, e: Entity) ?Aabb {
         };
         return (Aabb{ .min = half.neg(), .max = half }).transformed(Mat4.compose(c.pos, c.rot, Vec3.one));
     }
+    const placed = Mat4.compose(g.pos, g.rot, g.scale);
+    if (w.get(volfog.FogVolume, e)) |v| return (Aabb{ .min = v.size.scale(-0.5), .max = v.size.scale(0.5) }).transformed(placed);
+    if (w.get(decal.Decal, e)) |d| return (Aabb{ .min = d.size.scale(-0.5), .max = d.size.scale(0.5) }).transformed(placed);
+    if (w.get(particles.GpuParticles3D, e)) |p| {
+        const pr = p.process;
+        const radius = pr.emission_extents.x;
+        const half: Vec3 = switch (pr.emission_shape) {
+            .point => .zero,
+            .sphere, .sphere_surface => Vec3.v(radius, radius, radius),
+            .box => pr.emission_extents,
+            .ring => Vec3.v(radius, pr.emission_extents.y, radius),
+        };
+        var b = (Aabb{ .min = pr.emission_offset.sub(half), .max = pr.emission_offset.add(half) }).transformed(placed);
+        const flown = @max(@abs(pr.initial_velocity_min), @abs(pr.initial_velocity_max)) * p.lifetime + @max(p.size.x, p.size.y) * pr.scale_max * 0.5;
+        const fallen = pr.gravity.scale(0.5 * p.lifetime * p.lifetime);
+        b.min = b.min.sub(Vec3.v(flown, flown, flown));
+        b.max = b.max.add(Vec3.v(flown, flown, flown));
+        b.grow(b.min.add(fallen));
+        b.grow(b.max.add(fallen));
+        return b;
+    }
     const h = Vec3.v(point_extent, point_extent, point_extent);
     return .{ .min = g.pos.sub(h), .max = g.pos.add(h) };
 }
@@ -303,7 +330,7 @@ pub fn boundsOf(doc: *Doc, items: []const Doc.Item, sid: u32) ?Aabb {
     const w = doc.world();
     var out: ?Aabb = null;
     const own = ownBounds(doc, e);
-    const has_extent = boxOf(w, e) != null or colliderOf(doc, e) != null or lightKind(w, e) != null or w.has(camera3d.Camera3D, e) or w.has(probe.ReflectionProbe3D, e);
+    const has_extent = boxOf(w, e) != null or colliderOf(doc, e) != null or lightKind(w, e) != null or w.has(camera3d.Camera3D, e) or w.has(probe.ReflectionProbe3D, e) or w.has(volfog.FogVolume, e) or w.has(decal.Decal, e) or w.has(particles.GpuParticles3D, e);
     if (has_extent) return own;
     for (items) |it| {
         if (it.e.eql(e) or !tr.isDescendantOf(w, it.e, e)) continue;
