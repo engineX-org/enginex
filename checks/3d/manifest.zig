@@ -216,6 +216,13 @@ pub const checks = [_]Check{
         .about = "Rendered check of temporal antialiasing and the render scale (window and GPU)",
     },
     .{
+        .name = "taashade",
+        .scene = "scenes/taashade.scene",
+        .features = &.{"taa"},
+        .msaa = false,
+        .about = "Rendered check that temporal antialiasing keeps a still scene still: the faces of a cube, lit and unlit, and the ground stay the same from frame to frame (window and GPU)",
+    },
+    .{
         .name = "taasharpen",
         .scene = "scenes/taasharpen.scene",
         .features = &.{"taa"},

@@ -48,6 +48,7 @@ pub const streaming = @import("geometry/streaming.zig");
 pub const surfaces = @import("lighting/surfaces.zig");
 pub const taa = @import("aa/taa.zig");
 pub const taamotion = @import("aa/taamotion.zig");
+pub const taashade = @import("aa/taashade.zig");
 pub const taasharpen = @import("aa/taasharpen.zig");
 pub const terrain = @import("geometry/terrain.zig");
 const terrainpasses = @import("geometry/terrainpasses.zig");

@@ -19,6 +19,7 @@
 @vs vs_g_static
 @glsl_options fixup_clipspace
 layout(binding=0) uniform sys_vs_frame { mat4 view_proj; };
+precise gl_Position;
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 tangent;

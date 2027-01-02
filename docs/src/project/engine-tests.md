@@ -139,6 +139,7 @@ request.
 | `test-checks3d-surfaces` | Rendered check of a material per surface of a model: two surfaces with their own materials, a surface that keeps the entity's material, no new draw or pipeline for another model with the same materials, and setUniform on a surface's material (window and GPU) |
 | `test-checks3d-taa` | Rendered check of temporal antialiasing and the render scale (window and GPU) |
 | `test-checks3d-taamotion` | Rendered check of the velocity of moving, skinned and blended meshes under temporal antialiasing (window and GPU) |
+| `test-checks3d-taashade` | Rendered check that temporal antialiasing keeps a still scene still: the faces of a cube, lit and unlit, and the ground stay the same from frame to frame (window and GPU) |
 | `test-checks3d-taasharpen` | Rendered check that the sharpening of the temporal pass cannot push a bright rim past its bound (window and GPU) |
 | `test-checks3d-terrain` | Rendered check of Terrain3D: the splat layers where the splat map puts them, the light on the slopes, the outline of a known ridge, the same on a turned and scaled terrain, and no pop or crack where chunks change level (window and GPU) |
 | `test-checks3d-terraingi` | Rendered check of Terrain3D in SDFGI: the terrain bounces the colour of its layers onto a wall, and a change of its splat map or its transform reaches the light (window and GPU) |
