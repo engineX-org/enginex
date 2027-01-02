@@ -61,7 +61,7 @@ pub const Line3D = struct {
         .width = .{ .min = 0, .max = 100, .step = 0.005 },
         .metallic = .{ .min = 0, .max = 1, .step = 0.01 },
         .roughness = .{ .min = 0, .max = 1, .step = 0.01 },
-        .material = .{ .asset = .other, .ext = data_files.material },
+        .material = .{ .asset = .material, .ext = data_files.material },
         .up = .{ .when = .{ .facing = .{.up} } },
     };
 

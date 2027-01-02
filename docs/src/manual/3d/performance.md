@@ -133,11 +133,12 @@ every mesh are then tested against that buffer. Nothing is read back from the
 GPU and nothing is kept from the last frame, so the result is the same on every
 backend, and a camera cut or a fast turn needs no special case.
 
-Only opaque meshes with the material of the pass occlude. A skinned mesh, a
-mesh with morph targets, a mesh with its own material and a mesh in a fade
-occlude nothing, and the blended and alpha tested primitives of a mesh are
-left out of the buffer. All of them can still be hidden. A one-sided mesh
-occludes only from its front, as it is drawn.
+Only opaque surfaces occlude. A skinned mesh, a mesh with morph targets and a
+mesh in a fade occlude nothing. The blended and alpha tested primitives of a
+mesh are left out of the buffer, and so are the surfaces whose material, from
+`Mesh3D.material` or `Mesh3D.materials`, blends or runs a game's shader, which
+may move the vertices or discard pixels. All of them can still be hidden. A
+one-sided mesh occludes only from its front, as it is drawn.
 
 The test never leaves out what can show. The cost is that a mesh peeking out
 by less than a texel of the buffer, about 0.4 % of the screen width, is drawn

@@ -1,0 +1,44 @@
+.{
+    .version = 1,
+    .entities = .{
+        .{
+            .id = 1,
+            .name = "camera",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 0, 1.2, 6 } },
+                .Camera3D = .{ .fov_deg = 55, .far = 100, .priority = 1 },
+            },
+        },
+        .{
+            .id = 2,
+            .name = "sun",
+            .components = .{
+                .Transform3D = .{ .rot_deg = .{ -30, 0, 0 } },
+                .DirectionalLight3D = .{ .intensity = 2, .shadow_distance = 30 },
+            },
+        },
+        .{
+            .id = 3,
+            .name = "environment",
+            .components = .{
+                .Environment = .{ .sun_size_deg = 0 },
+            },
+        },
+        .{
+            .id = 4,
+            .name = "split",
+            .components = .{
+                .Transform3D = .{ .pos = .{ -1.5, 0, 0 } },
+                .Mesh3D = .{ .mesh = "checks/two_surfaces.glb", .materials = .{ .{ .surface = "Cloth", .material = "materials/surface_red.material" }, .{ .surface = "Trim", .material = "materials/surface_blue.material" } } },
+            },
+        },
+        .{
+            .id = 5,
+            .name = "fallback",
+            .components = .{
+                .Transform3D = .{ .pos = .{ 1.5, 0, 0 } },
+                .Mesh3D = .{ .mesh = "checks/two_surfaces.glb", .material = "materials/surface_blue.material", .materials = .{ .{ .surface = "Cloth", .material = "materials/surface_red.material" } }, .tint = "808080" },
+            },
+        },
+    },
+}

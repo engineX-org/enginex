@@ -209,6 +209,20 @@ pub const Host = struct {
         return null;
     }
 
+    /// The folder of the graph file, as `Source.name` names it from the project folder: a material's name is its path
+    /// from this folder. Empty for a graph in the project folder itself.
+    pub fn materialFolder(h: *const Host) []const u8 {
+        return std.Io.Dir.path.dirname(h.source.name) orelse "";
+    }
+
+    /// True when the material `name` has a file next to the graph or an embedded copy, so that it loads.
+    pub fn hasMaterial(h: *const Host, name: []const u8) bool {
+        for (h.source.materials) |e| if (std.mem.eql(u8, e.name, name)) return true;
+        const disk = h.materialDiskPath(name) orelse return false;
+        defer h.gpa.free(disk);
+        return @import("../fileio.zig").exists(disk);
+    }
+
     fn materialDiskPath(h: *const Host, name: []const u8) ?[:0]u8 {
         const gp = h.source.path orelse return null;
         const slash = std.mem.findLastAny(u8, gp, "/\\");

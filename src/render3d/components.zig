@@ -7,9 +7,11 @@ const decal = @import("decal.zig");
 const distance = @import("distance.zig");
 const ecs = @import("../ecs/ecs.zig");
 const environment = @import("environment.zig");
+const gfx = @import("../gfx.zig");
 const lights = @import("lights.zig");
 const line = @import("line.zig");
 const m = @import("../math.zig");
+const model_mod = @import("model.zig");
 const morph = @import("morph.zig");
 const particles = @import("particles.zig");
 const probe = @import("probe.zig");
@@ -66,10 +68,15 @@ pub const Mesh3D = struct {
     /// The `.glb` or `.gltf` file, relative to the asset root.
     mesh: []const u8 = "",
     /// A `.material` file that replaces the material of the render graph pass for this entity
-    /// (relative to the graph's folder). Empty uses the pass's. The glTF file still supplies the
-    /// textures and factors the material multiplies. A material whose `blend` is not `.none` draws the
-    /// mesh in the transparent pass, without a shadow.
+    /// (relative to the graph's folder), on every surface that `materials` does not name. Empty uses the
+    /// pass's. The glTF file still supplies the textures and factors the material multiplies. A material
+    /// whose `blend` is not `.none` draws its surfaces in the transparent pass, without a shadow.
     material: []const u8 = "",
+    /// A material for each surface of the model it names: the surfaces are the materials of the glTF file,
+    /// by their names (`Model.surfaceName`). A surface it does not name draws with `material`. An entry whose
+    /// surface the model does not have, such as after the model was exported again with the surface renamed,
+    /// changes nothing; the Inspector marks it.
+    materials: []const SurfaceMaterial = &.{},
     /// A colour (sRGB) that multiplies the base colour of the standard material, alpha included. A mesh shader reads
     /// it as `inst_tint` in its vertex stage and `v_tint` in its fragment stage (`enginex/mesh.glsl`), in linear
     /// values. Meshes of one model and material with different tints still draw as one instanced draw.
@@ -117,7 +124,8 @@ pub const Mesh3D = struct {
     pub const scene_skip = .{"rt"};
     pub const scene_hints = .{
         .mesh = .{ .asset = .other, .ext = .{ ".glb", ".gltf" } },
-        .material = .{ .asset = .other, .ext = data_files.material },
+        .material = .{ .asset = .material, .ext = data_files.material },
+        .materials = .{ .hidden = true },
         .layers = .{ .bits = mesh_bits },
         .visibility_parent = .{ .pick = .{ .entity_with = .{ .component = "Mesh3D" } } },
     };
@@ -127,6 +135,7 @@ pub const Mesh3D = struct {
         asset: assets.Handle = assets.invalid,
         /// Registry index of the override material, or 0xffff.
         material: u16 = 0xffff,
+        surfaces_loaded: []const SurfaceMaterial = &.{},
         blend: bool = false,
         /// The model or the material did not load. The renderer tries again once `Models.forgets` is past `failed_at`.
         failed: bool = false,
@@ -140,6 +149,30 @@ pub const Mesh3D = struct {
         /// Index of the model in the streamer's table (`streaming.zig`), or none.
         stream: u32 = std.math.maxInt(u32),
     };
+};
+
+pub const SurfaceMaterial = struct {
+    pub const scene_hints = .{ .material = .{ .asset = .material, .ext = data_files.material } };
+
+    /// The surface's name, as `Model.surfaceName` gives it.
+    surface: []const u8 = "",
+    /// A `.material` file, as for `Mesh3D.material`. Empty draws the surface with the pass's material.
+    material: []const u8 = "",
+
+    pub fn find(list: []const SurfaceMaterial, surface: []const u8) ?[]const u8 {
+        for (list) |sm| if (std.mem.eql(u8, sm.surface, surface)) return sm.material;
+        return null;
+    }
+
+    /// The registry index of the material surface `surface` of `model` draws with: the loaded material `list` names
+    /// for it, 0xffff (the pass's) for an empty one, and `default` when `list` does not name the surface or its
+    /// material did not load.
+    pub fn effectOf(list: []const SurfaceMaterial, o: struct { gx: *const gfx.Gfx, model: *const model_mod.Model, surface: usize, default: u16 }) u16 {
+        var nb: [24]u8 = undefined;
+        const path = find(list, o.model.surfaceName(o.surface, &nb)) orelse return o.default;
+        if (path.len == 0) return 0xffff;
+        return o.gx.registry.find(path) orelse o.default;
+    }
 };
 
 /// Every 3D component the engine registers for scene files, in the order they are written.

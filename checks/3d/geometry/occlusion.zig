@@ -31,7 +31,7 @@ const cuts = [_]Pose{
     .{ .pos = Vec3.v(0, 2.5, -10), .yaw = std.math.pi, .name = "behind the wall, looking at its back" },
     .{ .pos = Vec3.v(3, -4, 10), .pitch = 0.5, .name = "under the ground" },
     .{ .pos = Vec3.v(0, 2, 1.3), .pitch = 0, .name = "against the wall" },
-    .{ .pos = Vec3.v(0, 2, 0.2), .pitch = 0, .name = "inside the wall" },
+    .{ .pos = Vec3.v(0, 2, 0.2), .pitch = 0, .mover = 12, .name = "inside the wall" },
     .{ .pos = Vec3.v(0, 45, 6), .pitch = -1.45, .name = "high above" },
     .{ .pos = Vec3.v(-10.5, 2.5, 3), .yaw = -0.5, .name = "at the wall's end, turned toward it" },
 };

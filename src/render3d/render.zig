@@ -80,6 +80,7 @@ const Mat4 = m3.Mat4;
 const Aabb = m3.Aabb;
 const Frustum = m3.Frustum;
 const Mesh3D = comps.Mesh3D;
+const SurfaceMaterial = comps.SurfaceMaterial;
 const Animator3D = anim.Animator3D;
 const alloc = fileio.alloc;
 
@@ -253,10 +254,15 @@ const DrawList = struct {
     }
 };
 
+const SurfaceFx = struct { effect: u16, blend: bool, occludes: bool };
+
 const EntityDraw = struct {
     asset: assets.Handle,
     material: u16,
     blend: bool = false,
+    surfaces: []const SurfaceMaterial = &.{},
+    surface_first: u32 = 0,
+    surface_count: u32 = 0,
     id: u32,
     gen: u32 = 0,
     world: Mat4,
@@ -442,6 +448,12 @@ pub fn resolveOne(o: struct { assets: *Assets, pool: ?*jobs.Pool, gfx: ?*gfx.Gfx
             break :blk no_effect;
         };
         if (mr.rt.material != no_effect) mr.rt.blend = device.effectDesc(mr.rt.material).blend != .none;
+    }
+    if ((mr.rt.surfaces_loaded.ptr != mr.materials.ptr or mr.rt.surfaces_loaded.len != mr.materials.len) and !device.headless) {
+        for (mr.materials) |sm| if (sm.material.len > 0) {
+            _ = device.ensureMaterial(sm.material);
+        };
+        mr.rt.surfaces_loaded = mr.materials;
     }
 }
 
@@ -629,6 +641,7 @@ fn cullOne(ctx: CullCtx, e: ecs.Entity, mr: *Mesh3D, g: tr.GlobalTransform3D, pr
         .asset = mr.rt.asset,
         .material = mr.rt.material,
         .blend = mr.rt.blend,
+        .surfaces = mr.materials,
         .id = e.index,
         .gen = e.generation,
         .world = wm,
@@ -1210,6 +1223,7 @@ pub const Render3d = struct {
     time_now: f32 = 0,
     time_prev: f32 = 0,
     ents: []EntityDraw = &.{},
+    surface_fx: std.ArrayList(SurfaceFx) = .empty,
     extract_order: std.ArrayList(u64) = .empty,
     extract_counts: ExtractCounts = .{},
     camera_opaque: DrawList = .{},
@@ -1431,6 +1445,22 @@ pub const Render3d = struct {
         return idx;
     }
 
+    fn resolveSurfaces(self: *Render3d, gx: *gfx.Gfx, ents: []EntityDraw) void {
+        if (gx.headless) return;
+        for (ents) |*e| {
+            if ((e.surfaces.len == 0 and e.material == no_effect) or e.terrain != no_terrain) continue;
+            const md = &self.frame.models.get(e.asset).model;
+            e.surface_first = @intCast(self.surface_fx.items.len);
+            e.surface_count = @intCast(md.materials.len);
+            for (0..md.materials.len) |i| {
+                const effect = SurfaceMaterial.effectOf(e.surfaces, .{ .gx = gx, .model = md, .surface = i, .default = e.material });
+                const blend = if (effect == e.material) e.blend else effect != no_effect and gx.effectDesc(effect).blend != .none;
+                const moves = effect != no_effect and usesGameProgram(gx.effectDesc(effect));
+                self.surface_fx.append(alloc, .{ .effect = effect, .blend = blend, .occludes = !blend and !moves }) catch @panic("oom");
+            }
+        }
+    }
+
     fn addEntity(self: *Render3d, list: *DrawList, e: *const EntityDraw, pass: Pass, transparent_list: ?*DrawList) void {
         const asset = self.frame.models.get(e.asset);
         const fade: f32 = switch (pass) {
@@ -1454,7 +1484,8 @@ pub const Render3d = struct {
             const job: u32 = if (asset.model.meshes[inst.mesh].morph != null) self.morphJob(e, @intCast(inst.mesh)) else no_morph;
             const skin: u32 = if (skinned) self.skinJob(e, @intCast(inst.mesh), job, pass == .camera and !self.adding_context) else no_morph;
             for (mesh.prims, 0..) |prim, pi| {
-                const blended = prim.blend or e.blend;
+                const fx: SurfaceFx = if (e.surface_count > 0) self.surface_fx.items[e.surface_first + asset.model.meshes[inst.mesh].primitives[pi].material] else .{ .effect = e.material, .blend = e.blend, .occludes = e.material == no_effect };
+                const blended = prim.blend or fx.blend;
                 if (pass == .shadow and (blended or prim.alpha_cutoff >= 0)) continue;
                 if (pass == .probe and blended) continue;
                 const target = if (blended and pass == .camera) (transparent_list orelse continue) else list;
@@ -1465,13 +1496,13 @@ pub const Render3d = struct {
                     self.prev_pool.append(alloc, if (skinned) rowsOf(e.prev_world) else rowsOf(e.prev_world.mul(inst.offset))) catch @panic("oom");
                 }
                 target.items.append(alloc, .{
-                    .key = makeKey(e.material, skinned, e.asset.index, @intCast(inst.mesh), @intCast(pi)) | @intFromBool(e.gi_off) | (if (fade < 1) @as(u64, 2) else 0) | (@as(u64, level) << 4),
+                    .key = makeKey(fx.effect, skinned, e.asset.index, @intCast(inst.mesh), @intCast(pi)) | @intFromBool(e.gi_off) | (if (fade < 1) @as(u64, 2) else 0) | (@as(u64, level) << 4),
                     .dist = e.dist2,
                     .id = e.id,
                     .asset = e.asset,
                     .mesh = @intCast(inst.mesh),
                     .prim = @intCast(pi),
-                    .effect = e.material,
+                    .effect = fx.effect,
                     .skinned = skinned,
                     .rows = if (skinned) rowsOf(e.world) else rowsOf(mat),
                     .prev = prev,
@@ -1600,7 +1631,7 @@ pub const Render3d = struct {
                 if (mr.gi_mode != .static or !mr.visible or mr.rt.failed or !models.alive(mr.rt.asset) or models.madeByGame(mr.rt.asset)) continue;
                 const effect = if (mr.rt.material != no_effect) mr.rt.material else self.opaque_material;
                 const tint = mr.tint.toLinear();
-                self.gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect, .tint = .{ tint.r, tint.g, tint.b } }) catch @panic("oom");
+                self.gi_statics.append(alloc, .{ .id = ent.index, .asset = mr.rt.asset, .world = Mat4.compose(g.pos, g.rot, g.scale), .effect = effect, .surfaces = mr.materials, .tint = .{ tint.r, tint.g, tint.b } }) catch @panic("oom");
             }
         }
         var tit = self.terrains.of(w);
@@ -1766,6 +1797,7 @@ pub const Render3d = struct {
                     .asset = mr.rt.asset,
                     .material = mr.rt.material,
                     .blend = mr.rt.blend,
+                    .surfaces = mr.materials,
                     .id = ent.index,
                     .gen = ent.generation,
                     .world = wm,
@@ -1820,6 +1852,7 @@ pub const Render3d = struct {
                 self.probe_masks.append(alloc, mask) catch @panic("oom");
             }
         }
+        self.resolveSurfaces(gx, self.probe_ents.items);
         for (self.probe_ents.items, self.probe_masks.items) |*e, mask| {
             for (0..captures.len) |k| {
                 if (mask & (@as(u8, 1) << @intCast(k)) != 0) self.addEntity(&self.probe_lists[k], e, .probe, null);
@@ -2155,12 +2188,15 @@ pub const Render3d = struct {
         if (ctx) |cw| self.terrains.sync(.{ .w = cw, .loaded = loaded, .frame = self.terrain_frame, .device = device });
         self.frame.models = loaded.models.table();
         self.gatherGi(w, view);
+        self.surface_fx.clearRetainingCapacity();
         const total = self.extract(.{ .gfx = gx, .w = w, .buf = &self.ents, .view = view, .alpha = alpha });
         const n_ents = total.drawn;
+        self.resolveSurfaces(gx, self.ents[0..n_ents]);
         self.stats.entities = @intCast(total.all);
         if (self.frame.taa_on) self.trackPoses(self.ents[0..n_ents]);
         if (self.settings.occlusion_culling) self.cullOccluded(self.ents[0..n_ents]);
         const ctx_drawn: u32 = if (ctx) |cw| self.extract(.{ .gfx = gx, .w = cw, .buf = &self.context_ents, .view = view, .alpha = alpha }).drawn else 0;
+        self.resolveSurfaces(gx, self.context_ents[0..ctx_drawn]);
 
         self.inst_rows.clearRetainingCapacity();
         self.inst_looks.clearRetainingCapacity();
@@ -2246,16 +2282,22 @@ pub const Render3d = struct {
     }
 
     fn occluderTriangles(self: *Render3d, e: *const EntityDraw) u32 {
-        if (!e.visible or e.fade < 1 or e.material != no_effect or e.terrain != no_terrain) return 0;
+        if (!e.visible or e.fade < 1 or e.terrain != no_terrain) return 0;
+        if (e.surface_count == 0 and (e.material != no_effect or e.surfaces.len > 0)) return 0;
         const asset = self.frame.models.get(e.asset);
         if (asset.skinned()) return 0;
         for (asset.model.meshes) |mesh| if (mesh.morph != null) return 0;
         var n: u32 = 0;
-        for (asset.model.instances) |inst| for (asset.meshes[inst.mesh].prims) |prim| {
-            if (prim.blend or prim.alpha_cutoff >= 0) continue;
+        for (asset.model.instances) |inst| for (asset.meshes[inst.mesh].prims, asset.model.meshes[inst.mesh].primitives) |prim, range| {
+            if (!self.primOccludes(e, prim, range)) continue;
             n += prim.index_count / 3;
         };
         return n;
+    }
+
+    fn primOccludes(self: *const Render3d, e: *const EntityDraw, prim: assets.Prim, range: model_mod.Primitive) bool {
+        if (prim.blend or prim.alpha_cutoff >= 0) return false;
+        return e.surface_count == 0 or self.surface_fx.items[e.surface_first + range.material].occludes;
     }
 
     fn rasteriseOccluder(self: *Render3d, e: *const EntityDraw, vp: Mat4) void {
@@ -2278,7 +2320,7 @@ pub const Render3d = struct {
                 };
             }
             for (asset.meshes[inst.mesh].prims, mesh.primitives) |prim, range| {
-                if (prim.blend or prim.alpha_cutoff >= 0) continue;
+                if (!self.primOccludes(e, prim, range)) continue;
                 const side: occlusion.Side = if (prim.double_sided) .both else .back;
                 const idx = mesh.indices[range.first_index..][0..range.index_count];
                 var t: usize = 0;
@@ -4552,6 +4594,7 @@ pub const Render3d = struct {
         self.pipes.deinit(alloc);
         self.extract_order.deinit(alloc);
         if (self.ents.len > 0) alloc.free(self.ents);
+        self.surface_fx.deinit(alloc);
         if (self.context_ents.len > 0) alloc.free(self.context_ents);
     }
 };

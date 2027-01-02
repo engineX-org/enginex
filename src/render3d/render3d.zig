@@ -46,6 +46,7 @@ pub const Trail3D = trail.Trail3D;
 pub const line = @import("line.zig");
 pub const Line3D = line.Line3D;
 pub const Mesh3D = comps.Mesh3D;
+pub const SurfaceMaterial = comps.SurfaceMaterial;
 pub const DirectionalLight3D = lights.DirectionalLight3D;
 pub const PointLight3D = lights.PointLight3D;
 pub const SpotLight3D = lights.SpotLight3D;

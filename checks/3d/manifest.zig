@@ -95,6 +95,11 @@ pub const checks = [_]Check{
         .about = "Rendered check of a Mesh3D's tint and params: 100 tints in one batch, a game's shader that leans and glows by params, no new pipeline when they change (window and GPU)",
     },
     .{
+        .name = "surfaces",
+        .scene = "scenes/surfaces.scene",
+        .about = "Rendered check of a material per surface of a model: two surfaces with their own materials, a surface that keeps the entity's material, no new draw or pipeline for another model with the same materials, and setUniform on a surface's material (window and GPU)",
+    },
+    .{
         .name = "water",
         .scene = "scenes/water.scene",
         .graph = "water.zon",

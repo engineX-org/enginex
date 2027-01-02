@@ -350,6 +350,7 @@ fn missingFile(ctx: *const FieldRows, f: *const Field, current: []const u8, kind
         },
         .data => return dataNote(&ed.doc, &ed.run_assets.files, &f.hint, current) == .missing,
         .texture, .sound, .font, .other, .panorama => return !ed.run_assets.files.has(current),
+        .material => return if (ed.gx.graphHost()) |h| !h.hasMaterial(current) else false,
     }
 }
 
@@ -412,7 +413,7 @@ fn assetControls(ctx: *FieldRows, f: *const Field, bytes: []u8, kind: scene.Asse
             .missing => ig.textColoredf(missing_col, "missing", .{}),
             .unowned => ig.textColoredf(ig.v4(1, 0.4, 0.4, 1), "not a file of this kind", .{}),
         },
-        .scene => if (ctx.missingFile(f, current, kind)) ig.textColoredf(missing_col, "missing", .{}),
+        .scene, .material => if (ctx.missingFile(f, current, kind)) ig.textColoredf(missing_col, "missing", .{}),
         .sound, .font, .other, .panorama => {
             if (!f.hint.extFits(current)) {
                 wrongExt(&f.hint);
