@@ -14,6 +14,8 @@ pub const Run = struct {
     fails: bool = false,
     /// The size of the GPU buffer pool of the run (`app.Options.buffer_pool_size`); null keeps the default.
     buffer_pool_size: ?u32 = null,
+    /// The bytes of the run's uniform buffer (`app.Options.uniform_buffer_size`); null keeps the default.
+    uniform_buffer_size: ?u32 = null,
 };
 
 pub const Check = struct {
@@ -160,6 +162,20 @@ pub const checks = [_]Check{
         .scene = "scenes/terrainlarge.scene",
         .kind = .editor,
         .about = "Editor check of a terrain of 4097 x 4097 samples in the Scene and the Game view at once (window and GPU)",
+    },
+    .{
+        .name = "terrainuniforms",
+        .scene = "scenes/terrainuniforms.scene",
+        .features = &.{ "ssr", "taa" },
+        .msaa = false,
+        .runs = &.{ .{ .name = default_run }, .{ .name = "small", .uniform_buffer_size = 256 * 1024 }, .{ .name = "particles", .features = &.{"particles"}, .uniform_buffer_size = 256 * 1024 } },
+        .about = "Rendered check of a terrain of 4097 x 4097 samples seen whole: every stage fits the uniform buffer with under a byte per chunk, and a frame that does not fit, through terrains or through particles, logs one error and goes on (window and GPU)",
+    },
+    .{
+        .name = "editorterrainuniforms",
+        .scene = "scenes/terrainuniforms.scene",
+        .kind = .editor,
+        .about = "Editor check of a terrain of 4097 x 4097 samples seen whole in the Scene and the Game view at once: no frame overflows the uniform buffer (window and GPU)",
     },
     .{
         .name = "detail",

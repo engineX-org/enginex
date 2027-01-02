@@ -155,14 +155,16 @@ pub const View = struct {
             bind.vertex_buffer_offsets[0] = @intCast(d.first * @sizeOf(Vertex));
             const fs = (look).applyFragment(.{ .view = view, .depth_view = o.depth_view, .depth_ratio = o.depth_ratio, .velocity = o.velocity, .bind = &bind });
             sg.applyBindings(bind);
-            sg.applyUniforms(shd.UB_tl_vs, sg.asRange(&vs));
+            const u = &view.gfx.uniforms;
+            u.apply(.{ .slot = shd.UB_tl_vs, .data = sg.asRange(&vs) });
             if (o.velocity) {
                 var vv = std.mem.zeroes(shd.TlVel);
                 vv.cur_vp = view.cur_vp.m;
                 vv.prev_vp = view.prev_vp.m;
-                sg.applyUniforms(shd.UB_tl_vel, sg.asRange(&vv));
+                u.apply(.{ .slot = shd.UB_tl_vel, .data = sg.asRange(&vv) });
             }
-            sg.applyUniforms(shd.UB_tl_fs, sg.asRange(&fs));
+            u.apply(.{ .slot = shd.UB_tl_fs, .data = sg.asRange(&fs) });
+            if (!u.drawable()) continue;
             sg.draw(0, @intCast(d.count), 1);
         }
         if (o.velocity) view.pipes.velocity_ribbons = @intCast(view.trails.draws.items.len);
@@ -375,18 +377,20 @@ pub const ParticleStrips = struct {
         bind.samplers[shd.SMP_st_smp] = s.pipes.fetch;
         const fs = (p.look).applyFragment(.{ .view = o.view, .depth_view = o.depth_view, .depth_ratio = o.depth_ratio, .velocity = o.velocity, .bind = &bind });
         sg.applyBindings(bind);
-        sg.applyUniforms(shd.UB_tl_vs, sg.asRange(&vs));
-        sg.applyUniforms(shd.UB_tp_vs, sg.asRange(&tp));
+        const u = &o.view.gfx.uniforms;
+        u.apply(.{ .slot = shd.UB_tl_vs, .data = sg.asRange(&vs) });
+        u.apply(.{ .slot = shd.UB_tp_vs, .data = sg.asRange(&tp) });
         if (o.velocity) {
             var vv = std.mem.zeroes(shd.TlVel);
             vv.cur_vp = o.view.cur_vp.m;
             vv.prev_vp = o.view.prev_vp.m;
-            sg.applyUniforms(shd.UB_tl_vel, sg.asRange(&vv));
+            u.apply(.{ .slot = shd.UB_tl_vel, .data = sg.asRange(&vv) });
             var mv = std.mem.zeroes(shd.TpMove);
             mv.move = .{ p.move_dt, 0, 0, 0 };
-            sg.applyUniforms(shd.UB_tp_move, sg.asRange(&mv));
+            u.apply(.{ .slot = shd.UB_tp_move, .data = sg.asRange(&mv) });
         }
-        sg.applyUniforms(shd.UB_tl_fs, sg.asRange(&fs));
+        u.apply(.{ .slot = shd.UB_tl_fs, .data = sg.asRange(&fs) });
+        if (!u.drawable()) return;
         sg.draw(0, @intCast(2 * (k + 1)), @intCast(s.amount));
     }
 };

@@ -225,7 +225,8 @@ pub const Custom = struct {
     bounds: Rect,
     /// Called once per frame before any pass begins, for work that cannot run inside a pass (compute).
     prepare: ?*const fn (data: *anyopaque, gfx: *Gfx) void = null,
-    /// Called inside the pass of the canvas, at its place in the draw order.
+    /// Called inside the pass of the canvas, at its place in the draw order. It applies its uniforms with
+    /// `env.gfx.uniforms.apply` and skips its draw when `env.gfx.uniforms.drawable()` is false.
     draw: *const fn (data: *anyopaque, env: *const CustomEnv) void,
 };
 
@@ -860,6 +861,7 @@ pub const Gfx = struct {
     uniform_slots: std.ArrayList(?u32) = .empty,
     uniform_gen: u32 = 0,
     uniform_scratch: []align(16) u8 = &.{},
+    uniforms: Uniforms = .{},
     /// A run with no graphics device. Nothing is drawn, and `setup` does nothing.
     headless: bool = false,
     /// No window: the engine made the device itself (`createOffscreenDevice`) and the final image is the
@@ -1132,9 +1134,9 @@ pub const Gfx = struct {
 
     /// Applies the uniform blocks of material effect `ed` (its parameters and engine fields) for a mesh draw on a
     /// game's program, after its pipeline is applied. A non-null `stage` applies only that stage's blocks; the
-    /// depth and velocity programs of a moving mesh take only the vertex stage's.
+    /// depth and velocity programs of a moving mesh take only the vertex stage's. The blocks count in `uniforms`.
     pub fn applyMaterialBlocks(self: *Gfx, ed: *const fxm.EffectDesc, stage: ?fxm.Stage, assets: *Assets) void {
-        self.applyBlocks(ed, null, .{ .eye = .{}, .xform = .{ 1, 1, 0, 0 }, .stage = stage, .assets = assets });
+        self.applyBlocks(ed, null, .{ .eye = .{}, .xform = .{ 1, 1, 0, 0 }, .stage = stage, .assets = assets, .counted = true });
     }
 
     /// The shader of the engine program `name` (its `@program` name, without `builtin:`): the one shader hot reload
@@ -1584,12 +1586,13 @@ pub const Gfx = struct {
         return self.fixed_size != null and !(self.offscreen and self.is_vk);
     }
 
-    /// Starts the graphics device with room for `buffer_pool_size` GPU buffers, `image_pool_size` images and
-    /// `view_pool_size` views, and loads the render graph `graph`. A headless run has neither: `setupHeadless`.
-    pub fn setup(self: *Gfx, o: struct { graph: GraphSource, buffer_pool_size: u32, image_pool_size: u32, view_pool_size: u32 }) void {
+    /// Starts the graphics device with room for `buffer_pool_size` GPU buffers, `image_pool_size` images,
+    /// `view_pool_size` views and `uniform_buffer_size` bytes of uniforms a frame, and loads the render graph
+    /// `graph`. A headless run has neither: `setupHeadless`.
+    pub fn setup(self: *Gfx, o: struct { graph: GraphSource, buffer_pool_size: u32, image_pool_size: u32, view_pool_size: u32, uniform_buffer_size: u32 }) void {
         if (self.headless) return;
         const src = o.graph;
-        sg.setup(.{ .environment = self.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = uniform_buffer_size, .buffer_pool_size = @intCast(o.buffer_pool_size), .view_pool_size = @intCast(o.view_pool_size), .image_pool_size = @intCast(o.image_pool_size), .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
+        sg.setup(.{ .environment = self.environment(), .logger = .{ .func = sokol.log.func }, .uniform_buffer_size = @intCast(o.uniform_buffer_size), .buffer_pool_size = @intCast(o.buffer_pool_size), .view_pool_size = @intCast(o.view_pool_size), .image_pool_size = @intCast(o.image_pool_size), .shader_pool_size = 256, .pipeline_pool_size = 256, .vulkan = vulkan_desc });
         self.white_tex = textureFromPixels(1, 1, &white_pixel, .RGBA8);
         self.smp_clamp = sg.makeSampler(.{ .min_filter = .LINEAR, .mag_filter = .LINEAR, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
         self.smp_nearest = sg.makeSampler(.{ .min_filter = .NEAREST, .mag_filter = .NEAREST, .wrap_u = .CLAMP_TO_EDGE, .wrap_v = .CLAMP_TO_EDGE });
@@ -1621,8 +1624,9 @@ pub const Gfx = struct {
             .backend = sg.queryBackend(),
             .gl_vertex_components = sg.queryLimits().gl_max_vertex_uniform_components,
             .vk_uniform_range = if (build_options.vk_native and self.is_vk) @intCast(@max(gpu_vk_max_uniform_buffer_range(), 0)) else 0,
-            .uniform_buffer_size = uniform_buffer_size,
+            .uniform_buffer_size = o.uniform_buffer_size,
         });
+        self.uniforms = Uniforms.of(.{ .backend = sg.queryBackend(), .size = o.uniform_buffer_size });
         if (!self.loadGraph(src)) std.process.exit(1);
         self.host.?.caps = .{ .max_samples = self.max_samples, .sdfgi_unsupported = if (sg.queryBackend() == .GLCORE) sdfgi_needs else null };
         self.activate();
@@ -2211,7 +2215,7 @@ pub const Gfx = struct {
                     }
                 },
             };
-            sg.applyUniforms(b.slot, sg.asRange(out));
+            if (f.counted) self.uniforms.apply(.{ .slot = b.slot, .data = sg.asRange(out) }) else sg.applyUniforms(b.slot, sg.asRange(out));
         }
     }
 
@@ -2239,7 +2243,8 @@ pub const Gfx = struct {
                     if (id != eid) continue;
                     const ed = self.registry.get(eid);
                     sg.applyPipeline(pipe);
-                    self.applyBlocks(ed, null, .{ .eye = o.g.eye, .xform = o.xf, .draw = &o.canvas.fx_params.items[b.fx_params], .assets = o.assets });
+                    self.applyBlocks(ed, null, .{ .eye = o.g.eye, .xform = o.xf, .draw = &o.canvas.fx_params.items[b.fx_params], .assets = o.assets, .counted = true });
+                    if (!self.uniforms.drawable()) continue;
                     var bind = sg.Bindings{};
                     bind.vertex_buffers[0] = self.vbuf;
                     self.bindMaterial(.{ .ed = ed, .bind = &bind, .assets = o.assets, .fallback = self.smp_clamp });
@@ -2251,9 +2256,10 @@ pub const Gfx = struct {
             const want: i32 = @as(i32, b.pipe_idx) * 2 + @intFromBool(b.indexed);
             if (cur != want) {
                 sg.applyPipeline(o.pipes_for.get(self, b.pipe_idx, b.indexed));
-                sg.applyUniforms(shd_sprite.UB_vs_params, sg.asRange(&shd_sprite.VsParams{ .xform = o.xf }));
+                self.uniforms.apply(.{ .slot = shd_sprite.UB_vs_params, .data = sg.asRange(&shd_sprite.VsParams{ .xform = o.xf }) });
                 cur = want;
             }
+            if (!self.uniforms.drawable()) continue;
             var bind = sg.Bindings{};
             bind.vertex_buffers[0] = self.vbuf;
             if (b.indexed) bind.index_buffer = self.ibuf;
@@ -2542,7 +2548,7 @@ pub const Gfx = struct {
     fn runLights(self: *Gfx, rt: *const RtStep, g: *const OutGeo, light_first: u32) void {
         if (self.lights.items.len == 0) return;
         sg.applyPipeline(rt.pipe);
-        sg.applyUniforms(shd_light.UB_vs_params, sg.asRange(&shd_light.VsParams{ .xform = g.xf_world }));
+        self.uniforms.apply(.{ .slot = shd_light.UB_vs_params, .data = sg.asRange(&shd_light.VsParams{ .xform = g.xf_world }) });
         var bind = sg.Bindings{};
         bind.vertex_buffers[0] = self.vbuf;
         sg.applyBindings(bind);
@@ -2567,7 +2573,8 @@ pub const Gfx = struct {
             if (@abs(sx) - l.radius > g.vw * 0.5 / z or @abs(sy) - l.radius > g.vh * 0.5 / z) continue;
             fsp.light = .{ l.pos.x, l.pos.y, l.radius, l.shadow };
             fsp.color = .{ l.color.r * l.intensity, l.color.g * l.intensity, l.color.b * l.intensity, 1 };
-            sg.applyUniforms(shd_light.UB_fs_params, sg.asRange(&fsp));
+            self.uniforms.apply(.{ .slot = shd_light.UB_fs_params, .data = sg.asRange(&fsp) });
+            if (!self.uniforms.drawable()) continue;
             sg.draw(light_first + @as(u32, @intCast(i)) * 6, 6, 1);
         }
     }
@@ -2978,6 +2985,7 @@ pub const Gfx = struct {
         const queue = if (self.gpuTiming()) self.timerQueue() else null;
         if (self.gpuTiming()) gpu_timer_end();
         sg.commit();
+        self.uniforms.endFrame();
         if (self.gpuTiming()) {
             gpu_timer_after(queue);
             const v = gpu_timer_poll();
@@ -3133,8 +3141,63 @@ const Target = struct {
 extern fn gpu_mtl_supports_samples(device: ?*const anyopaque, n: c_int) c_int;
 extern fn gpu_vk_max_samples() c_int;
 
-/// Bytes of sokol's uniform buffer, which holds every `sg.applyUniforms` of a frame.
-const uniform_buffer_size = 4 * 1024 * 1024;
+/// Bytes of sokol's uniform buffer, which holds every `sg.applyUniforms` of a frame (`app.Options.uniform_buffer_size`).
+pub const default_uniform_buffer_size: u32 = 4 * 1024 * 1024;
+
+/// What the draws of a frame whose number grows with the content take of sokol's uniform buffer: 3D meshes,
+/// skinning and morph dispatches, particles and their trails, `Trail3D` ribbons, sprites, 2D effects and 2D
+/// lights. Each block counts its size rounded up to `alignment`. These draws may fill all but an eighth of the
+/// buffer, which is left for the fixed passes and the editor's interface. Once a block does not fit, every later
+/// counted draw and dispatch of the frame is skipped, and the frame that starts an overflow logs one error with
+/// the bytes its draws needed and the buffer's size.
+pub const Uniforms = struct {
+    /// The most any backend rounds a block up to (Metal's alignment).
+    pub const alignment = 256;
+
+    /// Bytes of the buffer; 0 where the backend has none (OpenGL, Direct3D 11), which bounds nothing.
+    size: u64 = 0,
+    /// Bytes the counted draws may fill.
+    limit: u64 = 0,
+    used: u64 = 0,
+    /// Bytes the counted draws of this frame asked for, the blocks that did not fit too.
+    needed: u64 = 0,
+    /// A block did not fit: the frame's later blocks are refused and its later counted draws skipped.
+    full: bool = false,
+    skipped: u32 = 0,
+    /// The last finished frame did not fit.
+    overflowing: bool = false,
+
+    fn of(o: struct { backend: sg.Backend, size: u32 }) Uniforms {
+        return switch (o.backend) {
+            .METAL_IOS, .METAL_MACOS, .METAL_SIMULATOR, .VULKAN, .WGPU => .{ .size = o.size, .limit = o.size - o.size / 8 },
+            else => .{},
+        };
+    }
+
+    /// Applies a block of a counted draw or dispatch, or sets `full` when it does not fit.
+    pub fn apply(u: *Uniforms, o: struct { slot: u32, data: sg.Range }) void {
+        const bytes = std.mem.alignForward(u64, o.data.size, alignment);
+        u.needed += bytes;
+        if (u.size != 0 and (u.full or u.used + bytes > u.limit)) {
+            u.full = true;
+            return;
+        }
+        u.used += bytes;
+        sg.applyUniforms(o.slot, o.data);
+    }
+
+    /// False, and the draw counted as skipped, once a block of the frame did not fit. Call after the draw's blocks.
+    pub fn drawable(u: *Uniforms) bool {
+        if (!u.full) return true;
+        u.skipped += 1;
+        return false;
+    }
+
+    fn endFrame(u: *Uniforms) void {
+        if (u.full and !u.overflowing) log.err("gfx: the draws of a frame need {d} bytes of uniforms and may fill {d} of the {d}-byte uniform buffer (app.Options.uniform_buffer_size): {d} draws are skipped, and more while it lasts\n", .{ u.needed, u.limit, u.size, u.skipped });
+        u.* = .{ .size = u.size, .limit = u.limit, .overflowing = u.full };
+    }
+};
 pub const default_buffer_pool_size: u32 = 4096;
 pub const default_image_pool_size: u32 = 4096;
 pub const default_view_pool_size: u32 = 8192;
@@ -3833,6 +3896,7 @@ const Fill = struct {
     full_ambient: bool = false,
     stage: ?fxm.Stage = null,
     assets: ?*Assets = null,
+    counted: bool = false,
 };
 
 fn putFloats(out: []u8, offset: usize, vals: []const f32) void {

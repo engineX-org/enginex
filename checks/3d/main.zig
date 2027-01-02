@@ -224,6 +224,7 @@ pub const Game = struct {
         const c = entry(f.check orelse return) orelse return;
         for (c.runs) |r| if (std.mem.eql(u8, r.name, runOf(f))) {
             if (r.buffer_pool_size) |n| cfg.buffer_pool_size = n;
+            if (r.uniform_buffer_size) |n| cfg.uniform_buffer_size = n;
         };
     }
 

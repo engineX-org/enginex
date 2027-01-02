@@ -81,6 +81,8 @@ pub const Config = struct {
     buffer_pool_size: u32 = gfx.default_buffer_pool_size,
     image_pool_size: u32 = gfx.default_image_pool_size,
     view_pool_size: u32 = gfx.default_view_pool_size,
+    /// Bytes of uniforms a frame's draws hold (`app.Options.uniform_buffer_size`).
+    uniform_buffer_size: u32 = gfx.default_uniform_buffer_size,
     /// The render graph: the embedded text and, in Debug builds, a file to load and watch.
     render_graph: gfx.GraphSource,
 };

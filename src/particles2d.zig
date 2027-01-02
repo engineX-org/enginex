@@ -679,7 +679,9 @@ fn drawEmitter(data: *anyopaque, env: *const gfx.CustomEnv) void {
     bind.samplers[shd.SMP_st_smp] = s.pipes.fetch;
     bind.samplers[shd.SMP_tex_smp] = pipes.smp_tex;
     sg.applyBindings(bind);
-    sg.applyUniforms(shd.UB_pq_vs, sg.asRange(&vs));
-    sg.applyUniforms(shd.UB_pq_fs, sg.asRange(&fs));
+    const u = &env.gfx.uniforms;
+    u.apply(.{ .slot = shd.UB_pq_vs, .data = sg.asRange(&vs) });
+    u.apply(.{ .slot = shd.UB_pq_fs, .data = sg.asRange(&fs) });
+    if (!u.drawable()) return;
     sg.draw(0, 6, @intCast(s.amount));
 }

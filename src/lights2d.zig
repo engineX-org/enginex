@@ -795,7 +795,8 @@ pub const Run = struct {
         if (lights.len == 0) return;
         const repeat = st.bench_repeat;
         sg.applyPipeline(a.pipe);
-        sg.applyUniforms(shd.UB_vs_params, sg.asRange(&shd.VsParams{ .xform = a.xf }));
+        const u = &a.gfx.uniforms;
+        u.apply(.{ .slot = shd.UB_vs_params, .data = sg.asRange(&shd.VsParams{ .xform = a.xf }) });
         var rep_n: u32 = 0;
         while (rep_n < repeat) : (rep_n += 1) {
             for (lights, 0..) |l, i| {
@@ -820,7 +821,8 @@ pub const Run = struct {
                 f.dirx = .{ dir_to.x, dir_to.y, if (row >= 0 and l.kind == .directional) st.row_uniform[@as(usize, @intCast(row)) * 3 + 1][3] else 0, @floatFromInt(row) };
                 const cols: f32 = if (row >= 0) st.row_uniform[@as(usize, @intCast(row)) * 3 + 2][0] else map_columns;
                 f.misc = .{ @floatFromInt(l.light_mask), if (a.flipped) 1 else 0, cols, shadow_bias };
-                sg.applyUniforms(shd.UB_fs_params, sg.asRange(&f));
+                u.apply(.{ .slot = shd.UB_fs_params, .data = sg.asRange(&f) });
+                if (!u.drawable()) continue;
                 var bind = sg.Bindings{};
                 bind.vertex_buffers[0] = a.vbuf;
                 bind.views[shd.VIEW_shadow_tex] = if (gpu.supported) gpu.map_tex else gpu.flat_lit;
