@@ -398,7 +398,7 @@ click on a tile changes its `collision`:
 | No collision | `.full`, the whole tile |
 | `.full` | `.{ .rect = .{ 0, 0.5, 1, 0.5 } }`, the lower half |
 | The lower half | No collision |
-| Another `rect` | The same `rect`. The tooltip of the tile says so. |
+| Another `rect` | The same `rect`. The tooltip of the tile says so, and the fields of the tile change it. |
 
 Each click is one undo step, called Tile collision. It changes the entry of
 that tile in the tile set file and no other byte: the entry is replaced where
@@ -416,6 +416,41 @@ on turns the other off. The marked area is the `collision` of the tile, or the
 whole tile when it has none. The undo steps are called Tile one-way and Tile
 trigger. [Tile maps](2d/tile-maps.md#platforms-and-triggers) says what the
 physics makes of both.
+
+The first fields above the tiles edit the tile set itself:
+
+| Field | What it edits |
+| --- | --- |
+| atlas | The image of the tiles, picked from the images of the asset folder. |
+| normal_atlas | The normal map of the atlas, or none. |
+| tile w, tile h | The size of a tile in texels. |
+| margin, spacing | The texels around the tiles at the edge of the image, and between two tiles. |
+
+The line beside them shows how many tiles the atlas holds. Each edit is one
+undo step, such as Tile set spacing, and changes the line of that field in the
+tile set file and no other byte. A field the file does not have gets a line of
+its own. A change is refused, with a red line that says why, when the image
+would hold no tile, or when it would hold fewer tiles than the entries of the
+file need. The line names how many entries would be lost. Clear those tiles in
+the fields below first. A change of the size, the margin or the spacing gives
+the tile indices other pictures, in the tile set and in every map that uses
+it.
+
+The next fields edit the picked tile, or the top left tile of a picked block:
+
+| Field | What it edits |
+| --- | --- |
+| name | The `name` of the tile. The edit ends with Enter or a click elsewhere. |
+| value | The `value`, a whole number. |
+| walkable | Whether `Map.walkable` reports the tile's cells as walkable. |
+| collision | None, full or rect. Rect starts as the lower half. |
+| x, y, w, h | The numbers of a rect, in tile units. They show while the collision is a rect. |
+| one-way, trigger | The two flags. Turning one on turns the other off. |
+
+Each edit is one undo step named after its field, such as Tile name, and
+changes the entry of the tile in the tile set file the way a Collision click
+does. A rect needs an area inside `0 0 1 1`. The fields refuse any other one,
+leave the file as it is and say so in a red line below them.
 
 ## The Hierarchy
 

@@ -1,4 +1,5 @@
 const fields = @import("fields.zig");
+const fileio = @import("../fileio.zig");
 const ig = @import("ig.zig");
 const log = @import("../log.zig");
 const m = @import("../math.zig");
@@ -414,7 +415,11 @@ fn clickMark(r: *Rig, marks: *const widgets.State, key: []const u8) !void {
 }
 
 fn typeIn(r: *Rig, key: []const u8, chars: [:0]const u8) !void {
-    try clickMark(r, &r.ed.inspector.marks, key);
+    return typeInto(r, &r.ed.inspector.marks, key, chars);
+}
+
+fn typeInto(r: *Rig, marks: *const widgets.State, key: []const u8, chars: [:0]const u8) !void {
+    try clickMark(r, marks, key);
     r.chord(c.ImGuiKey_A);
     r.typeText(chars);
     r.press(c.ImGuiKey_Enter);
@@ -756,4 +761,184 @@ test "editor: the flip key and the turn key flip and turn the picked block, the 
     try doc.undo();
     try expectCells(r, blank);
     try expectEqual(Orient{}, room(r).orient(0, 0));
+}
+
+test "editor: the fields above the tiles of the Tile Palette edit the picked tile's name, value, walkable, collision with its rect, one-way and trigger; each edit changes only the line of that tile and is one undo step, a rect with no area inside the tile is refused with a note, and a rect of its own is edited there" {
+    const by_hand =
+        \\// the tiles of the room
+        \\.{
+        \\    .version = 1,
+        \\    .atlas = "tiles.png", // 4 tiles
+        \\
+        \\    .tile_size = .{ 8, 8 },
+        \\    .tiles = .{
+        \\        .{ .index = 1, .value = 5, .name = "wall", .collision = .full, .walkable = false }, // solid
+        \\
+        \\        // a step in the corner
+        \\        .{ .index = 3, .name = "step", .collision = .{ .rect = .{ 0, 0.75, 0.5, 0.25 } } },
+        \\    },
+        \\}
+        \\
+    ;
+    const wall = ".{ .index = 1, .value = 5, .name = \"wall\", .collision = .full, .walkable = false }";
+    const r = try Rig.openWith(.{ .text = tile_scene, .files = &.{.{ "assets/t.tileset", by_hand }}, .textures_without_file = &.{.{ .path = "tiles.png", .image = .{ .w = 4 * tile_px, .h = tile_px } }} });
+    defer r.close();
+    const doc = &r.ed.doc;
+    doc.select(room_id);
+    r.settle();
+    const palette = &r.ed.tile_paint.marks;
+    const file = "assets/t.tileset";
+
+    try pickTile(r, 1);
+    try typeInto(r, palette, "tile_name", "brick");
+    try expectEqualStrings("brick", room(r).tile_set.tile(1).?.name);
+    try expectEqualStrings("Tile name", doc.undoLabel().?);
+    try expectEqual(@as(usize, 1), doc.undo_stack.items.len);
+    try r.scratch.expectReplaced(.{ .rel = file, .original = by_hand, .old = wall, .new = ".{ .index = 1, .value = 5, .name = \"brick\", .collision = .full, .walkable = false }", .expected_count = 1 });
+    try doc.undo();
+    r.settle();
+    try r.scratch.expectFile(file, by_hand);
+    try expectEqualStrings("wall", room(r).tile_set.tile(1).?.name);
+
+    try typeInto(r, palette, "tile_value", "-3");
+    try expectEqual(@as(i32, -3), room(r).tile_set.tile(1).?.value);
+    try expectEqualStrings("Tile value", doc.undoLabel().?);
+    try r.scratch.expectReplaced(.{ .rel = file, .original = by_hand, .old = ".value = 5,", .new = ".value = -3,", .expected_count = 1 });
+
+    try clickMark(r, palette, "tile_walkable");
+    try expect(room(r).tile_set.tile(1).?.walkable);
+    try expectEqualStrings("Tile walkable", doc.undoLabel().?);
+
+    try clickMark(r, palette, "tile_collision");
+    try clickMark(r, palette, "opt:rect");
+    try expect(room(r).tile_set.tile(1).?.collision.rect.eql(m.Rect.r(0, 0.5, 1, 0.5)));
+    try expectEqualStrings("Tile collision", doc.undoLabel().?);
+    try typeInto(r, palette, "tile_rect_w", "0.25");
+    try expect(room(r).tile_set.tile(1).?.collision.rect.eql(m.Rect.r(0, 0.5, 0.25, 0.5)));
+    try r.scratch.expectReplaced(.{ .rel = file, .original = by_hand, .old = wall, .new = ".{ .index = 1, .value = -3, .name = \"wall\", .collision = .{ .rect = .{ 0, 0.5, 0.25, 0.5 } } }", .expected_count = 1 });
+    try expectEqual(@as(usize, 4), doc.undo_stack.items.len);
+
+    const before_refusal = try r.scratch.read(file);
+    defer fileio.alloc.free(before_refusal);
+    try expect(palette.rect("tile_refused") == null);
+    try typeInto(r, palette, "tile_rect_w", "2");
+    try expect(palette.rect("tile_refused") != null);
+    try expect(std.mem.find(u8, r.ed.tile_paint.refused[0..r.ed.tile_paint.refused_len], "A rect of 0 0.5 2 0.5 is refused") != null);
+    try typeInto(r, palette, "tile_rect_h", "0");
+    try expect(std.mem.find(u8, r.ed.tile_paint.refused[0..r.ed.tile_paint.refused_len], "A rect of 0 0.5 0.25 0 is refused") != null);
+    try typeInto(r, palette, "tile_rect_x", "-0.5");
+    try expect(palette.rect("tile_refused") != null);
+    try r.scratch.expectFile(file, before_refusal);
+    try expectEqual(@as(usize, 4), doc.undo_stack.items.len);
+    try expect(room(r).tile_set.tile(1).?.collision.rect.eql(m.Rect.r(0, 0.5, 0.25, 0.5)));
+
+    try clickMark(r, palette, "tile_one_way");
+    try expect(palette.rect("tile_refused") == null);
+    try expect(room(r).tile_set.tile(1).?.one_way);
+    try clickMark(r, palette, "tile_trigger");
+    try expect(room(r).tile_set.tile(1).?.trigger and !room(r).tile_set.tile(1).?.one_way);
+    try expectEqualStrings("Tile trigger", doc.undoLabel().?);
+    try clickMark(r, palette, "mode:trigger");
+    try clickMark(r, palette, "tile:1");
+    try expect(!room(r).tile_set.tile(1).?.trigger);
+    try clickMark(r, palette, "mode:trigger");
+    try expectEqual(@as(usize, 7), doc.undo_stack.items.len);
+
+    try pickTile(r, 3);
+    try typeInto(r, palette, "tile_rect_y", "0.5");
+    try expect(room(r).tile_set.tile(3).?.collision.rect.eql(m.Rect.r(0, 0.5, 0.5, 0.25)));
+    try clickMark(r, palette, "tile_collision");
+    try clickMark(r, palette, "opt:none");
+    try expect(room(r).tile_set.tile(3).?.collision == .none);
+    try expect(palette.rect("tile_rect_y") == null);
+    {
+        const now = try r.scratch.read(file);
+        defer fileio.alloc.free(now);
+        try expect(std.mem.find(u8, now, "        // a step in the corner\n        .{ .index = 3, .name = \"step\" },\n    },\n}\n") != null);
+        try expect(std.mem.find(u8, now, ".atlas = \"tiles.png\", // 4 tiles\n\n") != null);
+    }
+
+    for (0..9) |_| try doc.undo();
+    r.settle();
+    try r.scratch.expectFile(file, by_hand);
+    try expect(!doc.canUndo());
+    try expect(room(r).tile_set.tile(3).?.collision.rect.eql(m.Rect.r(0, 0.75, 0.5, 0.25)));
+}
+
+test "editor: the tile set fields of the Tile Palette change the spacing, the tile size, the margin and the atlas in their own lines of a file written by hand, each as one undo step that undo takes back byte for byte, and refuse a change that would leave tile entries outside the atlas, with how many" {
+    const by_hand =
+        \\// the tiles of the room
+        \\.{
+        \\    .version = 1,
+        \\    .atlas = "tiles.png", // 36 x 20 texels
+        \\
+        \\    .tile_size = .{ 8, 8 }, // square
+        \\    .tiles = .{
+        \\        .{ .index = 1, .name = "wall", .collision = .full },
+        \\        // the last tile of the second row
+        \\        .{ .index = 5, .name = "door" },
+        \\    },
+        \\}
+        \\
+    ;
+    const r = try Rig.openWith(.{
+        .text = tile_scene,
+        .files = &.{ .{ "assets/t.tileset", by_hand }, .{ "assets/tiles.png", "an image the rig gives a size" }, .{ "assets/other.png", "an image the rig gives a size" } },
+        .textures_without_file = &.{ .{ .path = "tiles.png", .image = .{ .w = 36, .h = 20 } }, .{ .path = "other.png", .image = .{ .w = 36, .h = 20 } } },
+    });
+    defer r.close();
+    const doc = &r.ed.doc;
+    doc.select(room_id);
+    r.settle();
+    const palette = &r.ed.tile_paint.marks;
+    const file = "assets/t.tileset";
+    try expectEqual(@as(u32, 8), room(r).tile_set.count);
+
+    try typeInto(r, palette, "set_spacing", "2");
+    try expectEqual(@as(u32, 2), room(r).tile_set.file.spacing);
+    try expectEqual(@as(u32, 6), room(r).tile_set.count);
+    try expectEqualStrings("Tile set spacing", doc.undoLabel().?);
+    try expectEqual(@as(usize, 1), doc.undo_stack.items.len);
+    try r.scratch.expectReplaced(.{ .rel = file, .original = by_hand, .old = "    .tiles = .{\n", .new = "    .spacing = 2,\n    .tiles = .{\n", .expected_count = 1 });
+    try doc.undo();
+    r.settle();
+    try r.scratch.expectFile(file, by_hand);
+    try expectEqual(@as(u32, 8), room(r).tile_set.count);
+
+    try typeInto(r, palette, "set_tile_h", "10");
+    try expectEqual([2]u32{ 8, 10 }, room(r).tile_set.file.tile_size);
+    try expectEqualStrings("Tile set tile size", doc.undoLabel().?);
+    try r.scratch.expectReplaced(.{ .rel = file, .original = by_hand, .old = ".{ 8, 8 }, // square", .new = ".{ 8, 10 }, // square", .expected_count = 1 });
+    try doc.undo();
+    r.settle();
+    try r.scratch.expectFile(file, by_hand);
+
+    try expect(palette.rect("tile_refused") == null);
+    try typeInto(r, palette, "set_tile_w", "16");
+    try expect(palette.rect("tile_refused") != null);
+    try expect(std.mem.find(u8, r.ed.tile_paint.refused[0..r.ed.tile_paint.refused_len], "the set would hold 2 x 2 tiles, and 1 tile entry of tile 4 and above would be lost") != null);
+    try typeInto(r, palette, "set_tile_h", "20");
+    try expect(std.mem.find(u8, r.ed.tile_paint.refused[0..r.ed.tile_paint.refused_len], "the set would hold 4 x 1 tiles, and 1 tile entry of tile 4 and above would be lost") != null);
+    try typeInto(r, palette, "set_tile_w", "40");
+    try expect(std.mem.find(u8, r.ed.tile_paint.refused[0..r.ed.tile_paint.refused_len], "would hold no tile of 40 x 8") != null);
+    try r.scratch.expectFile(file, by_hand);
+    try expect(!doc.canUndo());
+    try expectEqual(@as(u32, 8), room(r).tile_set.count);
+
+    try typeInto(r, palette, "set_margin", "1");
+    try expect(palette.rect("tile_refused") == null);
+    try expectEqual(@as(u32, 1), room(r).tile_set.file.margin);
+    try r.scratch.expectReplaced(.{ .rel = file, .original = by_hand, .old = "    .tiles = .{\n", .new = "    .margin = 1,\n    .tiles = .{\n", .expected_count = 1 });
+    try doc.undo();
+    r.settle();
+
+    try clickMark(r, palette, "set_atlas");
+    try clickMark(r, palette, "file:other.png");
+    try expectEqualStrings("other.png", room(r).tile_set.file.atlas);
+    try expectEqualStrings("Tile set atlas", doc.undoLabel().?);
+    try r.scratch.expectReplaced(.{ .rel = file, .original = by_hand, .old = "\"tiles.png\", // 36", .new = "\"other.png\", // 36", .expected_count = 1 });
+    try doc.undo();
+    r.settle();
+    try r.scratch.expectFile(file, by_hand);
+    try expect(!doc.canUndo());
 }

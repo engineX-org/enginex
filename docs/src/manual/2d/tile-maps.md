@@ -102,12 +102,14 @@ is one undo step, and Save writes the cells into the scene file.
 The editor also writes tile set files. New tile set..., under the `tile_set`
 field of a `TileMap2D` in the Inspector, makes a `.tileset` from an image, a
 tile size, a margin and a spacing. With Collision on in the Tile Palette, a click on a tile changes its
-`collision`. [Making and changing a tile set](../editor.md#making-and-changing-a-tile-set)
-has both. `TileSetFile.write` gives the text of a new file: `.atlas` and
+`collision`, and the fields above the tiles edit the atlas, the tile size, the
+margin and the spacing of the tile set and every value of the picked tile. [Making and changing a tile set](../editor.md#making-and-changing-a-tile-set)
+describes each. `TileSetFile.write` gives the text of a new file: `.atlas` and
 `.tile_size`, the other fields that differ from their defaults, and a line for
 each tile that differs from a tile with no entry. `TileSetFile.withTile`
 changes the entry of one tile in the text of a file and leaves every other
-byte, comments too. `TileSetFile.grid` counts the tiles in a row and in a
+byte, comments too. `TileSetFile.withField` does the same for a top level field.
+`TileSetFile.grid` counts the tiles in a row and in a
 column of an atlas.
 
 ## World points and tiles
