@@ -23,6 +23,7 @@ const steering_overlay = @import("steering_overlay.zig");
 const tr = @import("../transform.zig");
 
 const Vec2 = m.Vec2;
+const CameraPreview = @import("CameraPreview.zig");
 const Editor = @import("Editor.zig");
 const Shape = host_mod.Shape;
 const Viewport = @This();
@@ -143,21 +144,34 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     if (profile.has3d and ed.is3d) return ed.view3d.draw(ed, pos, avail);
 
     const k = ed.dpi();
-    ed.gx.requestView(1, .{
-        .w = @intFromFloat(@round(avail.x * k)),
-        .h = @intFromFloat(@round(avail.y * k)),
-        .zoom_px = v.cam.zoom * k,
-        .center = v.cam.center,
-        .unlit = ed.sceneUnlit(),
-    });
-    if (ed.gx.viewImage(1)) |img| {
-        const flip = ed.gx.viewFlipped();
-        c.igImageEx(ig.imageRef(img), avail, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
-    } else c.igDummy(avail);
+    const editor_cam = v.cam;
+    const preview = ed.camera_preview.begin(ed);
+    const picture: ?CameraPreview.Picture = if (preview) |shown| ed.camera_preview.draw(.{ .ed = ed, .held = shown, .pos = pos, .avail = avail }) else null;
+    const previewing = picture != null;
+    defer if (previewing) {
+        v.cam = editor_cam;
+    };
+    const pic_pos = if (picture) |pic| pic.pos else pos;
+    const pic_size = if (picture) |pic| pic.size else avail;
+    if (preview) |shown| {
+        v.cam = .{ .center = shown.view.flat.center, .zoom = picture.?.scale * shown.view.flat.zoom / k };
+    } else {
+        ed.gx.requestView(1, .{
+            .w = @intFromFloat(@round(avail.x * k)),
+            .h = @intFromFloat(@round(avail.y * k)),
+            .zoom_px = v.cam.zoom * k,
+            .center = v.cam.center,
+            .unlit = ed.sceneUnlit(),
+        });
+        if (ed.gx.viewImage(1)) |img| {
+            const flip = ed.gx.viewFlipped();
+            c.igImageEx(ig.imageRef(img), avail, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
+        } else c.igDummy(avail);
+    }
 
     c.igSetCursorScreenPos(pos);
     _ = c.igInvisibleButton("##scene_input", avail, c.ImGuiButtonFlags_MouseButtonLeft | c.ImGuiButtonFlags_MouseButtonMiddle | c.ImGuiButtonFlags_MouseButtonRight);
-    const hovered = c.igIsItemHovered(0);
+    const hovered = c.igIsItemHovered(0) and c.igIsMouseHoveringRect(pic_pos, ig.v2(pic_pos.x + pic_size.x, pic_pos.y + pic_size.y));
     v.scene.hovered = hovered;
 
     if (c.igBeginDragDropTarget()) {
@@ -185,7 +199,7 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     const mp = io.*.MousePos;
     const world_mouse = v.scene.toWorld(v.cam, mp.x, mp.y);
 
-    if (hovered and io.*.MouseWheel != 0) {
+    if (hovered and io.*.MouseWheel != 0 and !previewing) {
         v.cam_move.cancel();
         const before = world_mouse;
         v.cam.zoom = std.math.clamp(v.cam.zoom * std.math.pow(f32, 1.12, io.*.MouseWheel), 0.01, 40);
@@ -194,11 +208,13 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     }
     const space = c.igIsKeyDown(c.ImGuiKey_Space);
     const transforming = ed.key_transform.on();
-    if (!transforming and c.igIsItemActive() and (c.igIsMouseDragging(c.ImGuiMouseButton_Middle, 0) or (space and c.igIsMouseDragging(c.ImGuiMouseButton_Left, 0)) or c.igIsMouseDragging(c.ImGuiMouseButton_Right, 0))) {
+    const panning = !transforming and c.igIsItemActive() and (c.igIsMouseDragging(c.ImGuiMouseButton_Middle, 0) or (space and c.igIsMouseDragging(c.ImGuiMouseButton_Left, 0)) or c.igIsMouseDragging(c.ImGuiMouseButton_Right, 0));
+    if (panning and !previewing) {
         const d = io.*.MouseDelta;
         v.cam_move.cancel();
         v.cam.center = v.cam.center.sub(.{ .x = d.x / v.cam.zoom, .y = d.y / v.cam.zoom });
     }
+    if (previewing and (panning or v.cam_move.active() or (hovered and io.*.MouseWheel != 0))) ed.camera_preview.on = false;
 
     var hits: std.ArrayList(doc_mod.Doc.Hit) = .empty;
     defer hits.deinit(ed.gpa);
@@ -272,14 +288,14 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
     }
 
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
-    c.ImDrawList_PushClipRect(dl, pos, ig.v2(pos.x + avail.x, pos.y + avail.y), true);
+    c.ImDrawList_PushClipRect(dl, pic_pos, ig.v2(pic_pos.x + pic_size.x, pic_pos.y + pic_size.y), true);
     defer c.ImDrawList_PopClipRect(dl);
-    if (ed.show_grid) v.drawGrid(dl, ed.grid);
+    if (ed.show_grid and !previewing) v.drawGrid(dl, ed.grid);
     v.beginOverlays(dl);
     if (ed.show_outlines) v.drawOutlines(ed, dl);
     v.drawPlaceholders(ed, dl);
     v.drawSelection(ed, dl);
-    v.endOverlays(.{ .ed = ed, .dl = dl, .at = ig.v2(pos.x + 8, pos.y + 8) });
+    v.endOverlays(.{ .ed = ed, .dl = dl, .at = ig.v2(pic_pos.x + 8, pic_pos.y + 8) });
     if (v.resizable(ed)) |held| {
         const col = if (held.collider.trigger) col_trigger else col_collider;
         for (held.collider.grips(), 0..) |at, i| {
@@ -307,9 +323,11 @@ pub fn sceneView(v: *Viewport, ed: *Editor) void {
         ig.labelf(&tb, "x {d:.0}  y {d:.0}   zoom {d:.0}%{s}{s}", .{ world_mouse.x, world_mouse.y, v.cam.zoom * 100, tool, running })
     else
         ig.labelf(&tb, "zoom {d:.0}%{s}{s}", .{ v.cam.zoom * 100, tool, running });
-    const text_at = ig.v2(pos.x + 8, pos.y + 6);
+    const text_at = ig.v2(pic_pos.x + 8, pic_pos.y + 6);
     const text_size = c.igCalcTextSize(info.ptr);
     const pad = ig.v2(4, 2);
+    v.readout = .{};
+    if (previewing) return;
     c.ImDrawList_AddRectFilled(dl, ig.v2(text_at.x - pad.x, text_at.y - pad.y), ig.v2(text_at.x + text_size.x + pad.x, text_at.y + text_size.y + pad.y), ig.col32(10, 10, 14, 170));
     c.ImDrawList_AddText(dl, text_at, ig.col32(255, 255, 255, 230), info.ptr);
     v.readout = .{ .x = text_at.x - pad.x, .y = text_at.y - pad.y, .w = text_size.x + 2 * pad.x, .h = text_size.y + 2 * pad.y };

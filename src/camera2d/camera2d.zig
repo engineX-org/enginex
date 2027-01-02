@@ -110,7 +110,7 @@ pub fn install(w: *ecs.World, cfg: Config) void {
     @import("../render_picks.zig").register(w);
     scene.pick.Table.of(w).register(.output, "", listOutputs);
     w.configureSet(.post_update, .camera, .{ .after = &.{ .transform, .physics, .game, .react }, .before = &.{.view} });
-    w.addSystemIn(.post_update, .camera, "camera2d.update", systems.update);
+    w.addSystemWith(.post_update, .{ .set = .camera, .name = "camera2d.update", .edit = true }, systems.update);
     w.addRenderHook(.views, frameHook);
 }
 
@@ -164,6 +164,8 @@ pub fn setShakeScale(w: *ecs.World, scale: f32) void {
     systems.brainOf(w).shake_scale = scale;
 }
 
+pub const rigPose = systems.rigPose;
+pub const rigPlaces = systems.rigPlaces;
 pub const drawRig = draw.drawRig;
 pub const rigBounds = draw.rigBounds;
 

@@ -262,6 +262,82 @@ The toolbar also switches the Grid, the Outlines, the Debug shapes of
 [Debug drawing](debug-drawing.md), the navigation mesh, and the Context
 preview of [Editor hooks](editor-hooks.md#context-preview).
 
+### The camera preview
+
+Preview in the toolbar draws the Scene view from a camera of the scene instead
+of from the editor camera. The editor draws the picture with the game's render
+graph, as it draws the Game view, so the picture has the screen-space layers
+and the post effects. The picture has the shape of the window the
+[Game view](#the-game-view) is set to, with black bars on the sides that are
+left over. With a view policy that keeps the shape of the canvas, it has the
+shape of the canvas.
+
+The list beside the box picks the camera: every `Camera2D` of a 2D scene or
+every `Camera3D` of a 3D scene, by entity name. The list is as wide as its
+longest name. A name too long for the toolbar is cut, and the tooltip of the
+list starts with the whole name of the camera it shows.
+
+- Until you pick one, the list shows the camera the game shows, or the first
+  camera of the scene when the game shows none yet.
+- Each tab keeps its own pick. The pick is not saved in the scene.
+- When the picked camera is deleted, the list goes back to the camera it
+  started with and the Console says so. In a scene with no camera, Preview
+  turns itself off and the Console says so.
+- View > Preview and View > Preview camera are the same box and the same
+  list.
+
+The preview does not depend on the selection, so you edit the scene while you
+watch it:
+
+- A click selects the entity under the pointer, through the previewed camera.
+- The handles of the 2D view and the gizmo of the 3D view move the selection,
+  and an edit in the Inspector shows in the next frame.
+- The outlines, the light icons, the collider wireframes and the debug shapes of
+  the Scene view are drawn over the picture. The grid, the view cube and the
+  text in the corner of the view are not.
+- The frustum, the selection box and the gizmo of the previewed `Camera3D`
+  itself are not drawn, since they sit at the eye. Move that camera in the
+  Inspector, or turn Preview off.
+- A camera that a rig places, such as a `Camera3D` with a `ThirdPersonOrbit`
+  or a `Camera2D` with a `CameraFollow2D`, is shown where the rig puts it on
+  the first tick of the game, and an edit of the rig in the Inspector moves
+  the picture. See [Camera rigs in the editor](#camera-rigs-in-the-editor).
+
+Moving the view turns Preview off: a fly, orbit, pan or wheel in the Scene
+view, and Frame selection or Frame all. The editor camera is then where you
+left it, and a drag that turned Preview off moves it from there.
+
+View > Align camera to view moves the picked camera to the editor camera, as
+one undo step, with Preview on or off. In a 3D scene the camera takes the
+editor camera's position and rotation. In a 2D scene it moves to the point in
+the middle of the editor camera's view. Its field of view and its zoom stay.
+The entry is disabled, and its tooltip says why, for a locked camera and for
+a camera a rig places.
+
+### Camera rigs in the editor
+
+A rig places its camera while the game runs: a `ThirdPersonOrbit` or a
+`FirstPerson` on a `Camera3D`, and a `CameraFollow2D` with a target or a
+playing `CameraPath2D` on a `Camera2D`. In edit mode the rig writes nothing,
+also when the game snaps its cameras in `sceneLoaded` or ticks a world it
+builds in `editorReload`. The editor shows the camera where the rig would put
+it on the first tick:
+
+- The Scene view draws the camera's frustum or view rectangle there, and
+  Preview and the Game view show the picture from there.
+- The camera's transform is read-only in the Inspector, with "placed by the
+  camera rig" in its header, and the camera has no gizmo or handles. Save
+  writes the transform the scene holds.
+- A `ThirdPersonOrbit` stops at a wall as it does in the game. The colliders
+  of the scene have their physics bodies in edit mode, where the bodies follow
+  their entities and nothing is simulated.
+- A `ThirdPersonOrbit` with no target places nothing. Its camera is shown at
+  its `Transform3D`, which can be edited, and the Inspector says so under the
+  rig. A `FirstPerson` with no target turns the camera where it stands.
+- A `CameraConfiner2D` alone keeps the shown camera inside its regions and
+  limits, and its `Transform2D` can still be edited.
+- The place is `camera3d.rigPose` and `camera2d.rigPose` in code.
+
 ### Ambient and Unlit
 
 A graph with a `builtin:composite` pass adds two controls to the toolbar.

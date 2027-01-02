@@ -2686,12 +2686,6 @@ pub const Render3d = struct {
     fn ensureGpu(self: *Render3d) void {
         if (self.gpu.ready) return;
         self.gpu.ready = true;
-        for (0..view_sets) |i| {
-            self.gpu.inst_buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
-            self.gpu.look_buf[i] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * @sizeOf(Look) });
-            self.gpu.light_img[i] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = light_rows, .pixel_format = .RGBA32F });
-            self.gpu.light_view[i] = sg.makeView(.{ .texture = .{ .image = self.gpu.light_img[i] } });
-        }
         self.gpu.gpu_list_img = sg.makeImage(.{ .usage = .{ .storage_image = true }, .width = cluster.list_width, .height = cluster.list_rows, .pixel_format = .R32UI });
         self.gpu.gpu_list_tex = sg.makeView(.{ .texture = .{ .image = self.gpu.gpu_list_img } });
         self.gpu.gpu_list_store = sg.makeView(.{ .storage_image = .{ .image = self.gpu.gpu_list_img } });
@@ -3009,6 +3003,12 @@ pub const Render3d = struct {
         const loaded = self.frame.assets orelse return;
         self.frame.models = loaded.models.table();
         self.ensureGpu();
+        if (self.gpu.inst_buf[self.view_set].id == 0) {
+            self.gpu.inst_buf[self.view_set] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * 48 });
+            self.gpu.look_buf[self.view_set] = sg.makeBuffer(.{ .usage = .{ .vertex_buffer = true, .write_transient = true }, .size = max_instances * @sizeOf(Look) });
+            self.gpu.light_img[self.view_set] = sg.makeImage(.{ .usage = .{ .write_transient = true }, .width = light_tex_w, .height = light_rows, .pixel_format = .RGBA32F });
+            self.gpu.light_view[self.view_set] = sg.makeView(.{ .texture = .{ .image = self.gpu.light_img[self.view_set] } });
+        }
         const z = prof.zone("render3d.upload");
         defer z.end();
         loaded.models.flushRuntime(gx.frame_count);

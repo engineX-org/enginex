@@ -24,10 +24,12 @@ sync: bool = false,
 /// Indexed by tab; null until the tab is left (cams3: or while its 3D camera is unplaced).
 cams: std.ArrayList(?state.Camera) = .empty,
 cams3: std.ArrayList(?cam3.Cam) = .empty,
+picks: std.ArrayList(?u32) = .empty,
 
 pub fn deinit(t: *Tabs, gpa: std.mem.Allocator) void {
     t.cams.deinit(gpa);
     t.cams3.deinit(gpa);
+    t.picks.deinit(gpa);
 }
 
 fn rememberCamera(t: *Tabs, ed: *const Editor, tab: usize) void {
@@ -35,6 +37,8 @@ fn rememberCamera(t: *Tabs, ed: *const Editor, tab: usize) void {
     t.cams.items[tab] = ed.viewport.cam;
     while (t.cams3.items.len <= tab) t.cams3.append(ed.gpa, null) catch return;
     t.cams3.items[tab] = if (ed.view3d.cam_placed) ed.view3d.cam else null;
+    while (t.picks.items.len <= tab) t.picks.append(ed.gpa, null) catch return;
+    t.picks.items[tab] = ed.camera_preview.pick;
 }
 
 fn afterChange(t: *Tabs, ed: *Editor, from: usize) void {
@@ -47,6 +51,7 @@ fn afterChange(t: *Tabs, ed: *Editor, from: usize) void {
     ed.is3d = profile.has3d and scene3.is3d(&ed.doc, ed.items.items);
     ed.view3d.cam_move.cancel();
     ed.view3d.cam_placed = false;
+    ed.camera_preview.pick = if (to < t.picks.items.len) t.picks.items[to] else null;
     if (to < t.cams3.items.len) {
         if (t.cams3.items[to]) |cam| {
             ed.view3d.cam = cam;
@@ -101,8 +106,10 @@ pub fn close(t: *Tabs, ed: *Editor, i: usize) void {
     ed.report("close tab", ed.doc.closeTab(i));
     if (i < t.cams.items.len) _ = t.cams.orderedRemove(i);
     if (i < t.cams3.items.len) _ = t.cams3.orderedRemove(i);
+    if (i < t.picks.items.len) _ = t.picks.orderedRemove(i);
     if (ed.doc.active_tab != from or i == from) {
         t.sync = true;
+        ed.camera_preview.pick = if (ed.doc.active_tab < t.picks.items.len) t.picks.items[ed.doc.active_tab] else null;
         if (ed.doc.active_tab < t.cams.items.len) {
             if (t.cams.items[ed.doc.active_tab]) |cam| ed.viewport.cam = cam;
         }

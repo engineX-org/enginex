@@ -15,6 +15,7 @@ const tr = @import("../transform.zig");
 const volfog = @import("../render3d/volfog.zig");
 const c = ig.c;
 const cam3 = @import("cam3.zig");
+const CameraPreview = @import("CameraPreview.zig");
 const doc_mod = @import("doc.zig");
 const gizmo = @import("gizmo.zig");
 const pick3 = @import("pick3.zig");
@@ -35,6 +36,7 @@ const View3d = @This();
 cam: cam3.Cam = .{},
 cam_move: cam3.Move = .{},
 cam_placed: bool = false,
+lens: camera3d.View3D = .{},
 /// The box around the scene at `scene_box_revision` of the document, for the camera's `reach`.
 scene_box: ?m3.Aabb = null,
 scene_box_revision: ?u32 = null,
@@ -106,11 +108,11 @@ pub const Proj = struct {
     pos: ImVec2,
     size: ImVec2,
 
-    pub fn init(cam: cam3.Cam, pos: ImVec2, size: ImVec2) Proj {
-        const view = cam.viewMatrix();
-        const proj = cam.projection(size.x / @max(size.y, 1));
+    pub fn init(lens: camera3d.View3D, pos: ImVec2, size: ImVec2) Proj {
+        const view = lens.viewMatrix();
+        const proj = lens.projection(size.x / @max(size.y, 1));
         const vp = proj.mul(view);
-        return .{ .view = view, .proj = proj, .vp = vp, .inv_vp = vp.inverse(), .eye = cam.eye, .pos = pos, .size = size };
+        return .{ .view = view, .proj = proj, .vp = vp, .inv_vp = vp.inverse(), .eye = lens.pos, .pos = pos, .size = size };
     }
 
     const near_w: f32 = 1e-3;
@@ -165,9 +167,9 @@ pub const Proj = struct {
 };
 
 /// Where world point `w` is in the window in the last frame of the Scene view (tests click there).
-pub fn screenPos(v: *const View3d, ed: *const Editor, w: Vec3) ?ImVec2 {
+pub fn screenPos(v: *const View3d, w: Vec3) ?ImVec2 {
     const vp = v.frame.proj.mul(v.frame.view);
-    const p: Proj = .{ .view = v.frame.view, .proj = v.frame.proj, .vp = vp, .inv_vp = vp.inverse(), .eye = v.cam.eye, .pos = ed.viewport.scene.pos, .size = ed.viewport.scene.size };
+    const p: Proj = .{ .view = v.frame.view, .proj = v.frame.proj, .vp = vp, .inv_vp = vp.inverse(), .eye = v.lens.pos, .pos = v.frame.pos, .size = v.frame.size };
     return p.project(w);
 }
 
@@ -281,35 +283,42 @@ const Painter = struct {
 
     fn drawEntities(pt: Painter, ed: *Editor) void {
         const w = ed.doc.world();
+        const eye: ?u32 = if (ed.camera_preview.shown) |shown| shown.sid else null;
         for (ed.items.items) |it| {
             if (!ed.viewport.overlayRoom(.{ .dl = pt.dl, .share = Viewport.overlay_vertices / 2 })) break;
             const g = scene3.worldOf(w, it.e) orelse continue;
             const sel = ed.doc.isSelected(it.sid);
             const hov = ed.viewport.hovered_sid != null and ed.viewport.hovered_sid.? == it.sid;
-            if (scene3.lightKind(w, it.e)) |k| pt.drawLight(.{ .w = w, .e = it.e, .kind = k, .g = g, .sel = sel, .hov = hov });
-            if (w.get(camera3d.Camera3D, it.e)) |cam| {
-                const game = ed.gx.viewRequest(0);
-                const canvas = ed.gx.view_policy.fit(.{ .w = game.w, .h = game.h }).canvas;
-                const far = pt.drawCameraGlyph(.{ .cam = cam.*, .g = g, .aspect = canvas.x / canvas.y, .sel = sel, .hov = hov });
-                if (sel) ed.view3d.camera_far = far;
+            if (ed.show_icons) {
+                if (scene3.lightKind(w, it.e)) |k| pt.drawLight(.{ .w = w, .e = it.e, .kind = k, .g = g, .sel = sel, .hov = hov });
+                if (w.get(camera3d.Camera3D, it.e)) |cam| {
+                    const game = ed.gx.viewRequest(0);
+                    const canvas = ed.gx.view_policy.fit(.{ .w = game.w, .h = game.h }).canvas;
+                    if (it.sid != eye) {
+                        const far = pt.drawCameraGlyph(.{ .cam = cam.*, .g = g, .aspect = canvas.x / canvas.y, .sel = sel, .hov = hov });
+                        if (sel) ed.view3d.camera_far = far;
+                    }
+                }
+                if (w.get(volfog.FogVolume, it.e)) |fv| pt.drawFogVolume(fv.*, g, sel or hov);
+                if (w.get(decal.Decal, it.e)) |dc| pt.drawDecal(dc.*, g, sel or hov);
+                if (w.get(probe.ReflectionProbe3D, it.e)) |rp| pt.drawProbe(rp.*, g, sel or hov);
             }
-            if (w.get(volfog.FogVolume, it.e)) |fv| pt.drawFogVolume(fv.*, g, sel or hov);
-            if (w.get(decal.Decal, it.e)) |dc| pt.drawDecal(dc.*, g, sel or hov);
-            if (w.get(probe.ReflectionProbe3D, it.e)) |rp| pt.drawProbe(rp.*, g, sel or hov);
             if (ed.show_outlines) {
                 if (scene3.colliderOf(&ed.doc, it.e)) |co| pt.drawCollider(co, sel or hov);
             }
-            if (scene3.isPoint(&ed.doc, it.e)) {
+            if (ed.show_icons and scene3.isPoint(&ed.doc, it.e)) {
                 if (pt.p.project(g.pos)) |sp| pt.icon(sp, .empty, col_empty, sel or hov);
             }
             if (ed.doc.placeholderOf(it.e)) |held| {
                 if (pt.p.project(g.pos)) |sp| Viewport.placeholderMark(pt.dl, sp, held.path);
             }
         }
-        if (ed.viewport.hovered_sid) |hs| pt.drawBounds(ed, hs, col_hover, 1);
+        if (ed.viewport.hovered_sid) |hs| {
+            if (hs != eye) pt.drawBounds(ed, hs, col_hover, 1);
+        }
         for (ed.doc.selection.items) |s| {
             if (!ed.viewport.overlayRoom(.{ .dl = pt.dl })) break;
-            pt.drawBounds(ed, s, col_select, if (s == ed.doc.primary()) 2 else 1);
+            if (s != eye) pt.drawBounds(ed, s, col_select, if (s == ed.doc.primary()) 2 else 1);
         }
         const spawned = ed.doc.runtimeSelected() orelse return;
         if (scene3.boxOf(w, spawned)) |b| return pt.box(b.world, b.local, col_select, 2);
@@ -566,9 +575,9 @@ pub fn dropPoint(v: *View3d, ed: *Editor, p: Proj, mouse: ImVec2) Vec3 {
 /// Hierarchy add it: `dropPoint` of the place the pointer last stood still in the Scene view for
 /// `rest_seconds`, or of the middle of the view when it has not yet.
 pub fn addPoint(v: *View3d, ed: *Editor) Vec3 {
-    const panel = ed.viewport.scene;
+    const panel = v.frame;
     const f = v.rested orelse ImVec2{ .x = 0.5, .y = 0.5 };
-    return v.dropPoint(ed, Proj.init(v.cam, panel.pos, panel.size), .{ .x = panel.pos.x + f.x * panel.size.x, .y = panel.pos.y + f.y * panel.size.y });
+    return v.dropPoint(ed, Proj.init(v.lens, panel.pos, panel.size), .{ .x = panel.pos.x + f.x * panel.size.x, .y = panel.pos.y + f.y * panel.size.y });
 }
 
 /// Adds the file `path` to the open scene with its pivot at world point `at`, selected and as one
@@ -838,9 +847,7 @@ pub fn beginFrame() void {
     gizmo.beginFrame();
 }
 
-/// Draws the 3D Scene view into the window the caller began, below the tab bar: `pos` and `avail` are
-/// the panel's place.
-pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
+pub fn draw(v: *View3d, ed: *Editor, panel_pos: ImVec2, panel_size: ImVec2) void {
     // Models load in the first frames of the game; boxes made before that are only points.
     const settled = ed.viewport.scene.settled and (!scene3.modelsPending(&ed.doc, ed.items.items) or ed.frame_no > model_wait_frames);
     if (!v.cam_placed and settled) {
@@ -857,24 +864,34 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         v.scene_box_revision = ed.doc.revision;
     }
     v.cam.reach = if (v.scene_box) |b| b.center().sub(v.cam.eye).length() + b.extents().length() else 0;
-    const k = ed.dpi();
-    ed.gx.requestView(1, .{
-        .w = @intFromFloat(@round(avail.x * k)),
-        .h = @intFromFloat(@round(avail.y * k)),
-        .zoom_px = 1,
-        .view3d = v.cam.view3d(),
-        .unlit = ed.sceneUnlit(),
-    });
-    if (ed.gx.viewImage(1)) |img| {
-        const flip = ed.gx.viewFlipped();
-        c.igImageEx(ig.imageRef(img), avail, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
-    } else c.igDummy(avail);
+    v.lens = v.cam.view3d();
+    const preview = ed.camera_preview.begin(ed);
+    const picture: ?CameraPreview.Picture = if (preview) |shown| ed.camera_preview.draw(.{ .ed = ed, .held = shown, .pos = panel_pos, .avail = panel_size }) else null;
+    const previewing = picture != null;
+    const pos = if (picture) |pic| pic.pos else panel_pos;
+    const avail = if (picture) |pic| pic.size else panel_size;
+    if (preview) |shown| {
+        v.lens = shown.view.solid;
+    } else {
+        const k = ed.dpi();
+        ed.gx.requestView(1, .{
+            .w = @intFromFloat(@round(avail.x * k)),
+            .h = @intFromFloat(@round(avail.y * k)),
+            .zoom_px = 1,
+            .view3d = v.lens,
+            .unlit = ed.sceneUnlit(),
+        });
+        if (ed.gx.viewImage(1)) |img| {
+            const flip = ed.gx.viewFlipped();
+            c.igImageEx(ig.imageRef(img), avail, ig.v2(0, if (flip) 1 else 0), ig.v2(1, if (flip) 0 else 1));
+        } else c.igDummy(avail);
+    }
 
     if (c.igBeginDragDropTarget()) {
         // Dear ImGui frees a delivered payload in igEndDragDropTarget, so the drop runs before it.
         inline for (.{ "PREFAB", "MODEL" }, .{ .prefab, .model }) |kind, what| {
             if (c.igAcceptDragDropPayload(kind, 0)) |pl| {
-                if (ed.doc.editable()) v.add(.{ .ed = ed, .what = what, .path = ig.payloadPath(pl), .at = v.dropPoint(ed, Proj.init(v.cam, pos, avail), ig.io().*.MousePos) });
+                if (ed.doc.editable()) v.add(.{ .ed = ed, .what = what, .path = ig.payloadPath(pl), .at = v.dropPoint(ed, Proj.init(v.lens, pos, avail), ig.io().*.MousePos) });
             }
         }
         if (c.igAcceptDragDropPayload("IMAGE", 0)) |pl| ed.addSprite(ig.payloadPath(pl), null);
@@ -882,11 +899,11 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
     }
 
     // No widget covers the view: ImGuizmo only takes a click when no item is hovered or active.
+    const io = ig.io();
+    const mp = io.*.MousePos;
     const hovered = c.igIsWindowHovered(0) and c.igIsMouseHoveringRect(pos, ig.v2(pos.x + avail.x, pos.y + avail.y));
     ed.viewport.scene.hovered = hovered;
 
-    const io = ig.io();
-    const mp = io.*.MousePos;
     const dt = io.*.DeltaTime;
     v.still_seconds = if (hovered and io.*.MouseDelta.x == 0 and io.*.MouseDelta.y == 0) v.still_seconds + dt else 0;
     if (v.still_seconds >= rest_seconds) v.rested = .{ .x = (mp.x - pos.x) / avail.x, .y = (mp.y - pos.y) / avail.y };
@@ -928,34 +945,42 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         v.cam.pan(d.x, d.y, avail.y);
     } else if (hovered and io.*.MouseWheel != 0) {
         v.cam_move.cancel();
-        const p0 = Proj.init(v.cam, pos, avail);
-        v.cam.dolly(p0.ray(mp.x, mp.y).d, io.*.MouseWheel);
+        const p0 = Proj.init(v.lens, pos, avail);
+        if (!previewing) v.cam.dolly(p0.ray(mp.x, mp.y).d, io.*.MouseWheel);
     }
+    if (previewing and (v.cam_drag != .none or v.cam_move.active() or (hovered and io.*.MouseWheel != 0))) ed.camera_preview.on = false;
+    if (!previewing) v.lens = v.cam.view3d();
 
-    const pt: Painter = .{ .dl = c.igGetWindowDrawList(), .p = Proj.init(v.cam, pos, avail) };
-    v.frame = .{ .view = pt.p.view, .proj = pt.p.proj };
+    const pt: Painter = .{ .dl = c.igGetWindowDrawList(), .p = Proj.init(v.lens, pos, avail) };
+    v.frame = .{ .view = pt.p.view, .proj = pt.p.proj, .pos = pos, .size = avail };
 
     // zlinter-disable-next-line no_literal_args - Dear ImGui C function with a positional bool
     c.ImDrawList_PushClipRect(pt.dl, pos, ig.v2(pos.x + avail.x, pos.y + avail.y), true);
     defer c.ImDrawList_PopClipRect(pt.dl);
-    if (ed.show_grid) pt.drawGrid(v.cam);
+    if (ed.show_grid and !previewing) pt.drawGrid(v.cam);
     ed.viewport.beginOverlays(pt.dl);
+    v.camera_far = null;
     pt.drawEntities(ed);
     ed.viewport.endOverlays(.{ .ed = ed, .dl = pt.dl, .at = ig.v2(pos.x + 8, pos.y + 8) });
 
-    gizmo.setViewport(.{ .drawlist = pt.dl, .x = pos.x, .y = pos.y, .w = avail.x, .h = avail.y, .orthographic = false });
+    gizmo.setViewport(.{ .drawlist = pt.dl, .x = pos.x, .y = pos.y, .w = avail.x, .h = avail.y, .orthographic = v.lens.ortho });
     const stamping = ed.stamp.path() != null;
     const scattering = ed.scatter.on();
-    if (stamping or scattering) v.endGizmo(ed);
+    const primary = if (ed.doc.primary()) |sid| ed.doc.entity(sid) else null;
+    const no_gizmo = (if (preview) |shown| ed.doc.primary() == shown.sid else false) or (if (primary) |e| camera3d.rigPose(ed.doc.world(), e) != null else false);
+    if (stamping or scattering or no_gizmo) v.endGizmo(ed);
     ed.key_transform.pointer(.{ .ed = ed, .lens = .{ .solid = pt.p }, .dl = pt.dl });
-    const over_gizmo = !stamping and !scattering and !transforming and v.gizmoCapturesPointer(ed, pt);
+    const over_gizmo = !stamping and !scattering and !transforming and !no_gizmo and v.gizmoCapturesPointer(ed, pt);
     v.gz_hot_last_frame = over_gizmo;
-    var view = pt.p.view;
-    gizmo.viewCube(.{ .view = &view, .length = v.cam.dist, .x = pos.x + avail.x - view_cube_px - 8, .y = pos.y + 8, .w = view_cube_px, .h = view_cube_px, .background = ig.col32(20, 20, 24, 70) });
-    const over_cube = gizmo.viewCubeHovered() or gizmo.viewCubeUsing();
-    if (gizmo.viewCubeUsing() and !std.mem.eql(f32, &view.m, &pt.p.view.m)) {
-        v.cam_move.cancel();
-        v.cam.setView(view);
+    var over_cube = false;
+    if (!previewing) {
+        var view = pt.p.view;
+        gizmo.viewCube(.{ .view = &view, .length = v.cam.dist, .x = pos.x + avail.x - view_cube_px - 8, .y = pos.y + 8, .w = view_cube_px, .h = view_cube_px, .background = ig.col32(20, 20, 24, 70) });
+        over_cube = gizmo.viewCubeHovered() or gizmo.viewCubeUsing();
+        if (gizmo.viewCubeUsing() and !std.mem.eql(f32, &view.m, &pt.p.view.m)) {
+            v.cam_move.cancel();
+            v.cam.setView(view);
+        }
     }
 
     const idle = hovered and !transforming and !over_gizmo and !over_cube and !v.flying and !c.igIsMouseDown(c.ImGuiMouseButton_Middle);
@@ -1057,7 +1082,7 @@ pub fn draw(v: *View3d, ed: *Editor, pos: ImVec2, avail: ImVec2) void {
         ig.labelf(&tb, "{s}", .{ed.key_transform.note(&kb)})
     else
         ig.labelf(&tb, "{s}  {s}   camera {d:.1} m/s{s}{s}", .{ mode, if (v.gizmo_world) "Global" else "Local", v.cam.speed, tool, running });
-    c.ImDrawList_AddText(pt.dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
+    if (!previewing) c.ImDrawList_AddText(pt.dl, ig.v2(pos.x + 8, pos.y + 6), ig.col32(255, 255, 255, 190), info.ptr);
 }
 
 pub fn frameAll(v: *View3d, ed: *Editor) void {

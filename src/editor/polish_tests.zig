@@ -190,8 +190,8 @@ const Rig = struct {
             c.igSetNextWindowSize(ig.v2(700, 900), 0);
             ed.inspector.draw(ed);
             if (r.toolbar) {
-                c.igSetNextWindowPos(ig.v2(720, 340), 0);
-                c.igSetNextWindowSize(ig.v2(680, 100), 0);
+                c.igSetNextWindowPos(ig.v2(0, 940), 0);
+                c.igSetNextWindowSize(ig.v2(1400, 60), 0);
                 if (c.igBegin("##toolbar", null, c.ImGuiWindowFlags_NoTitleBar)) ed.toolbar();
                 c.igEnd();
             }
@@ -413,6 +413,143 @@ test "editor: the Render Graph panel turns a target's clear on and off, sets its
     const text = try h.graphText(alloc);
     defer alloc.free(text);
     try expect(std.mem.find(u8, text, ".clear = .{ 0.25, 0.5, 0.75, 1 }") != null);
+}
+
+const camera_scene =
+    \\.{
+    \\    .version = 1,
+    \\    .entities = .{
+    \\        .{ .id = 1, .name = "hero", .components = .{ .Transform2D = .{ .pos = .{ 300, 40 } }, .Sprite2D = .{ .region = .{ .pos = .{ 0, 0 }, .size = .{ 64, 32 } } } } },
+    \\        .{ .id = 2, .name = "wide", .components = .{ .Transform2D = .{ .pos = .{ -500, 0 } }, .Camera2D = .{} } },
+    \\        .{ .id = 4, .name = "close", .components = .{ .Transform2D = .{ .pos = .{ 10, 20 } }, .Camera2D = .{ .zoom = 2 } } },
+    \\    },
+    \\}
+    \\
+;
+
+test "editor: View > Preview draws the 2D Scene view from the picked Camera2D in a picture of the shape of the game's window, a click through it selects a sprite, the wheel turns it off with the editor camera where it was, and Align camera to view moves the picked camera as one undo step" {
+    const r = try Rig.open(camera_scene);
+    defer r.close();
+    r.scene_view = true;
+    const ed = r.ed;
+    ed.viewport.game_size = .{ .fixed = .{ .w = 640, .h = 360 } };
+    c.igNewFrame();
+    c.igSetNextWindowPos(ig.v2(0, 24), 0);
+    c.igSetNextWindowSize(ig.v2(600, 400), 0);
+    ed.viewport.gameView(ed);
+    c.igEndFrame();
+    r.settle();
+    const own: focus.Camera = .{ .center = .{ .x = 300, .y = -40 }, .zoom = 0.5 };
+    ed.viewport.cam = own;
+    r.settle();
+    try expect(ed.camera_preview.shown == null);
+
+    try r.clickIn(&ed.menu_marks, "View");
+    try r.clickIn(&ed.menu_marks, "Preview");
+    try expect(ed.camera_preview.on);
+    try expectEqual(@as(u32, 2), ed.camera_preview.shown.?.sid);
+    try r.clickIn(&ed.menu_marks, "View");
+    try r.clickIn(&ed.menu_marks, "Preview camera");
+    try r.clickIn(&ed.menu_marks, "preview_camera:4");
+    r.settle();
+    try expectEqual(@as(?u32, 4), ed.camera_preview.pick);
+    const shown = ed.camera_preview.shown orelse return error.TestUnexpectedResult;
+    try expectEqual(@as(u32, 4), shown.sid);
+    const panel = ed.viewport.scene;
+    try std.testing.expectApproxEqAbs(@as(f32, 640.0 / 360.0), shown.size.x / shown.size.y, 0.01);
+    try std.testing.expectApproxEqAbs(panel.pos.x + panel.size.x * 0.5, shown.pos.x + shown.size.x * 0.5, 0.51);
+    try std.testing.expectApproxEqAbs(panel.pos.y + panel.size.y * 0.5, shown.pos.y + shown.size.y * 0.5, 0.51);
+
+    const req = ed.gx.viewRequest(gfx.preview_view_set);
+    try expect(req.draw and req.view3d == null);
+    try expectEqual(@as(f32, 0), req.zoom_px);
+    try expectEqual(gfx.OutputView{ .center = .{ .x = 10, .y = 20 }, .zoom = 2 }, req.view2d.?);
+    try expect(!ed.gx.viewRequest(gfx.scene_view_set).draw);
+    try expectEqual(own, ed.viewport.cam);
+
+    const per_unit = shown.size.x / 640;
+    r.clickAt(shown.pos.x + shown.size.x * 0.5 + 290 * per_unit, shown.pos.y + shown.size.y * 0.5 + 20 * per_unit);
+    try expectEqual(@as(?u32, 1), ed.doc.primary());
+    try expect(ed.camera_preview.on);
+    try expectEqual(@as(u32, 4), ed.camera_preview.shown.?.sid);
+
+    c.ImGuiIO_AddMousePosEvent(ig.io(), shown.pos.x + 40, shown.pos.y + 40);
+    r.settle();
+    c.ImGuiIO_AddMouseWheelEvent(ig.io(), 0, 1);
+    r.settle();
+    try expect(!ed.camera_preview.on);
+    try expect(ed.camera_preview.shown == null);
+    try expectEqual(own, ed.viewport.cam);
+    try expect(ed.gx.viewRequest(gfx.scene_view_set).draw);
+
+    try r.clickIn(&ed.menu_marks, "View");
+    try r.clickIn(&ed.menu_marks, "Align camera to view");
+    try expectEqual(m.Vec2{ .x = 300, .y = -40 }, r.world().get(Transform2D, r.entity(4)).?.pos);
+    try expectEqual(m.Vec2{ .x = -500, .y = 0 }, r.world().get(Transform2D, r.entity(2)).?.pos);
+    try std.testing.expectEqualStrings("Align to view", ed.doc.undoLabel().?);
+    try ed.doc.undo();
+    r.settle();
+    try expectEqual(m.Vec2{ .x = 10, .y = 20 }, r.world().get(Transform2D, r.entity(4)).?.pos);
+}
+
+fn sceneViewVertices(r: *Rig) c_int {
+    r.frame();
+    c.igRender();
+    const dd = c.igGetDrawData().?;
+    if (dd.*.CmdLists.Size == 0) return 0;
+    for (dd.*.CmdLists.Data[0..@intCast(dd.*.CmdLists.Size)]) |l| {
+        if (l.*._OwnerName != null and std.mem.eql(u8, std.mem.span(l.*._OwnerName), "Scene")) return l.*.VtxBuffer.Size;
+    }
+    return 0;
+}
+
+test "editor: a click on the toolbar's Preview box turns Preview on and a click on a row of the camera list beside it picks that camera, and the 2D Scene view draws its grid only while Preview is off" {
+    const r = try Rig.open(camera_scene);
+    defer r.close();
+    r.toolbar = true;
+    r.scene_view = true;
+    const ed = r.ed;
+    r.settle();
+    ed.show_grid = false;
+    const plain = sceneViewVertices(r);
+    ed.show_grid = true;
+    try expect(sceneViewVertices(r) > plain);
+
+    try r.clickIn(&ed.menu_marks, "preview");
+    try expect(ed.camera_preview.on);
+    try expectEqual(@as(u32, 2), ed.camera_preview.shown.?.sid);
+    try r.clickIn(&ed.menu_marks, "preview_camera");
+    try r.clickIn(&ed.menu_marks, "preview_camera:4");
+    try expectEqual(@as(?u32, 4), ed.camera_preview.pick);
+    try expectEqual(@as(u32, 4), ed.camera_preview.shown.?.sid);
+
+    const with_grid = sceneViewVertices(r);
+    ed.show_grid = false;
+    try expectEqual(with_grid, sceneViewVertices(r));
+
+    try r.clickIn(&ed.menu_marks, "preview");
+    try expect(!ed.camera_preview.on);
+    try expect(ed.camera_preview.shown == null);
+    try expectEqual(plain, sceneViewVertices(r));
+}
+
+test "editor: the camera list of the toolbar is as wide as the longest camera name of the scene, and no wider than its cap" {
+    const r = try Rig.open(camera_scene);
+    defer r.close();
+    r.toolbar = true;
+    const ed = r.ed;
+    r.settle();
+    const short = ed.menu_marks.rect("preview_camera").?[2];
+
+    try ed.doc.rename(4, "a camera with a longer name");
+    r.settle();
+    const longer = ed.menu_marks.rect("preview_camera").?[2];
+    try expect(longer > short);
+    try expect(longer > c.igCalcTextSize("a camera with a longer name #4").x);
+
+    try ed.doc.rename(2, "a camera whose name is far too long for any toolbar to show it whole");
+    r.settle();
+    try expectEqual(@TypeOf(ed.camera_preview).picker_max_width, ed.menu_marks.rect("preview_camera").?[2]);
 }
 
 test "editor: Step runs one tick of a paused game and the speed box scales the time that passes" {

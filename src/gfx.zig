@@ -1859,21 +1859,22 @@ pub const Gfx = struct {
     }
 
     /// Asks for view `slot` in the next frame. Call it while building the interface; a panel that is
-    /// not visible simply does not ask, and the view is not drawn. Slot 0 is the game view: its size is
-    /// the window the game is laid out for, so the editor asks for it every frame, with `draw` off while
-    /// its panel is not visible.
-    pub fn requestView(self: *Gfx, slot: u1, r: ViewRequest) void {
+    /// not visible simply does not ask, and the view is not drawn. Slot `game_view_set` is the game view: its
+    /// size is the window the game is laid out for, so the editor asks for it every frame, with `draw` off
+    /// while its panel is not visible. `scene_view_set` is the Scene view and `preview_view_set` the picture
+    /// of one camera of the scene.
+    pub fn requestView(self: *Gfx, slot: ViewSet, r: ViewRequest) void {
         const vs = &self.view_slots[slot];
         vs.req = r;
         vs.want = r.draw and !self.view_hidden[slot];
     }
 
-    pub fn viewRequest(self: *Gfx, slot: u1) ViewRequest {
+    pub fn viewRequest(self: *Gfx, slot: ViewSet) ViewRequest {
         return self.view_slots[slot].req;
     }
 
     /// The image of a view as drawn by the last frame, for `sokol.imgui.imtextureid`. Null before the first.
-    pub fn viewImage(self: *Gfx, slot: u1) ?sg.View {
+    pub fn viewImage(self: *Gfx, slot: ViewSet) ?sg.View {
         const t = self.view_slots[slot].target;
         return if (t.img.id == 0) null else t.tex;
     }
@@ -2705,7 +2706,7 @@ pub const Gfx = struct {
     }
 
     fn prepareDebug(self: *Gfx, r: Run, g: *const OutGeo, output: u8) void {
-        self.debug_scene_view = self.editor_mode and r.set == scene_view_set;
+        self.debug_scene_view = self.editor_mode and r.set != game_view_set;
         self.debug_vp = null;
         self.debug_depth = null;
         if (comptime !profile.has3d) return;
@@ -2808,6 +2809,9 @@ pub const Gfx = struct {
                     runs[n_runs].look = .{ .center = vs.req.center, .zoom = vs.req.zoom_px / fit.scale };
                     runs[n_runs].mask = worldOnlyMask(plan);
                     runs[n_runs].overlays = false;
+                } else if (vs.req.view2d) |v| {
+                    runs[n_runs].look = .{ .center = v.center, .zoom = v.zoom };
+                    runs[n_runs].mask = v.mask;
                 }
                 n_runs += 1;
             }
@@ -3663,9 +3667,11 @@ fn dest(plan: *const pl.Plan, a: pl.AttachUse) sg.PixelFormat {
     return sgFormat(plan.slots[a.slot].format);
 }
 
-pub const max_views = 2;
+pub const max_views = 3;
 pub const game_view_set = 0;
 pub const scene_view_set = 1;
+pub const preview_view_set = 2;
+pub const ViewSet = std.math.IntFittingRange(0, max_views - 1);
 
 /// What an editor panel asks for: the frame drawn into an image of its own, shown in an ImGui panel.
 pub const ViewRequest = struct {
@@ -3680,6 +3686,7 @@ pub const ViewRequest = struct {
     /// The camera of a 3D scene (`render3d`): the view draws the 3D passes from here instead of from the
     /// game's camera, whatever `zoom_px` says.
     view3d: ?View3D = null,
+    view2d: ?OutputView = null,
     /// Where the panel shows the image, in window pixels. `canvasPoint` reads the mouse through the game view's.
     shown: m.Rect = .{},
     /// false keeps the size and draws nothing: the panel is not visible.

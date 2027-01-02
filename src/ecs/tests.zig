@@ -1039,3 +1039,26 @@ test "ecs: updateEdit runs only the systems added with edit, with a dt of 0 and 
     try std.testing.expectEqual(@as(u32, 1), runs.game);
     try std.testing.expect(!w.resource(ecs.EditMode).?.on);
 }
+
+test "ecs: World.editing is true in the edit update and in an update of a world whose run is being edited, where EditMode stays off, and false once the run is not edited" {
+    var link: ecs.RunLink = .{ .gpa = std.testing.allocator, .editing = true };
+    defer link.deinit();
+    var w = try World.init(.{ .gpa = std.testing.allocator, .threads = 0, .link = &link });
+    defer w.deinit();
+    try std.testing.expect(w.editing());
+
+    w.update(0.5);
+    try std.testing.expect(w.editing());
+    try std.testing.expect(!w.resource(ecs.EditMode).?.on);
+
+    link.editing = false;
+    try std.testing.expect(!w.editing());
+    w.updateEdit(0.5);
+    try std.testing.expect(w.editing());
+    w.update(0.5);
+    try std.testing.expect(!w.editing());
+
+    var alone = try newWorld(0);
+    defer alone.deinit();
+    try std.testing.expect(!alone.editing());
+}

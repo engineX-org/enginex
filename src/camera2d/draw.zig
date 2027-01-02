@@ -25,7 +25,8 @@ const Rig = struct {
     fn of(w: *ecs.World, e: ecs.Entity) ?Rig {
         const brain = w.resource(brain_mod.CameraBrain2D) orelse return null;
         const cam = w.get(comps.Camera2D, e) orelse return null;
-        const pos = systems.posOf(w, e, .propagated) orelse return null;
+        const placed = systems.posOf(w, e, .propagated) orelse return null;
+        const pos = if (w.editing()) systems.rigPose(w, e) orelse placed else placed;
         const follow = w.get(comps.CameraFollow2D, e);
         const target: ecs.Entity = if (follow) |f| f.target else .null_entity;
         const conf = w.get(comps.CameraConfiner2D, e);

@@ -103,6 +103,8 @@ from the values the camera system uses:
 - An unselected camera draws nothing. A scene can hold many cameras, and their
   view rectangles would cover each other.
 - While the game runs the shapes follow the camera as the system moves it.
+- Preview in the toolbar draws the Scene view from a camera of the scene. See
+  [The camera preview](../editor.md#the-camera-preview).
 - Frame selection, F, fits the rig in the Scene view: every shape but the line
   to the target.
 - The shapes are debug shapes, so a build without debug drawing does not show

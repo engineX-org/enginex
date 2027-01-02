@@ -19,6 +19,7 @@
 const anim = @import("../anim/anim.zig");
 const asset_refs = @import("asset_refs.zig");
 const audio = @import("../audio.zig");
+const camera2d = @import("../camera2d/camera2d.zig");
 const collider2d = @import("collider2d.zig");
 const console = @import("console.zig");
 const context_mod = @import("context.zig");
@@ -45,6 +46,7 @@ const std = @import("std");
 const tilemap2d = @import("../tilemap2d.zig");
 const transform = @import("../transform.zig");
 const ui = @import("../ui/ui.zig");
+const camera3d = if (profile.has3d) @import("../camera3d.zig") else struct {};
 const nav3d = if (profile.has3d) @import("../nav3d/nav3d.zig") else struct {};
 const nav2d = @import("../nav2d/nav2d.zig");
 const skel2d = @import("../skel2d.zig");
@@ -424,8 +426,15 @@ pub const Doc = struct {
             .reg = host.scene(host.ctx).prefabs.reg,
             .opts = opts,
         };
+        d.setEditing(.{ .on = true });
         d.listProblems();
         return d;
+    }
+
+    /// Tells the run whether its scene is in edit mode (`ecs.RunLink.editing`), before the game builds the
+    /// world of that mode, so a world the game ticks while it builds it starts in the right mode.
+    fn setEditing(d: *Doc, o: struct { on: bool }) void {
+        if (d.world().link) |link| link.editing = o.on;
     }
 
     fn listProblems(d: *Doc) void {
@@ -718,7 +727,7 @@ pub const Doc = struct {
     pub fn movablePos(d: *Doc, sid: u32) ?m.Vec2 {
         const e = d.entity(sid) orelse return null;
         const entry = d.reg.indexOf(transform.Transform2D) orelse return null;
-        if (d.isDerived(e, entry)) return null;
+        if (d.isDerived(e, entry) or d.isDriven(e, entry)) return null;
         return d.getField(m.Vec2, sid, d.reg.entries[entry].name, "pos") catch null;
     }
 
@@ -787,6 +796,15 @@ pub const Doc = struct {
             if (w.hasId(e, d.reg.ids[i]) and d.reg.derived_masks[i].has(d.reg.ids[entry])) return true;
         }
         return false;
+    }
+
+    pub fn isDriven(d: *const Doc, e: Entity, entry: usize) bool {
+        if (d.reg.indexOf(transform.Transform2D)) |flat| {
+            if (entry == flat) return camera2d.rigPlaces(d.world(), e);
+        }
+        if (comptime !profile.has3d) return false;
+        const solid = d.reg.indexOf(transform.Transform3D) orelse return false;
+        return entry == solid and camera3d.rigPose(d.world(), e) != null;
     }
 
     const EditCell = struct { e: Entity, entry: u16, at: u32, own: ?[*]align(16) u8 = null };
@@ -1045,7 +1063,7 @@ pub const Doc = struct {
         const rest = d.selection.items[0 .. d.selection.items.len - 1];
         for (rest) |sid| {
             const e = d.entity(sid) orelse continue;
-            if (d.placeholderOf(e) != null or d.isDerived(e, o.entry)) continue;
+            if (d.placeholderOf(e) != null or d.isDerived(e, o.entry) or d.isDriven(e, o.entry)) continue;
             const src = d.world().componentBytes(d.entity(from) orelse return error.NoSuchEntity, id) orelse return error.LacksComponent;
             const live = d.world().componentBytes(e, id) orelse continue;
             if (en.toFile) |f| f(live);
@@ -1170,7 +1188,7 @@ pub const Doc = struct {
         const e = d.entity(o.sid) orelse return error.NoSuchEntity;
         try d.refusePlaceholder(e);
         const entry = d.reg.indexOf(transform.Transform3D) orelse return error.NoSuchComponent;
-        if (d.isDerived(e, entry)) return error.IsDerived;
+        if (d.isDerived(e, entry) or d.isDriven(e, entry)) return error.IsDerived;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const fs = &d.reg.entries[entry].fields;
         const before = try d.takeBefore(e, entry);
@@ -1189,7 +1207,7 @@ pub const Doc = struct {
         const e = d.entity(o.sid) orelse return error.NoSuchEntity;
         try d.refusePlaceholder(e);
         const entry = d.reg.indexOf(transform.Transform2D) orelse return error.NoSuchComponent;
-        if (d.isDerived(e, entry)) return error.IsDerived;
+        if (d.isDerived(e, entry) or d.isDriven(e, entry)) return error.IsDerived;
         const live = d.world().componentBytes(e, d.reg.ids[entry]) orelse return error.LacksComponent;
         const loc = fields.locate(&d.reg.entries[entry].fields, "pos") orelse return error.NoSuchField;
         const before = try d.takeBefore(e, entry);
@@ -1204,7 +1222,7 @@ pub const Doc = struct {
         const e = d.entity(o.sid) orelse return error.NoSuchEntity;
         try d.refusePlaceholder(e);
         const entry = d.reg.indexOf(transform.Transform2D) orelse return error.NoSuchComponent;
-        if (d.isDerived(e, entry)) return error.IsDerived;
+        if (d.isDerived(e, entry) or d.isDriven(e, entry)) return error.IsDerived;
         const live = d.world().get(transform.Transform2D, e) orelse return error.LacksComponent;
         const before = try d.takeBefore(e, entry);
         defer d.freeBytes(before);
@@ -4494,6 +4512,7 @@ pub const Doc = struct {
         const snap = try d.sceneBytes();
         if (d.snapshot) |old| d.gpa.free(old);
         d.snapshot = snap;
+        d.setEditing(.{ .on = false });
         d.reloadTimed(.{ .bytes = snap, .starts_play = true });
         d.mode = .playing;
         if (d.host.play) |f| f(d.host.ctx);
@@ -4519,6 +4538,7 @@ pub const Doc = struct {
     /// Leaves play: everything that happened in the game is gone, the scene is back as it was at Play.
     pub fn stop(d: *Doc) void {
         if (d.mode == .edit) return;
+        d.setEditing(.{ .on = true });
         if (d.snapshot) |snap| {
             d.reloadTimed(.{ .bytes = snap });
             d.gpa.free(snap);

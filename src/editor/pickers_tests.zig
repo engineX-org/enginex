@@ -1711,13 +1711,17 @@ fn consoleHas(ed: *Editor, needle: []const u8) bool {
     return false;
 }
 
-test "editor: a session saved at quit restores the tabs in order, the active tab, each tab's selection, both Scene view cameras and the Game view's window" {
+test "editor: a session saved at quit restores the tabs in order, the active tab, each tab's selection, both Scene view cameras, the camera picked for Preview in each tab and the Game view's window, and not the Preview box" {
     const r = try Rig.open();
     defer r.close();
     r.ed.workspace.keepIn(r.scratch.path());
     try r.ed.doc.selectMany(.{ .ids = &.{ 5, 2 } });
     r.ed.viewport.cam = .{ .center = .{ .x = 120, .y = -40 }, .zoom = 1.5 };
+    r.ed.camera_preview.pick = 5;
+    r.ed.camera_preview.on = true;
     r.ed.tabs.open(r.ed, "scenes/other.scene");
+    try expectEqual(@as(?u32, null), r.ed.camera_preview.pick);
+    r.ed.camera_preview.pick = 1;
     r.ed.doc.select(1);
     r.ed.viewport.cam = .{ .center = .{ .x = -8, .y = 16 }, .zoom = 3 };
     r.ed.view3d.cam = .{ .eye = .{ .x = 4, .y = 9, .z = -2 }, .yaw = 0.75, .pitch = -0.25, .dist = 7, .speed = 11 };
@@ -1737,6 +1741,8 @@ test "editor: a session saved at quit restores the tabs in order, the active tab
     try expectEqualStrings("prefabs/box.scene", ed.doc.tabPath(2));
     try expectEqualStrings("scenes/other.scene", ed.doc.activePath());
     try std.testing.expectEqualSlices(u32, &.{1}, ed.doc.selection.items);
+    try expectEqual(@as(?u32, 1), ed.camera_preview.pick);
+    try expect(!ed.camera_preview.on);
     try expectEqual(Vec2{ .x = -8, .y = 16 }, ed.viewport.cam.center);
     try expectEqual(@as(f32, 3), ed.viewport.cam.zoom);
     try expect(ed.view3d.cam_placed);
@@ -1751,6 +1757,7 @@ test "editor: a session saved at quit restores the tabs in order, the active tab
 
     ed.tabs.switchTo(ed, 0);
     try std.testing.expectEqualSlices(u32, &.{ 5, 2 }, ed.doc.selection.items);
+    try expectEqual(@as(?u32, 5), ed.camera_preview.pick);
     try expectEqual(Vec2{ .x = 120, .y = -40 }, ed.viewport.cam.center);
     try expectEqual(@as(f32, 1.5), ed.viewport.cam.zoom);
     try expect(!ed.view3d.cam_placed);

@@ -200,7 +200,7 @@ fn expectRect(lines: []const debug.Line, r: Rect, col: m.Color) !void {
 
 const colors = camera2d.draw;
 
-test "editor: a selected 2D camera shows its view, dead zone, confiner and follow target in the Scene view only, each component adding its own shapes, and an entity that is no camera shows none" {
+test "editor: a selected 2D camera shows its view, dead zone, confiner and follow target in the Scene view only, where its follow and its confiner put it, each component adding its own shapes, and an entity that is no camera shows none" {
     if (!debug.compiled) return error.SkipZigTest;
     var h = try Harness.create(.{ .gpa = alloc, .text = rig_scene });
     defer h.deinit();
@@ -216,9 +216,9 @@ test "editor: a selected 2D camera shows its view, dead zone, confiner and follo
 
     lines = h.drawn(follow_id);
     try std.testing.expectEqual(@as(usize, 7), lines.len);
-    try expectRect(lines, Rect.r(-680, -330, 1280, 720), colors.view_color);
+    try expectRect(lines, Rect.r(-540, -430, 1280, 720), colors.view_color);
     try std.testing.expectEqual(@as(usize, 3), count(lines, colors.follow_color));
-    try std.testing.expect(has(lines, .{ .x = -40, .y = 30 }, .{ .x = 100, .y = 50 }, colors.follow_color));
+    try std.testing.expect(has(lines, .{ .x = 100, .y = -70 }, .{ .x = 100, .y = 50 }, colors.follow_color));
     try std.testing.expect(has(lines, .{ .x = 92, .y = -70 }, .{ .x = 108, .y = -70 }, colors.follow_color));
     try std.testing.expect(has(lines, .{ .x = 100, .y = -78 }, .{ .x = 100, .y = -62 }, colors.follow_color));
 
@@ -230,7 +230,7 @@ test "editor: a selected 2D camera shows its view, dead zone, confiner and follo
     try h.ed.doc.setField(dead_id, "CameraDeadZone2D", "half_size", Vec2{ .x = 800, .y = 500 });
     try std.testing.expectEqual(Rect.r(-500, -460, 1600, 1000), camera2d.rigBounds(h.ed.doc.world(), h.ed.doc.entity(dead_id).?).?);
     try h.ed.doc.setField(follow_id, "CameraFollow2D", "offset", Vec2{ .x = 0, .y = -500 });
-    try std.testing.expectEqual(Rect.r(-680, -458, 1280, 848), camera2d.rigBounds(h.ed.doc.world(), h.ed.doc.entity(follow_id).?).?);
+    try std.testing.expectEqual(Rect.r(-540, -810, 1280, 720), camera2d.rigBounds(h.ed.doc.world(), h.ed.doc.entity(follow_id).?).?);
 
     lines = h.drawn(confined_id);
     try std.testing.expectEqual(@as(usize, 12), lines.len);
@@ -240,18 +240,18 @@ test "editor: a selected 2D camera shows its view, dead zone, confiner and follo
 
     lines = h.drawn(rig_id);
     try std.testing.expectEqual(@as(usize, 19), lines.len);
-    try expectRect(lines, Rect.r(-580, -380, 1280, 720), colors.view_color);
-    try expectRect(lines, Rect.r(-60, -100, 240, 160), colors.dead_zone_color);
+    try expectRect(lines, Rect.r(-440, -320, 1280, 720), colors.view_color);
+    try expectRect(lines, Rect.r(80, -40, 240, 160), colors.dead_zone_color);
     try expectRect(lines, Rect.r(-880, -700, 2960, 1100), colors.limits_color);
     try expectRect(lines, Rect.r(0, 0, 400, 300), colors.region_color);
-    try std.testing.expect(has(lines, .{ .x = 60, .y = -20 }, .{ .x = 100, .y = 50 }, colors.follow_color));
+    try std.testing.expect(has(lines, .{ .x = 200, .y = 40 }, .{ .x = 100, .y = 50 }, colors.follow_color));
     try std.testing.expect(has(lines, .{ .x = 92, .y = -10 }, .{ .x = 108, .y = -10 }, colors.follow_color));
 
     try h.ed.doc.setField(rig_id, "CameraDeadZone2D", "half_size", Vec2{ .x = 40, .y = 30 });
     try h.ed.doc.setField(rig_id, "Camera2D", "zoom", @as(f32, 4));
     lines = h.drawn(rig_id);
-    try expectRect(lines, Rect.r(20, -50, 80, 60), colors.dead_zone_color);
-    try expectRect(lines, Rect.r(-100, -110, 320, 180), colors.view_color);
+    try expectRect(lines, Rect.r(120, 60, 80, 60), colors.dead_zone_color);
+    try expectRect(lines, Rect.r(0, 0, 320, 180), colors.view_color);
     try h.ed.doc.removeComponent(.{ .ids = &.{rig_id}, .comp = "CameraDeadZone2D" });
     try std.testing.expectEqual(@as(usize, 15), h.drawn(rig_id).len);
 }
@@ -271,6 +271,29 @@ test "editor: while the game runs the selected camera's shapes follow the camera
     try expectRect(lines, Rect.r(at.x - 640, at.y - 360, 1280, 720), colors.view_color);
     try std.testing.expect(has(lines, at, .{ .x = 100, .y = 50 }, colors.follow_color));
     doc.stop();
+}
+
+test "editor: a Camera2D that follows a target is previewed where the follow puts it, its Transform2D keeps the scene's value and refuses a move and Align to view, and a camera with no behaviour moves as before" {
+    var h = try Harness.create(.{ .gpa = alloc, .text = rig_scene });
+    defer h.deinit();
+    const doc = &h.ed.doc;
+    const e = doc.entity(follow_id).?;
+    try std.testing.expect(camera2d.rigPlaces(doc.world(), e));
+    const at = camera2d.rigPose(doc.world(), e).?;
+    try std.testing.expect(at.dist(.{ .x = 100, .y = -70 }) < 1e-3);
+
+    h.ed.camera_preview.on = true;
+    h.ed.camera_preview.pick = follow_id;
+    _ = h.sceneView();
+    try std.testing.expectEqual(at, h.gx.viewRequest(gfx.preview_view_set).view2d.?.center);
+    try std.testing.expectEqual(Vec2{ .x = -40, .y = 30 }, doc.world().get(tr.Transform2D, e).?.pos);
+    try std.testing.expectError(error.IsDerived, doc.setPos(.{ .sid = follow_id, .pos = .{ .x = 1, .y = 1 } }));
+    try std.testing.expect(doc.movablePos(follow_id) == null);
+    try std.testing.expect(std.mem.find(u8, h.ed.camera_preview.alignRefusal(h.ed).?, "camera rig") != null);
+
+    try std.testing.expect(!camera2d.rigPlaces(doc.world(), doc.entity(plain_id).?));
+    try doc.setPos(.{ .sid = plain_id, .pos = .{ .x = 1, .y = 2 } });
+    try std.testing.expectEqual(Vec2{ .x = 1, .y = 2 }, doc.world().get(tr.Transform2D, doc.entity(plain_id).?).?.pos);
 }
 
 test "editor: selecting by name selects the entity, scrolls the Hierarchy to it and frames a camera's view and limits once the Scene view has its size, and an unknown name says so in the Console" {

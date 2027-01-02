@@ -27,6 +27,11 @@
 //! `editorReload` must read the scene and prefab files again (the editor writes them): a game that
 //! keeps its `Prefabs` across a reload gets them refreshed by the editor first.
 //!
+//! `editorReload` may tick the world it builds with `World.update`, when the world has the run's link
+//! (`ctx.run.link`). The editor sets `ecs.RunLink.editing` before each rebuild, so `World.editing` is true
+//! in that tick in edit mode, where a camera rig does not write its camera's transform, and false in the
+//! rebuild that starts Play.
+//!
 //! `editorFiles` returns a `scene.Source` the game owns, `scene.Source.none` until the editor sets it.
 //! The editor points it at the files it serves in place of the game's own: a prefab it wrote somewhere
 //! the game does not read from, or the old text of a prefab while an undo went back past its save. The
