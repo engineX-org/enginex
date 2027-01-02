@@ -1229,6 +1229,7 @@ pub const Doc = struct {
             d.refs().prefabs.releaseRetired();
             d.files_changed = false;
         }
+        if (d.mode == .edit) if (d.graphHost()) |h| h.resetMaterialLive();
         d.last_reload_ms = sokol_time.ms(sokol_time.since(t0));
         d.opts.console.info("scene rebuilt in {d:.1} ms", .{d.last_reload_ms});
         d.listProblems();
@@ -4524,6 +4525,7 @@ pub const Doc = struct {
             d.snapshot = null;
         }
         d.mode = .edit;
+        if (d.graphHost()) |h| h.resetMaterialLive();
     }
 
     /// Saves the active tab and the data files with unsaved edits. A scene tab writes its scene file

@@ -204,7 +204,7 @@ test "game shader: the editor's Render Graph panel gets the parameters and hints
     try std.testing.expectEqualStrings("amount", m.params[1].name);
     try std.testing.expect(m.params[1].hint.has_range);
     try std.testing.expectEqual(@as(f32, 2), m.params[1].hint.max);
-    try std.testing.expect(e.rendergraph.host.setMaterialParam(host, material_name, "amount", &.{1.5}));
+    try std.testing.expect(host.setMaterialParam(.{ .material = material_name, .field = "amount", .vals = &.{1.5} }));
     var v: [4]f32 = undefined;
     try std.testing.expectEqual(@as(usize, 1), (try h.ctx.gfx.getUniform(try h.ctx.gfx.uniform("grade.amount"), &v)).len);
     try std.testing.expectEqual(@as(f32, 1.5), v[0]);

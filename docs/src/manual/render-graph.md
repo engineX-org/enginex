@@ -83,7 +83,11 @@ on a broken `render.zon`.
 
 A game sets the uniform fields of fullscreen and present passes through a
 handle. `ctx.gfx.uniform("<pass name>.<field>")` looks the name up once, and
-`ctx.gfx.setUniform` takes the handle and the value:
+`ctx.gfx.setUniform` takes the handle and the value. A name of the form
+`"<material path>.<parameter>"`, such as
+`"materials/water.material.float_pos"`, is a parameter of a `.material` file
+instead, for every mesh and pass that draws with it
+([mesh materials](materials-and-shaders.md#mesh-materials)):
 
 ```zig
 {{#include ../../snippets/render_graph.zig:uniform}}

@@ -74,6 +74,22 @@ says: `metallic` 1 is metal, and `emissive` glows without a texture. Without a
 material, `builtin:cube` draws as a grey cube and `builtin:ground` as a stone
 floor.
 
+A game changes a parameter of a material while it runs with
+`ctx.gfx.uniform("<material path>.<parameter>")` and `ctx.gfx.setUniform`, as
+for a pass ([render graph](render-graph.md#setting-uniforms)). Every mesh and
+every pass that draws with the material takes the value, without a new
+pipeline:
+
+```zig
+{{#include ../../snippets/materials_and_shaders.zig:live}}
+```
+
+The value holds until the game sets it again or the material loads again. It
+does not change the file. In the editor, Stop puts every material back to the
+values of its file, and a Save writes the file's value.
+`Mesh3D.tint` and `Mesh3D.params` give a value to one entity instead
+([models](3d/models.md#tint-and-parameters)).
+
 #### Detail textures
 
 A large surface, such as a shore under one texture over hundreds of metres,

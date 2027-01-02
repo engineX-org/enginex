@@ -527,7 +527,7 @@ fn setSsao(o: struct { gfx: *gfx.Gfx, on: bool }) void {
 
 fn setParam(gx: *gfx.Gfx, field: []const u8, v: f32) void {
     const h = gx.graphHost() orelse return;
-    _ = e.rendergraph.host.setMaterialParam(h, "materials/tonemap.material", field, &.{v});
+    _ = h.setMaterialParam(.{ .material = "materials/tonemap.material", .field = field, .vals = &.{v} });
 }
 
 fn setCurve(world: *ecs.World, which: render3d.environment.Tonemap, white: f32) void {

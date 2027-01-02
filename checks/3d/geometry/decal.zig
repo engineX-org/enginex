@@ -644,8 +644,8 @@ const max_swim_taa: f32 = 0.5;
 
 fn grade(gx: *gfx.Gfx) void {
     const h = gx.graphHost() orelse return;
-    _ = e.rendergraph.host.setMaterialParam(h, "materials/tonemap.material", "exposure", &.{1});
-    _ = e.rendergraph.host.setMaterialParam(h, "materials/tonemap.material", "vignette", &.{0});
+    _ = h.setMaterialParam(.{ .material = "materials/tonemap.material", .field = "exposure", .vals = &.{1} });
+    _ = h.setMaterialParam(.{ .material = "materials/tonemap.material", .field = "vignette", .vals = &.{0} });
 }
 
 fn setYaw(world: *ecs.World, yaw: f32) void {

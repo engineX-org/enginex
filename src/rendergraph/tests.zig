@@ -478,8 +478,8 @@ test "rendergraph: a pass draws with a material, its parameters change live and 
     var v: [4]f32 = undefined;
     try std.testing.expectEqual(@as(?usize, 1), uniformValue(&h.plan, reg.slice(), "post.grain", &v));
     try std.testing.expectEqual(@as(f32, 0.03), v[0]);
-    try std.testing.expect(host_mod.setMaterialParam(&h, "m.material", "grain", &.{0.25}));
-    try std.testing.expect(!host_mod.setMaterialParam(&h, "m.material", "grain", &.{ 1, 2 }));
+    try std.testing.expect(h.setMaterialParam(.{ .material = "m.material", .field = "grain", .vals = &.{0.25} }));
+    try std.testing.expect(!h.setMaterialParam(.{ .material = "m.material", .field = "grain", .vals = &.{ 1, 2 } }));
     _ = uniformValue(&h.plan, reg.slice(), "post.grain", &v);
     try std.testing.expectEqual(@as(f32, 0.25), v[0]);
     // The material keeps the value for a Save.

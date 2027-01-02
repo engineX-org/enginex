@@ -6,6 +6,9 @@
 //!   makes it glow green by `params[1]`. Both stand upright in the first shot. Then the right one gets `params` of 1.2 and
 //!   2: in the second shot its top half has moved right, it glows green where the left one does not, and the renderer made
 //!   no new pipeline for it.
+//! - `Gfx.setUniform` then sets the `rim` of `materials/bend.material` by its path: in the third shot both cubes, which
+//!   share the material, are bluer, the frame has as many draws as before, `getUniform` reads the value back, and the
+//!   material's file keeps its own.
 const e = @import("enginex");
 const std = @import("std");
 const log = e.log;
@@ -19,6 +22,9 @@ const Vec3 = e.math3d.Vec3;
 
 const upright_png = "zig-out/meshlook_upright.png";
 const lean_png = "zig-out/meshlook_lean.png";
+const rim_png = "zig-out/meshlook_rim.png";
+const bend_material = "materials/bend.material";
+const rim = [3]f32{ 0, 0, 0.25 };
 
 const side = 10;
 const cube_scale: f32 = 0.3;
@@ -45,13 +51,23 @@ pub const Check = struct {
     draws: u32 = 0,
     instances: u32 = 0,
     pipes: usize = 0,
+    draws_before_rim: u32 = 0,
+    draws_after_rim: u32 = 0,
+    rim: ?gfx.Gfx.Uniform = null,
 
     /// A tick runs between frames, so the renderer's counts are those of the whole last frame.
     pub fn tick(self: *Check, world: *ecs.World, frames: u32, _: f32) void {
-        if (self.t0 == 0 or frames != self.t0 + 6) return;
+        if (self.t0 == 0) return;
         const st = gfx.Gfx.of(world).?.r3d.stats;
-        self.draws = st.draws;
-        self.instances = st.instances;
+        switch (frames - self.t0) {
+            6 => {
+                self.draws = st.draws;
+                self.instances = st.instances;
+            },
+            22 => self.draws_before_rim = st.draws,
+            30 => self.draws_after_rim = st.draws,
+            else => {},
+        }
     }
 
     pub fn step(self: *Check, world: *ecs.World, frames: u32, tick_count: u32) ?u8 {
@@ -75,7 +91,16 @@ pub const Check = struct {
                 world.get(render3d.Mesh3D, ent).?.params = .{ lean, glow, 0, 0 };
             },
             20 => gx.requestScreenshot(lean_png),
-            24 => return self.evaluate(gx),
+            24 => {
+                const u = gx.uniform(bend_material ++ ".rim") catch |err| {
+                    self.fail("uniform {s}.rim: {s}", .{ bend_material, @errorName(err) });
+                    return 1;
+                };
+                self.rim = u;
+                gx.setUniform(u, rim) catch |err| self.fail("setUniform {s}.rim: {s}", .{ bend_material, @errorName(err) });
+            },
+            32 => gx.requestScreenshot(rim_png),
+            36 => return self.evaluate(gx),
             else => {},
         }
         return null;
@@ -97,6 +122,11 @@ pub const Check = struct {
             return 1;
         };
         defer leaned.deinit();
+        const rimmed = gfx.readImageFile(rim_png) orelse {
+            self.fail("cannot read {s}", .{rim_png});
+            return 1;
+        };
+        defer rimmed.deinit();
         const vp = gx.r3d.frame.vp;
         const front = Vec3.v(0, cube_scale * 0.5, cube_scale * 0.5);
         const at = struct {
@@ -136,8 +166,24 @@ pub const Check = struct {
         const bright = at.colour(leaned, vp, Vec3.v(2.6, 0.3, 0.5))[1];
         log.debug("checks3d: meshlook: green {d:.1} without glow, {d:.1} with params[1] = {d}\n", .{ dim, bright, glow });
         if (!(bright > dim + 20)) self.fail("the cube with params[1] = {d} does not glow green: green {d:.1} against {d:.1}, wanted 20 more", .{ glow, bright, dim });
+        for ([_]Vec3{ Vec3.v(-3, 0.3, 0.5), Vec3.v(2.6, 0.3, 0.5) }) |p| {
+            const before = at.colour(leaned, vp, p)[2];
+            const after = at.colour(rimmed, vp, p)[2];
+            log.debug("checks3d: meshlook: blue {d:.1} before the rim, {d:.1} after\n", .{ before, after });
+            if (!(after > before + 20)) self.fail("the cube at x = {d} did not take the material's rim: blue {d:.1} against {d:.1}, wanted 20 more", .{ p.x, after, before });
+        }
+        var back: [4]f32 = undefined;
+        const got = gx.getUniform(self.rim.?, &back) catch |err| blk: {
+            self.fail("getUniform {s}.rim: {s}", .{ bend_material, @errorName(err) });
+            break :blk back[0..0];
+        };
+        if (!std.mem.eql(f32, got, &rim)) self.fail("getUniform gave {any} for the rim, wanted {any}", .{ got, rim });
+        const file = gx.graphHost().?.findMaterial(bend_material).?.get("rim").?;
+        if (!std.mem.eql(f32, file, &.{ 0, 0, 0 })) self.fail("the material's file value became {any}; setUniform must leave it", .{file});
         const pipes = gx.r3d.pipes.items.len;
-        if (pipes != self.pipes) self.fail("{d} pipelines before the new params, {d} after, wanted no change", .{ self.pipes, pipes });
+        if (pipes != self.pipes) self.fail("{d} pipelines before the new params and rim, {d} after, wanted no change", .{ self.pipes, pipes });
+        log.debug("checks3d: meshlook: {d} draws before the rim, {d} after\n", .{ self.draws_before_rim, self.draws_after_rim });
+        if (self.draws_after_rim != self.draws_before_rim) self.fail("{d} draws in a frame before the rim, {d} after, wanted no change", .{ self.draws_before_rim, self.draws_after_rim });
         if (!self.failed) log.debug("checks3d: meshlook check ok\n", .{});
         return if (self.failed) 1 else 0;
     }

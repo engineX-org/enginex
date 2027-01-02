@@ -438,5 +438,5 @@ fn isLeaf(img: gfx.Rgba, x: usize, y: usize) bool {
 
 fn setParam(gx: *gfx.Gfx, material: []const u8, field: []const u8, v: f32) void {
     const h = gx.graphHost() orelse return;
-    _ = e.rendergraph.host.setMaterialParam(h, material, field, &.{v});
+    _ = h.setMaterialParam(.{ .material = material, .field = field, .vals = &.{v} });
 }

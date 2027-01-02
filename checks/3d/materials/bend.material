@@ -1,7 +1,10 @@
 .{
     .shader = "bend",
-    .note = "The mesh of the meshlook check: it leans by the entity's params.x, glows green by params.y and takes its colour from the tint.",
+    .note = "The mesh of the meshlook check: it leans by the entity's params.x, glows green by params.y and takes its colour from the tint; the check sets rim through setUniform.",
     .layout = .static_mesh,
+    .params = .{
+        .{ .name = "rim", .value = .{ 0, 0, 0 } },
+    },
     .depth_shader = "bend_depth",
     .velocity_shader = "bend_velocity",
 }

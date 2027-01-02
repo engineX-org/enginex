@@ -698,7 +698,7 @@ pub fn setSharpness(h: *Host, value: f32) bool {
     if (scenePasses(h)) |s| if (passOn(h, s.fsr2)) return h.setConstant(s.fsr2.?, "sharpness", &.{value});
     const i = findResample(h) orelse return false;
     const p = h.parsed.graph.passes[i];
-    return host_mod.setMaterialParam(h, p.kind.fullscreen.material, "sharpen", &.{value});
+    return h.setMaterialParam(.{ .material = p.kind.fullscreen.material, .field = "sharpen", .vals = &.{value} });
 }
 
 // ------------------------------------------------------------------------------ adding to the graph
