@@ -21,8 +21,15 @@ pub const EventKind = script.EventKind;
 ///   - triggers: a trigger enter and exit for every body that is not static (dynamic, kinematic,
 ///     character) and every other trigger it overlaps, as far as the layer matrix lets the two
 ///     layers meet.
-/// Not produced: collisions between two kinematic or character bodies, between a static body and a
-/// kinematic one, and any event for a pair of which one entity was destroyed.
+/// Not produced: collisions between two kinematic or character bodies, and between a static body and a
+/// kinematic one.
+///
+/// A pair gets one enter when it starts touching and one exit when it stops, however many shapes of it
+/// touch (a tile map has many). A body built again (`Body2D.rebuild`, a tile map whose cells changed) keeps
+/// its pairs: one that still touches after the step gets no second enter, one that no longer touches gets
+/// its exit in that tick. A body that goes with its entity, or with its `Body2D` or `Collider2D`, sends the
+/// exits of its pairs after the next step. The queue has them; the hooks run only on the entity that is
+/// still alive, with the gone one as the other entity.
 pub const Event = PairEvent(.@"2d");
 
 /// The event of the 2D or the 3D physics. Each has its own type, so each has its own queue in a world that has both.

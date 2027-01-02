@@ -69,7 +69,10 @@ the player starts to touch it, and its second when the player leaves:
 
 An `.exit` rule runs once for each touch that ends, in the tick the physics
 reports the end. The entity that left is the `.other` of its actions.
-`.other_has` is checked when the touch ends.
+`.other_has` is checked when the touch ends. A touch also ends when the other
+entity is destroyed. `.other_has` is then checked as it was when the touch
+began. The rule's actions on `.other` are skipped without a report, and its
+other actions run.
 
 ### An input action
 

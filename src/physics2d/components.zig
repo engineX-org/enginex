@@ -90,14 +90,17 @@ pub const Body2D = struct {
 
     /// Destroys the Box2D body, shapes included. The ECS runs it when the component goes away.
     pub fn deinit(self: *Body2D) void {
-        if (self.rt.alive) {
-            if (self.rt.phys) |p| {
-                p.clearShape(self.rt.shape);
-                p.clearBody(self.rt.body);
-            }
-            b2.b2DestroyBody(self.rt.body);
-            self.rt.alive = false;
-        }
+        self.dropBody(.{ .gone = true });
+    }
+
+    /// Destroys the Box2D body, if there is one; `gone` when no body replaces it (see `Physics2D.destroyBody`).
+    pub fn dropBody(self: *Body2D, o: struct { gone: bool }) void {
+        const rt = &self.rt;
+        if (!rt.alive) return;
+        const p = rt.phys.?;
+        p.destroyBody(.{ .entity = p.entityOfBody(rt.body).?, .body = rt.body, .shapes = &.{rt.shape}, .gone = o.gone });
+        rt.alive = false;
+        rt.phys = null;
     }
 };
 

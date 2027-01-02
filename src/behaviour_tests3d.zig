@@ -16,6 +16,14 @@ test "behaviour: 3D: a touch spawns a prefab at the rule's entity plus the offse
     try Rules(.@"3d").spawning();
 }
 
+test "behaviour: 3D: an exit rule runs when the other entity is destroyed; its action on the other entity is skipped with no report, and its action on its own entity runs" {
+    try Rules(.@"3d").destroyedOther();
+}
+
+test "behaviour: 3D: an exit rule with other_has runs when the other entity that had the component is destroyed, and not when one that never had it is" {
+    try Rules(.@"3d").destroyedOtherHas();
+}
+
 test "behaviour: 3D: an exit rule runs once when the player stops touching the seed, after the enter rule, with the player as its other entity; an entity without the component runs neither" {
     try Rules(.@"3d").leaving();
 }

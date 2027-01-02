@@ -122,7 +122,9 @@ pub fn Pipeline(Layer: type) type {
                 const es = ch.entities();
                 const gs = ch.slice(Global);
                 for (es, ch.slice(Body3D), ch.slice(Collider), ch.slice(Transform3D), 0..) |e, *b, c, t, i| {
+                    var old: u32 = no_body;
                     if (b.rebuild) {
+                        if (b.rt.alive) old = b.rt.body;
                         destroyBody(p, b);
                         b.rt.failed = false;
                         b.rebuild = false;
@@ -133,6 +135,7 @@ pub fn Pipeline(Layer: type) type {
                         if (pose.hasSimulatedAncestor(w, Body3D, e)) detach.append(gpa, e) catch @panic("physics3d: out of memory");
                     }
                     createOne(.{ .w = w, .p = p, .e = e, .t = at, .b = b, .c = c });
+                    if (old != no_body and b.rt.alive) p.replaced_by.put(gpa, old, b.rt.body) catch @panic("physics3d: out of memory");
                 }
             }
             for (detach.items) |e| {
@@ -183,8 +186,10 @@ pub fn Pipeline(Layer: type) type {
                 const layer_bits: u8 = if (layer) |l| @intCast(@backingInt(l)) else std.math.maxInt(u8);
                 const tt = terrain.Terrain.of(w, e);
                 const want: ?Physics3D.TerrainBody = if (tt) |x| .{ .body = 0, .version = x.data.version, .pos = x.at.pos, .rot = x.at.rot, .scale = x.at.scale, .size = .{ x.terrain.size.x, x.terrain.size.y }, .layer = layer_bits, .friction = t.friction } else null;
+                var old: u32 = no_body;
                 if (p.terrain_bodies.get(e.toBits())) |had| {
                     if (want) |wb| if (had.sameSource(wb)) continue;
+                    old = had.body;
                     if (had.body != no_body) p.destroyHeightField(had.body);
                     _ = p.terrain_bodies.remove(e.toBits());
                 }
@@ -199,6 +204,7 @@ pub fn Pipeline(Layer: type) type {
                         break :blk no_body;
                     };
                 }
+                if (old != no_body and made.body != no_body) p.replaced_by.put(gpa, old, made.body) catch @panic("physics3d: out of memory");
                 p.terrain_bodies.put(gpa, e.toBits(), made) catch @panic("physics3d: out of memory");
             }
         }
@@ -559,6 +565,40 @@ pub fn collectEvents(w: *ecs.World) void {
         l.clearRetainingCapacity();
     }
     std.mem.sort(world_mod.RawEvent, all.items, {}, world_mod.RawEvent.lessThan);
+
+    // The pairs of a destroyed body start again from no contact, under the body built in its place. Jolt
+    // ends the contacts of the old body, but under its id, which no pair has any more.
+    const Carried = struct { key: world_mod.PairKey, gone: bool };
+    var carried: std.ArrayList(Carried) = .empty;
+    defer carried.deinit(gpa);
+    if (p.replaced_by.count() > 0) {
+        var it = p.pairs.iterator();
+        while (it.next()) |kv| {
+            const ra = p.replaced_by.get(kv.value_ptr.ida);
+            const rb = p.replaced_by.get(kv.value_ptr.idb);
+            if (ra == null and rb == null) continue;
+            const gone = (ra != null and ra.? == null) or (rb != null and rb.? == null);
+            carried.append(gpa, .{ .key = kv.key_ptr.*, .gone = gone }) catch @panic("physics3d: out of memory");
+        }
+        for (carried.items) |*c| {
+            var pi = p.pairs.fetchRemove(c.key).?.value;
+            if (p.replaced_by.get(pi.ida)) |r| if (r) |n| {
+                pi.ida = n;
+            };
+            if (p.replaced_by.get(pi.idb)) |r| if (r) |n| {
+                pi.idb = n;
+            };
+            pi.count = 0;
+            pi.carried = true;
+            pi.dormant = false;
+            pi.listed = false;
+            pi.grace = 0;
+            c.key = world_mod.pairKey(pi.ida, pi.idb);
+            p.pairs.put(gpa, c.key, pi) catch @panic("physics3d: out of memory");
+        }
+        p.replaced_by.clearRetainingCapacity();
+    }
+
     for (all.items) |ev| {
         const key = world_mod.pairKey(ev.a, ev.b);
         if (ev.kind == 0) {
@@ -585,18 +625,15 @@ pub fn collectEvents(w: *ecs.World) void {
             if (pi.trigger) push(list, .trigger_enter, pi.ea, pi.eb) else push(list, .collision_enter, pairFirst(pi.ea, pi.eb), pairSecond(pi.ea, pi.eb));
         } else if (p.pairs.getPtr(key)) |pi| {
             if (pi.count > 0) pi.count -= 1;
-            if (pi.count > 0) continue;
-            if (sleeping(p, pi.*) or pi.char_pair) {
-                pi.dormant = true;
-                pi.grace = if (pi.char_pair) world_mod.char_exit_grace else 0;
-                if (!pi.listed) {
-                    pi.listed = true;
-                    p.dormant.append(gpa, key) catch @panic("physics3d: out of memory");
-                }
-            } else {
-                endPair(p, list, key);
-            }
+            if (pi.count > 0 or pi.carried) continue;
+            p.lastContactEnded(key);
         }
+    }
+    for (carried.items) |c| {
+        const pi = p.pairs.getPtr(c.key) orelse continue;
+        pi.carried = false;
+        if (pi.count > 0) continue;
+        if (c.gone) p.endPair(c.key) else p.lastContactEnded(c.key);
     }
     // A dormant pair ends when nothing sleeps any more and no contact came back.
     var keep: usize = 0;
@@ -606,14 +643,14 @@ pub fn collectEvents(w: *ecs.World) void {
             pi.listed = false;
             continue;
         }
-        if (sleeping(p, pi.*)) {
+        if (p.sleeping(pi.*)) {
             p.dormant.items[keep] = key;
             keep += 1;
         } else if (pi.grace > 0) {
             pi.grace -= 1;
             p.dormant.items[keep] = key;
             keep += 1;
-        } else endPair(p, list, key);
+        } else p.endPair(key);
     }
     p.dormant.shrinkRetainingCapacity(keep);
 
@@ -621,24 +658,7 @@ pub fn collectEvents(w: *ecs.World) void {
 
     for (list.items) |ev| queue.send(ev);
     for (list.items) |ev| {
-        if (!w.isAlive(ev.a) or !w.isAlive(ev.b)) continue;
-        script.runEventHooks(w, ev.kind, ev.a, ev.b);
-        script.runEventHooks(w, ev.kind, ev.b, ev.a);
+        if (w.isAlive(ev.a)) script.runEventHooks(w, ev.kind, ev.a, ev.b);
+        if (w.isAlive(ev.b)) script.runEventHooks(w, ev.kind, ev.b, ev.a);
     }
-}
-
-/// A dynamic body of the pair sleeps: Jolt says its contacts ended, but they did not.
-fn sleeping(p: *const Physics3D, pi: world_mod.PairInfo) bool {
-    inline for (.{ pi.ida, pi.idb }) |id| {
-        if (p.infoOf(id)) |info| {
-            if (info.flags & world_mod.BodyInfo.dynamic != 0 and !info.awake) return true;
-        }
-    }
-    return false;
-}
-
-fn endPair(p: *Physics3D, list: *std.ArrayList(events.Event), key: world_mod.PairKey) void {
-    const done = p.pairs.get(key).?;
-    _ = p.pairs.remove(key);
-    if (done.trigger) push(list, .trigger_exit, done.ea, done.eb) else push(list, .collision_exit, pairFirst(done.ea, done.eb), pairSecond(done.ea, done.eb));
 }

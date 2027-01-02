@@ -582,6 +582,23 @@ test "physics3d: a sleeping crate inside a trigger stays inside" {
     try std.testing.expectEqual(@as(u32, 0), w.get(Rec, zone).?.trigger_exit);
 }
 
+test "physics3d: a crate asleep on a floor that is built again gets no exit and no second enter" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const floor = spawnFloor(&w);
+    const crate = spawnBox(.{ .w = &w, .x = 0, .y = 0.3, .z = 0, .half = 0.25, .layer = .crate });
+    w.add(crate, Rec{});
+    tick(&w, 400);
+    try std.testing.expectEqual(@as(usize, 0), phys(&w).awakeBodyCount());
+    try std.testing.expectEqual(@as(u32, 1), w.get(Rec, crate).?.collision_enter);
+    w.get(Body3D, floor).?.rebuild = true;
+    tick(&w, 30);
+    const r = w.get(Rec, crate).?;
+    try std.testing.expectEqual(@as(u32, 1), r.collision_enter);
+    try std.testing.expectEqual(@as(u32, 0), r.collision_exit);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.25), pos(&w, crate).y, 0.05);
+}
+
 test "physics3d: collision enter and exit come once per pair" {
     var w = try newWorld(0);
     defer w.deinit();
@@ -613,6 +630,31 @@ test "physics3d: a character raises collision events against static bodies" {
     walk(&w, hero, 0, 0, 60);
     try std.testing.expectEqual(@as(u32, 1), w.get(Rec, floor).?.collision_enter);
     try ex(@src(), w.get(Rec, floor).?.last_other.eql(hero));
+}
+
+test "physics3d: a character on a floor gets no second enter when either is built again, and the floor gets its exit when the character is destroyed" {
+    var w = try newWorld(0);
+    defer w.deinit();
+    const floor = w.spawn(.{
+        Transform3D{ .pos = .{ .y = -0.5 } },
+        Body3D{ .kind = .static },
+        Collider{ .shape = .{ .box = .{ .x = 30, .y = 0.5, .z = 30 } }, .layer = .world },
+        Rec{},
+    });
+    const hero = spawnHero(&w, 0, 1, 0);
+    walk(&w, hero, 0, 0, 60);
+    w.get(Body3D, floor).?.rebuild = true;
+    walk(&w, hero, 0, 0, 20);
+    w.get(Body3D, hero).?.rebuild = true;
+    walk(&w, hero, 0, 0, 20);
+    try std.testing.expectEqual(@as(u32, 1), w.get(Rec, floor).?.collision_enter);
+    try std.testing.expectEqual(@as(u32, 0), w.get(Rec, floor).?.collision_exit);
+    w.destroy(hero);
+    tick(&w, 1);
+    try std.testing.expectEqual(@as(u32, 1), w.get(Rec, floor).?.collision_exit);
+    try ex(@src(), w.get(Rec, floor).?.last_other.eql(hero));
+    tick(&w, 10);
+    try std.testing.expectEqual(@as(u32, 1), w.get(Rec, floor).?.collision_exit);
 }
 
 fn isPair(a: Entity, b: Entity, x: Entity, y: Entity) bool {

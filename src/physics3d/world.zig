@@ -136,6 +136,9 @@ pub const PairInfo = struct {
     /// A character pair: the exit waits this many ticks for the contact to come back.
     char_pair: bool = false,
     grace: u8 = 0,
+    /// A body of the pair was destroyed and no step has run since. The pair gets no second enter when it
+    /// still touches after that step, and its exit when it does not.
+    carried: bool = false,
 };
 
 /// Ticks a character contact may be missing before the exit event is raised.
@@ -246,6 +249,7 @@ pub const Physics3D = struct {
     pairs: std.AutoHashMapUnmanaged(PairKey, PairInfo) = .empty,
     /// Pairs that are dormant, checked every tick.
     dormant: std.ArrayList(PairKey) = .empty,
+    replaced_by: std.AutoHashMapUnmanaged(u32, ?u32) = .empty,
     /// Contact changes found by Jolt callbacks, one list per thread.
     raw: []std.ArrayList(RawEvent),
     tick_events: std.ArrayList(events.Event) = .empty,
@@ -402,6 +406,7 @@ pub const Physics3D = struct {
         p.terrain_bodies.deinit(gpa);
         p.infos.deinit(gpa);
         p.pairs.deinit(gpa);
+        p.replaced_by.deinit(gpa);
         p.dormant.deinit(gpa);
         p.tick_events.deinit(gpa);
         for (p.raw) |*l| l.deinit(gpa);
@@ -717,6 +722,44 @@ pub const Physics3D = struct {
     pub fn destroyHeightField(p: *Physics3D, id: u32) void {
         jc.JPH_BodyInterface_RemoveAndDestroyBody(p.body_if_nolock, id);
         p.clearInfo(id);
+        p.replaced_by.put(gpa, id, null) catch @panic("physics3d: out of memory");
+    }
+
+    /// The last contact of the pair `key` ended: its exit, unless a body of it sleeps or it is a character's,
+    /// which wait to see whether the contact comes back.
+    pub fn lastContactEnded(p: *Physics3D, key: PairKey) void {
+        const pi = p.pairs.getPtr(key).?;
+        if (p.sleeping(pi.*) or pi.char_pair) {
+            pi.dormant = true;
+            pi.grace = if (pi.char_pair) char_exit_grace else 0;
+            if (!pi.listed) {
+                pi.listed = true;
+                p.dormant.append(gpa, key) catch @panic("physics3d: out of memory");
+            }
+        } else {
+            p.endPair(key);
+        }
+    }
+
+    /// A dynamic body of the pair sleeps: Jolt says its contacts ended, but they did not.
+    pub fn sleeping(p: *const Physics3D, pi: PairInfo) bool {
+        inline for (.{ pi.ida, pi.idb }) |id| {
+            if (p.infoOf(id)) |info| {
+                if (info.flags & BodyInfo.dynamic != 0 and !info.awake) return true;
+            }
+        }
+        return false;
+    }
+
+    pub fn endPair(p: *Physics3D, key: PairKey) void {
+        const done = p.pairs.fetchRemove(key).?.value;
+        if (done.ea.eql(done.eb)) return;
+        const lo = done.ea.toBits() < done.eb.toBits();
+        const ev: events.Event = if (done.trigger)
+            .{ .kind = .trigger_exit, .a = done.ea, .b = done.eb }
+        else
+            .{ .kind = .collision_exit, .a = if (lo) done.ea else done.eb, .b = if (lo) done.eb else done.ea };
+        p.tick_events.append(gpa, ev) catch @panic("physics3d: out of memory");
     }
 
     /// Removes the Jolt body or character of `rt`. `Body3D.deinit` calls it.
@@ -728,6 +771,7 @@ pub const Physics3D = struct {
             jc.JPH_BodyInterface_RemoveAndDestroyBody(p.body_if_nolock, rt.body);
         }
         p.clearInfo(rt.body);
+        p.replaced_by.put(gpa, rt.body, null) catch @panic("physics3d: out of memory");
     }
 
     // ------------------------------------------------------------------ queries

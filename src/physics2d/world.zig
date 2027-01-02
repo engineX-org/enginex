@@ -1,7 +1,6 @@
 //! `Physics2D`: the resource that owns the Box2D world, plus the queries on it.
 const b2 = @import("box2d");
 const cfg = @import("../ecs/config.zig");
-const ecs = @import("../ecs/ecs.zig");
 const events = @import("events.zig");
 const fileio = @import("../fileio.zig");
 const jobs = @import("../ecs/jobs.zig");
@@ -26,18 +25,31 @@ pub const ShapeInfo = struct {
     pub const one_way: u8 = 2;
     /// The shape is on a dynamic body.
     pub const dynamic: u8 = 4;
-    /// The shape is a sensor of the trigger tiles of a tile map, one of several on its body.
-    pub const tile_sensor: u8 = 8;
     /// Slot in use.
     pub const used: u8 = 128;
 };
 
-/// The overlaps of one entity with the sensors of one tile map.
-pub const TileTouch = struct {
-    /// Sensors of the map the entity overlaps now.
+pub const TouchKey = struct {
+    /// The trigger of a trigger pair, the entity of lower bits of a collision pair.
+    a: u64,
+    b: u64,
+    kind: Kind,
+
+    pub const Kind = enum(u8) {
+        trigger,
+        contact,
+        /// A character resting against a static or kinematic body, found by its move.
+        mover,
+    };
+};
+
+pub const Dropped = enum { rebuilt, gone };
+
+pub const Touch = struct {
+    /// Shape pairs of the two entities that touch now. A tile map has many shapes.
     count: u32 = 0,
-    /// The body of the map was built again while the entity was inside, and no step has run since. The
-    /// entity gets no second enter when it is still inside after that step, and its exit when it is not.
+    /// A body of the pair was destroyed and no step has run since. The pair gets no second enter when it
+    /// still touches after that step, and its exit when it does not.
     carried: bool = false,
 };
 
@@ -131,9 +143,8 @@ pub const Physics2D = struct {
     /// Box2D workers used by the step (1 = single threaded).
     box2d_workers: u32 = 1,
     tile_bodies: std.AutoHashMapUnmanaged(u64, TileBody) = .empty,
-    /// The sensors of a tile map (the first entity, as bits) that an entity (the second) overlaps, so that
-    /// the pair gets one enter and one exit whatever the number of trigger tiles it crosses.
-    tile_touches: std.AutoHashMapUnmanaged([2]u64, TileTouch) = .empty,
+    touches: std.AutoHashMapUnmanaged(TouchKey, Touch) = .empty,
+    dropped: std.AutoHashMapUnmanaged(u64, Dropped) = .empty,
 
     pub fn init(pool: *jobs.Pool, c: Config) Physics2D {
         // Process-wide in Box2D: every world in the process shares it.
@@ -174,7 +185,8 @@ pub const Physics2D = struct {
         var tiles = p.tile_bodies.valueIterator();
         while (tiles.next()) |t| t.shapes.deinit(gpa);
         p.tile_bodies.deinit(gpa);
-        p.tile_touches.deinit(gpa);
+        p.touches.deinit(gpa);
+        p.dropped.deinit(gpa);
         for (p.thread_events) |*l| l.deinit(gpa);
         gpa.free(p.thread_events);
         p.tick_events.deinit(gpa);
@@ -184,34 +196,46 @@ pub const Physics2D = struct {
 
     // ------------------------------------------------------------------ bookkeeping
 
-    /// Destroys the body of the tile map `map`. The entities inside its sensors keep their place in
-    /// `tile_touches` as carried, for the body that replaces it; with `gone`, for a map that is no more,
-    /// they are dropped.
+    /// Destroys the Box2D body `body` of `entity` and its `shapes`. The pairs of the entity carry over to the
+    /// body that replaces it before the next step: a pair that still touches after that step gets no second
+    /// enter, one that does not gets its exit. With `gone` the entity has no body any more, and the
+    /// collisions that its character move found end too.
+    pub fn destroyBody(p: *Physics2D, o: struct { entity: Entity, body: b2.b2BodyId, shapes: []const b2.b2ShapeId, gone: bool }) void {
+        for (o.shapes) |s| p.clearShape(s);
+        p.clearBody(o.body);
+        b2.b2DestroyBody(o.body);
+        const gop = p.dropped.getOrPut(gpa, o.entity.toBits()) catch @panic("physics2d: out of memory");
+        if (o.gone or !gop.found_existing) gop.value_ptr.* = if (o.gone) .gone else .rebuilt;
+    }
+
+    /// Destroys the body of the tile map `map`; `gone` when the map is no more.
     pub fn dropTileBody(p: *Physics2D, o: struct { map: Entity, gone: bool = false }) void {
         var t = (p.tile_bodies.fetchRemove(o.map.toBits()) orelse return).value;
-        if (o.gone) p.forgetTouches(.{ .map = o.map }) else {
-            var it = p.tile_touches.iterator();
-            while (it.next()) |kv| {
-                if (kv.key_ptr[0] == o.map.toBits()) kv.value_ptr.* = .{ .carried = true };
-            }
-        }
-        for (t.shapes.items) |s| p.clearShape(s);
-        p.clearBody(t.body);
-        b2.b2DestroyBody(t.body);
+        p.destroyBody(.{ .entity = o.map, .body = t.body, .shapes = t.shapes.items, .gone = o.gone });
         t.shapes.deinit(gpa);
     }
 
-    /// Drops the counted overlaps of the sensors of `map`, and with `world` those of entities that are gone.
-    pub fn forgetTouches(p: *Physics2D, o: struct { map: ?Entity = null, world: ?*ecs.World = null }) void {
-        var drop: std.ArrayList([2]u64) = .empty;
-        defer drop.deinit(gpa);
-        var it = p.tile_touches.keyIterator();
-        while (it.next()) |k| {
-            const of_map = if (o.map) |e| k[0] == e.toBits() else false;
-            const gone = if (o.world) |w| !w.isAlive(Entity.fromBits(@intCast(k[1]))) else false;
-            if (of_map or gone) drop.append(gpa, k.*) catch @panic("physics2d: out of memory");
-        }
-        for (drop.items) |k| _ = p.tile_touches.remove(k);
+    /// One more shape pair of `key` touches. The first one of a pair that was not carried sends the enter.
+    pub fn began(p: *Physics2D, key: TouchKey) void {
+        const t = (p.touches.getOrPutValue(gpa, key, .{}) catch @panic("physics2d: out of memory")).value_ptr;
+        t.count += 1;
+        if (t.count > 1 or t.carried) return;
+        p.pushPair(key, if (key.kind == .trigger) .trigger_enter else .collision_enter);
+    }
+
+    /// A shape pair of `key` stopped touching. The last one of a pair that is not carried sends the exit.
+    pub fn ended(p: *Physics2D, key: TouchKey) void {
+        const t = p.touches.getPtr(key) orelse return;
+        if (t.count == 0) return;
+        t.count -= 1;
+        if (t.count > 0 or t.carried) return;
+        _ = p.touches.remove(key);
+        p.pushPair(key, if (key.kind == .trigger) .trigger_exit else .collision_exit);
+    }
+
+    pub fn pushPair(p: *Physics2D, key: TouchKey, kind: events.EventKind) void {
+        if (key.a == key.b) return;
+        p.tick_events.append(gpa, .{ .kind = kind, .a = Entity.fromBits(@intCast(key.a)), .b = Entity.fromBits(@intCast(key.b)) }) catch @panic("physics2d: out of memory");
     }
 
     pub fn setShape(p: *Physics2D, id: b2.b2ShapeId, info: ShapeInfo) void {
